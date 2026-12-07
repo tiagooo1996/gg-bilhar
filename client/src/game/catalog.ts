@@ -1,0 +1,612 @@
+// GG Bilhar — client catalog: shop items, missions, achievements, avatars and
+// clearly-labeled demo data (ranking rivals, tournament opponents).
+
+import {
+  Bot,
+  Cat,
+  Crown,
+  Fish,
+  Flame,
+  PawPrint,
+  Rocket,
+  Skull,
+  Sparkles,
+  Squirrel,
+  type LucideIcon,
+} from "lucide-react";
+
+export type Rarity = "comum" | "raro" | "epico" | "lendario";
+
+export type SkinRank = "S" | "A" | "B" | "C";
+
+export const RANK_COLORS: Record<SkinRank, string> = {
+  S: "#f5c542",
+  A: "#e879f9",
+  B: "#38bdf8",
+  C: "#4ade80",
+};
+
+// ------------------------------------------------------- cue stats/skills --
+// Every cue and cue skin has its own stat block (each one strong at one
+// thing, weak at another — none is unbeatable) and one ACTIVE ability the
+// player fires from a button beside the power bar during a match. Stats
+// feed the engine: Precisão lengthens the target guide, Força scales the
+// shot's top speed, Efeito scales spin strength, Controle slows spin
+// decay, Sorte powers the Aipo's luck shot.
+export interface CueStats {
+  precisao: number;
+  forca: number;
+  efeito: number;
+  controle: number;
+  sorte?: number;
+}
+
+export type AbilityKind =
+  | "mira-firme"
+  | "tacada-ouro"
+  | "mira-neon"
+  | "efeito-perfeito"
+  | "corte-luz"
+  | "assinatura-ouro"
+  | "furia-dragao"
+  | "chama-tripla"
+  | "sorte-aipo";
+
+export interface CueAbility {
+  kind: AbilityKind;
+  name: string;
+  desc: string;
+  uses: number; // uses per match
+  cooldownSec: number; // recharge between activations
+  durationSec?: number; // timed aim aids (Mira Neon, Corte de Luz, Assinatura)
+  powerMult?: number; // next-shot power multiplier (Tacada de Ouro, Fúria)
+  spinMult?: number; // next-shot spin multiplier (Chama Tripla)
+  color: string; // accent colour of the ability button / in-match flash
+}
+
+// distinctive 3D silhouette built on the in-match cue, one per special
+// skin, so the equipped skin is recognisable on the table — not just a tint
+export type CueShape =
+  | "trident"
+  | "glove"
+  | "umbrella"
+  | "rocket"
+  | "racket"
+  | "celery"
+  | "saber"
+  | "pen"
+  | "dragon"
+  | "ice"
+  | "prism"
+  // Coleção Elemental (Versão 2.11): one silhouette per element, built
+  // procedurally in the preview and in the match from the owner's
+  // reference sheets — flames/lava, ice crystals, lightning, and so on
+  | "inferno"
+  | "frostbite"
+  | "thunder"
+  | "phantom"
+  | "dragonking"
+  | "phoenix"
+  | "divine"
+  | "venom"
+  // Versão 2.29: the owner's real 3D model (the skull baseball bat GLB
+  // he rendered and sent) as the Venom's in-match cue — see models.ts
+  | "skullbat"
+  // Versão 2.30 (Passe Dragon): the owner's Gohan staff GLB as the paid
+  // pass cue's in-match model — same loader path as the skull bat
+  | "gohanstaff"
+  | "bloodmoon"
+  | "arcane"
+  | "ocean"
+  | "diamond";
+
+/** Procedural surface design painted onto the 3D cue's shaft and butt
+ * (see cueArt.ts) so the in-match cue carries the SAME artwork as its
+ * reference render — engraved gold filigree, dragon scales, red flames,
+ * neon circuits, lava cracks, crystal facets and so on — instead of a
+ * flat colour wash. One design per cue/skin, matched to the reference
+ * images in todos-os-tacos-gg-bilhar.zip and the elemental sheets. */
+export type CueDesign =
+  | "wood"
+  | "carbon-pro"
+  | "gold-engraved"
+  | "silver-engraved"
+  | "red-flames"
+  | "neon-circuit"
+  | "crystal"
+  | "legend"
+  | "elite"
+  | "trident-regal"
+  | "dragon-scales"
+  | "pen-gold"
+  | "saber-energy"
+  | "rocket-art"
+  | "glove-art"
+  | "umbrella-art"
+  | "racket-art"
+  | "celery-art"
+  | "lava"
+  | "ice-crystal"
+  | "lightning"
+  | "phantom-art"
+  | "dragonking-art"
+  | "phoenix-art"
+  | "divine-art"
+  | "venom-art"
+  // Passe Dragon free cue: light wood shaft, dark-teal butt with orange
+  // stars and gold bands, from the owner's render
+  | "dragon-stars"
+  | "bloodmoon-art"
+  | "arcane-art"
+  | "ocean-art"
+  | "diamond-art"
+  | "ice-eternal";
+
+/** The 12 elemental skins share the generic glow-effect pipeline in the
+ * engine (trail, strike burst, contact sparks and pocket explosion all in
+ * the skin's own glow colour), on top of their own 3D silhouette. */
+export const ELEMENTAL_SHAPES: CueShape[] = [
+  "inferno",
+  "frostbite",
+  "thunder",
+  "phantom",
+  "dragonking",
+  "phoenix",
+  "divine",
+  "venom",
+  // Versão 2.29: the Venom's real-model shape rides the same generic
+  // glow pipeline (contact sparks and pocket burst in its toxic green)
+  // — the bespoke emblem branch in buildCue is never reached for it,
+  // since buildCue diverts to the owner's GLB model first
+  "skullbat",
+  // Passe Dragon: the Gohan staff model cue rides the same pipeline —
+  // its sparks and pocket bursts come out in electric Dragon blue
+  "gohanstaff",
+  "bloodmoon",
+  "arcane",
+  "ocean",
+  "diamond",
+];
+
+export interface ShopItem {
+  id: string;
+  name: string;
+  category: "tacos" | "mesas" | "avatares" | "efeitos" | "molduras" | "peles";
+  rarity: Rarity;
+  price: number;
+  blurb: string;
+  // cues and cue skins only: stat block + active ability
+  stats?: CueStats;
+  ability?: CueAbility;
+  // cue skins ("Skins"): rank letter, gem pricing and unlock source
+  rank?: SkinRank;
+  currency?: "gems";
+  eventOnly?: boolean;
+  rewardOnly?: boolean;
+  passOnly?: boolean;
+  // visual keys used by the 3D scene / previews
+  cueColors?: { shaft: string; wrap: string; tip: string };
+  // emissive glow color for the in-match 3D cue (neon / energy skins), so
+  // the equipped cue is unmistakable on the table, not just a tint change
+  cueGlow?: string;
+  // distinctive 3D silhouette built on the in-match cue (the Tridente
+  // Flamejante gets a real three-pronged trident head on its butt end, the
+  // Luva de Boxe a real glove, and so on — see CueShape)
+  cueShape?: CueShape;
+  // procedural surface artwork painted on the 3D cue (see CueDesign)
+  cueDesign?: CueDesign;
+  felt?: string;
+  rail?: string;
+  avatarKey?: string;
+  fxColor?: string;
+  frameCss?: string;
+  // Passe Dragon display models: the owner's medal / gem-frame GLBs,
+  // shown as a real 3D still in the item preview (see models.ts)
+  modelKey?: "saiyanicon" | "gemframe";
+}
+
+export const RARITY_COLORS: Record<Rarity, string> = {
+  comum: "#9aa3b2",
+  raro: "#38bdf8",
+  epico: "#c084fc",
+  lendario: "#f5c542",
+};
+
+export const RARITY_LABELS: Record<Rarity, string> = {
+  comum: "Comum",
+  raro: "Raro",
+  epico: "Épico",
+  lendario: "Lendário",
+};
+
+export const SHOP_ITEMS: ShopItem[] = [
+  // tacos
+  { id: "cue-classic", name: "Taco Clássico de Madeira", category: "tacos", rarity: "comum", price: 0, blurb: "O taco de todo dia: madeira clara, pegada firme.", cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" }, cueDesign: "wood",
+    stats: { precisao: 70, forca: 70, efeito: 60, controle: 70 },
+    ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 1, cooldownSec: 12, color: "#e9d5ff" } },
+  { id: "cue-pro-black", name: "Taco Profissional Preto", category: "tacos", rarity: "raro", price: 1200, blurb: "Acabamento fosco preto com detalhes em aço.", cueColors: { shaft: "#23242a", wrap: "#0c0c10", tip: "#e5e7eb" }, cueDesign: "carbon-pro",
+    stats: { precisao: 78, forca: 76, efeito: 66, controle: 80 },
+    ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 2, cooldownSec: 12, color: "#e9d5ff" } },
+  { id: "cue-neon", name: "Taco Roxo Neon", category: "tacos", rarity: "epico", price: 4000, blurb: "Corpo negro metálico com circuitos de neon roxo vivos e pegada hexagonal brilhante.", cueColors: { shaft: "#160b2a", wrap: "#0a0614", tip: "#e9d5ff" }, cueGlow: "#a855f7", cueDesign: "neon-circuit",
+    stats: { precisao: 92, forca: 75, efeito: 88, controle: 90 },
+    ability: { kind: "mira-neon", name: "Mira Neon", desc: "Mostra a trajetória completa da tacada por 8 segundos.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#a855f7" } },
+  { id: "cue-gold", name: "Taco Dourado Lendário", category: "tacos", rarity: "epico", price: 8000, blurb: "Ouro maciço entalhado à mão, com aura roxa e faíscas douradas: digno da coroa GG.", cueColors: { shaft: "#e3aa2e", wrap: "#c1911f", tip: "#1c1a17" }, cueGlow: "#a855f7", cueDesign: "gold-engraved",
+    stats: { precisao: 85, forca: 95, efeito: 80, controle: 85 },
+    ability: { kind: "tacada-ouro", name: "Tacada de Ouro", desc: "+30% de força na próxima tacada, sem perder precisão.", uses: 1, cooldownSec: 20, powerMult: 1.3, color: "#f5c542" } },
+  { id: "cue-crystal", name: "Taco de Cristal", category: "tacos", rarity: "lendario", price: 2800, currency: "gems", blurb: "Cristal transparente facetado de ponta a ponta, com raios azuis elétricos correndo por dentro.", cueColors: { shaft: "#eafcff", wrap: "#cfeef7", tip: "#ffffff" }, cueGlow: "#38bdf8", cueShape: "prism", cueDesign: "crystal",
+    stats: { precisao: 88, forca: 70, efeito: 95, controle: 92 },
+    ability: { kind: "efeito-perfeito", name: "Efeito Perfeito", desc: "Spin máximo na próxima tacada, sem desvio lateral.", uses: 2, cooldownSec: 15, color: "#22d3ee" } },
+  { id: "cue-legend", name: "Taco Lendário GG", category: "tacos", rarity: "lendario", price: 4200, currency: "gems", blurb: "Forjado para campeões: preto, ouro e violeta.", cueColors: { shaft: "#171021", wrap: "#f5c542", tip: "#f5c542" }, cueGlow: "#f5c542", cueDesign: "legend",
+    stats: { precisao: 90, forca: 88, efeito: 85, controle: 90 },
+    ability: { kind: "tacada-ouro", name: "Tacada de Ouro", desc: "+30% de força na próxima tacada, sem perder precisão.", uses: 1, cooldownSec: 20, powerMult: 1.3, color: "#f5c542" } },
+  { id: "cue-silver", name: "Taco Prata", category: "tacos", rarity: "raro", price: 2500, blurb: "Prata polida com entalhes em espiral, painéis negros e brilho roxo.", cueColors: { shaft: "#d7dbe0", wrap: "#17181d", tip: "#e5e7eb" }, cueGlow: "#a855f7", cueDesign: "silver-engraved",
+    stats: { precisao: 91, forca: 72, efeito: 76, controle: 89 },
+    ability: { kind: "mira-firme", name: "Foco de Prata", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 2, cooldownSec: 12, color: "#d7dbe0" } },
+  { id: "cue-red", name: "Taco Vermelho Chamas", category: "tacos", rarity: "epico", price: 5000, blurb: "Corpo negro com chamas vermelhas vivas pintadas de ponta a ponta.", cueColors: { shaft: "#171114", wrap: "#0d0a0c", tip: "#3b82f6" }, cueGlow: "#ef4444", cueDesign: "red-flames",
+    stats: { precisao: 76, forca: 93, efeito: 84, controle: 74 },
+    ability: { kind: "chama-tripla", name: "Chama Vermelha", desc: "Próxima tacada com efeito triplo e rastro de chamas vermelhas.", uses: 2, cooldownSec: 15, spinMult: 3, color: "#ef4444" } },
+  // mesas
+  { id: "table-blue", name: "Mesa Azul (Padrão)", category: "mesas", rarity: "comum", price: 0, blurb: "Feltro azul royal e trilhos de madeira polida: a mesa clássica dos salões.", felt: "#1577d2", rail: "#6b4423" },
+  { id: "table-green", name: "Mesa Verde Clássica", category: "mesas", rarity: "raro", price: 1500, blurb: "O verde tradicional dos salões de sinuca.", felt: "#0e7a3d", rail: "#6b4423" },
+  { id: "table-black", name: "Mesa Preta Premium", category: "mesas", rarity: "epico", price: 4500, blurb: "Feltro preto premium com coroa dourada no centro.", felt: "#15151c", rail: "#2a2a33" },
+  { id: "table-neon", name: "Mesa Roxo Neon", category: "mesas", rarity: "epico", price: 5000, blurb: "Feltro violeta profundo com bordas escuras.", felt: "#4c1d95", rail: "#1e1033" },
+  // avatares
+  { id: "avatar-astro", name: "Avatar Astronauta", category: "avatares", rarity: "comum", price: 0, blurb: "Pronto para decolar na mesa.", avatarKey: "astro" },
+  { id: "avatar-fox", name: "Avatar Raposa", category: "avatares", rarity: "raro", price: 700, blurb: "Esperto e rápido no contra-ataque.", avatarKey: "fox" },
+  { id: "avatar-shark", name: "Avatar Tubarão", category: "avatares", rarity: "raro", price: 600, blurb: "Sente o cheiro da vitória de longe.", avatarKey: "shark" },
+  { id: "avatar-robot", name: "Avatar Robô", category: "avatares", rarity: "epico", price: 900, blurb: "Calcula cada ângulo em milissegundos.", avatarKey: "robot" },
+  { id: "avatar-queen", name: "Avatar Rainha", category: "avatares", rarity: "epico", price: 1200, blurb: "A mesa é o reino dela.", avatarKey: "queen" },
+  { id: "avatar-skull", name: "Avatar Caveira", category: "avatares", rarity: "lendario", price: 3500, blurb: "Os adversários tremem antes da saída.", avatarKey: "skull" },
+  // efeitos de tacada
+  { id: "fx-none", name: "Sem Efeito", category: "efeitos", rarity: "comum", price: 0, blurb: "Tacada limpa, sem rastro.", fxColor: "" },
+  { id: "fx-fire", name: "Rastro de Fogo", category: "efeitos", rarity: "raro", price: 1100, blurb: "A bola branca deixa um rastro em chamas.", fxColor: "#ff7a1a" },
+  { id: "fx-ice", name: "Rastro de Gelo", category: "efeitos", rarity: "raro", price: 1100, blurb: "Um rastro gelado azul-cristal.", fxColor: "#7dd3fc" },
+  { id: "fx-bolt", name: "Rastro de Raio", category: "efeitos", rarity: "epico", price: 1600, blurb: "Energia roxa crepitando atrás da bola.", fxColor: "#c084fc" },
+  { id: "fx-star", name: "Rastro de Estrelas", category: "efeitos", rarity: "lendario", price: 2200, blurb: "Estrelas douradas marcam o caminho da tacada.", fxColor: "#f5c542" },
+  // molduras
+  { id: "frame-none", name: "Sem Moldura", category: "molduras", rarity: "comum", price: 0, blurb: "Avatar limpo, sem moldura.", frameCss: "transparent" },
+  { id: "frame-neon", name: "Moldura Neon", category: "molduras", rarity: "raro", price: 1300, blurb: "Anel roxo neon em volta do avatar.", frameCss: "#a855f7" },
+  { id: "frame-gold", name: "Moldura Dourada", category: "molduras", rarity: "epico", price: 1500, blurb: "Anel de ouro metálico.", frameCss: "#f5c542" },
+  { id: "frame-diamond", name: "Moldura Diamante", category: "molduras", rarity: "lendario", price: 8000, blurb: "Brilho de diamante para poucos.", frameCss: "#a5f3fc" },
+  // Skins — cue skins in the style of the reference prints: ranked,
+  // some priced in gems, one event-exclusive and one ad-track final reward.
+  // They equip into the cue slot; in the 3D match the cue takes their colors.
+  { id: "skin-sabre-pixel", name: "Sabre de Luz Pixel", category: "peles", rarity: "lendario", price: 3500, currency: "gems", rank: "A", blurb: "Lâmina de energia ciano e branca com raios roxos em espiral, guarda dourada e empunhadura violeta.", cueColors: { shaft: "#e6fbff", wrap: "#22122e", tip: "#a5f3fc" }, cueGlow: "#22d3ee", cueShape: "saber", cueDesign: "saber-energy",
+    stats: { precisao: 90, forca: 82, efeito: 78, controle: 88 },
+    ability: { kind: "corte-luz", name: "Corte de Luz", desc: "Mostra a linha de desvio da bola branca por 8 segundos.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#22d3ee" } },
+  { id: "skin-caneta-dourada", name: "Caneta Dourada", category: "peles", rarity: "epico", price: 0, eventOnly: true, rank: "B", blurb: "Caneta-tinteiro de luxo toda em ouro polido, com a pena dourada na ponta do taco.", cueColors: { shaft: "#dcb13a", wrap: "#b98c1e", tip: "#f5c542" }, cueGlow: "#f5c542", cueShape: "pen", cueDesign: "pen-gold",
+    stats: { precisao: 96, forca: 65, efeito: 85, controle: 94 },
+    ability: { kind: "assinatura-ouro", name: "Assinatura de Ouro", desc: "Guias de precisão estendidas em tacadas longas por 10 segundos.", uses: 2, cooldownSec: 18, durationSec: 10, color: "#f5c542" } },
+  { id: "skin-dragao-fogo", name: "Pele do Dragão do Fogo", category: "peles", rarity: "lendario", price: 0, rewardOnly: true, rank: "S", blurb: "Corpo negro de carbono, cabo de escamas de ouro com chamas vermelhas e a cabeça do dragão dourado na ponta.", cueColors: { shaft: "#17171c", wrap: "#7a5210", tip: "#f5c542" }, cueGlow: "#fb923c", cueShape: "dragon", cueDesign: "dragon-scales",
+    stats: { precisao: 80, forca: 98, efeito: 90, controle: 75 },
+    ability: { kind: "furia-dragao", name: "Fúria do Dragão", desc: "Próxima tacada com força de saída máxima e explosão de chamas.", uses: 1, cooldownSec: 25, powerMult: 1.5, color: "#fb4d1a" } },
+  { id: "skin-tridente", name: "Tridente Flamejante", category: "peles", rarity: "epico", price: 8000, rank: "A", blurb: "Corpo branco com incrustações roxas e douradas, cabo negro com losangos de ouro e o tridente dourado em chamas na ponta.", cueColors: { shaft: "#f3ead8", wrap: "#131009", tip: "#f5c542" }, cueGlow: "#f97316", cueShape: "trident", cueDesign: "trident-regal",
+    stats: { precisao: 78, forca: 90, efeito: 92, controle: 80 },
+    ability: { kind: "chama-tripla", name: "Chama Tripla", desc: "Próxima tacada com efeito triplo e rastro de fogo.", uses: 2, cooldownSec: 15, spinMult: 3, color: "#f97316" } },
+  { id: "skin-foguete", name: "Foguete", category: "peles", rarity: "raro", price: 2500, rank: "C", blurb: "O taco inteiro é um foguete: corpo amarelo com painéis vermelhos, aletas e escapamento dourado soltando fogo.", cueColors: { shaft: "#ecd9a8", wrap: "#d9a40a", tip: "#7c4a21" }, cueGlow: "#f97316", cueShape: "rocket", cueDesign: "rocket-art",
+    stats: { precisao: 55, forca: 99, efeito: 45, controle: 50 },
+    ability: { kind: "tacada-ouro", name: "Decolagem do Foguete", desc: "+35% de força na próxima tacada, com explosão de fumaça e fogo — segure firme, a precisão é baixa.", uses: 1, cooldownSec: 20, powerMult: 1.35, color: "#f97316" } },
+  { id: "skin-luva-boxe", name: "Luva de Boxe", category: "peles", rarity: "comum", price: 2000, rank: "C", blurb: "Corpo negro com filigranas de ouro e linhas roxas, e uma luva de boxe vermelha com acabamento dourado na ponta.", cueColors: { shaft: "#16130f", wrap: "#20060a", tip: "#f8f7f2" }, cueGlow: "#a855f7", cueShape: "glove", cueDesign: "glove-art",
+    stats: { precisao: 60, forca: 95, efeito: 50, controle: 65 },
+    ability: { kind: "tacada-ouro", name: "Soco Certeiro", desc: "+25% de força na próxima tacada, com impacto de soco e poeira.", uses: 1, cooldownSec: 18, powerMult: 1.25, color: "#ef4444" } },
+  { id: "skin-guarda-chuva", name: "Guarda-Chuva", category: "peles", rarity: "comum", price: 1500, rank: "C", blurb: "Guarda-chuva roxo e negro com bordados de ouro na ponta de um taco negro de detalhes roxos e dourados.", cueColors: { shaft: "#171321", wrap: "#100a1a", tip: "#f5c542" }, cueGlow: "#a855f7", cueShape: "umbrella", cueDesign: "umbrella-art",
+    stats: { precisao: 74, forca: 58, efeito: 70, controle: 95 },
+    ability: { kind: "mira-firme", name: "Guarda Firme", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 2, cooldownSec: 12, color: "#7dd3fc" } },
+  { id: "skin-raquete", name: "Raquete", category: "peles", rarity: "comum", price: 1200, rank: "C", blurb: "Raquete de carbono negro com aro de ouro e brilho neon roxo na ponta do taco.", cueColors: { shaft: "#14151a", wrap: "#0c0c11", tip: "#f8f7f2" }, cueGlow: "#a855f7", cueShape: "racket", cueDesign: "racket-art",
+    stats: { precisao: 72, forca: 70, efeito: 95, controle: 78 },
+    ability: { kind: "efeito-perfeito", name: "Efeito de Raquete", desc: "Spin máximo na próxima tacada, sem desvio lateral.", uses: 2, cooldownSec: 15, color: "#38bdf8" } },
+  { id: "skin-aipo", name: "Aipo", category: "peles", rarity: "comum", price: 800, rank: "C", blurb: "Um talo de aipo com folhas e faixas douradas art déco na ponta do taco.", cueColors: { shaft: "#b9ecb4", wrap: "#8bd450", tip: "#f0fdf4" }, cueGlow: "#4ade80", cueShape: "celery", cueDesign: "celery-art",
+    stats: { precisao: 66, forca: 64, efeito: 70, controle: 72, sorte: 99 },
+    ability: { kind: "sorte-aipo", name: "Sorte do Aipo", desc: "Na próxima tacada, uma bola sua que parar na boca da caçapa cai dentro.", uses: 1, cooldownSec: 20, color: "#86efac" } },
+  // Coleção Elemental (Versão 2.11) — the 12 elemental skins the owner
+  // sent reference art for: in the shop's Skins tab they show their
+  // STATIC art (tiles sliced from the owner's reference sheet) — skins
+  // never spin; only the cues in the Tacos tab use the rotating 3D
+  // preview. On the table each one carries its own colours, glow and 3D
+  // silhouette, leaves its trail / strike / contact / pocket effects in
+  // its own glow colour, and has its own stat block + active ability.
+  { id: "skin-inferno", name: "Inferno", category: "peles", rarity: "lendario", price: 3200, currency: "gems", rank: "S", blurb: "Chamas e lava viva: cabo negro rachado com lava brilhando nas fendas, gema vermelha e línguas de fogo na ponta.", cueColors: { shaft: "#220b04", wrap: "#170604", tip: "#ffb37a" }, cueGlow: "#ff5a00", cueShape: "inferno", cueDesign: "lava",
+    stats: { precisao: 82, forca: 97, efeito: 88, controle: 76 },
+    ability: { kind: "furia-dragao", name: "Erupção Infernal", desc: "Próxima tacada com força máxima e explosão de lava e chamas no impacto.", uses: 1, cooldownSec: 25, powerMult: 1.5, color: "#ff5a00" } },
+  { id: "skin-frostbite", name: "Frostbite", category: "peles", rarity: "epico", price: 7000, rank: "A", blurb: "Gelo e cristais: azul profundo com floco de neve, cristais de gelo na ponta e brilho gelado.", cueColors: { shaft: "#1e6fd9", wrap: "#0b2c52", tip: "#e0f2fe" }, cueGlow: "#38bdf8", cueShape: "frostbite", cueDesign: "ice-crystal",
+    stats: { precisao: 93, forca: 72, efeito: 90, controle: 91 },
+    ability: { kind: "efeito-perfeito", name: "Congelamento Absoluto", desc: "Spin máximo na próxima tacada, sem desvio lateral — precisão de gelo.", uses: 2, cooldownSec: 15, color: "#38bdf8" } },
+  { id: "skin-thunder", name: "Thunder", category: "peles", rarity: "epico", price: 8000, rank: "A", blurb: "Raios dourados: espiral negra e ouro crepitando de eletricidade, com um raio dourado na ponta.", cueColors: { shaft: "#16110a", wrap: "#0d0d12", tip: "#fde047" }, cueGlow: "#facc15", cueShape: "thunder", cueDesign: "lightning",
+    stats: { precisao: 86, forca: 94, efeito: 82, controle: 80 },
+    ability: { kind: "tacada-ouro", name: "Descarga do Trovão", desc: "+40% de força na próxima tacada, com descarga de raios dourados.", uses: 1, cooldownSec: 20, powerMult: 1.4, color: "#facc15" } },
+  { id: "skin-phantom", name: "Phantom", category: "peles", rarity: "epico", price: 7000, rank: "A", blurb: "Energia roxa: fumaça espectral violeta em volta do cabo e uma gema fantasma flutuando na ponta.", cueColors: { shaft: "#2e1065", wrap: "#17082e", tip: "#d8b4fe" }, cueGlow: "#a855f7", cueShape: "phantom", cueDesign: "phantom-art",
+    stats: { precisao: 94, forca: 74, efeito: 86, controle: 92 },
+    ability: { kind: "corte-luz", name: "Passo Fantasma", desc: "Mostra a linha de desvio da bola branca por 9 segundos, como um fantasma da tacada.", uses: 2, cooldownSec: 18, durationSec: 9, color: "#a855f7" } },
+  { id: "skin-dragon-king", name: "Dragon King", category: "peles", rarity: "lendario", price: 2500, currency: "gems", rank: "S", blurb: "Dragão esmeralda: escamas verdes, o dragão dourado enrolado no cabo e a cabeça do rei dragão na ponta.", cueColors: { shaft: "#065f46", wrap: "#022c22", tip: "#f5c542" }, cueGlow: "#10b981", cueShape: "dragonking", cueDesign: "dragonking-art",
+    stats: { precisao: 88, forca: 95, efeito: 84, controle: 86 },
+    ability: { kind: "furia-dragao", name: "Fúria do Rei Dragão", desc: "Próxima tacada com força máxima e explosão esmeralda e dourada.", uses: 1, cooldownSec: 25, powerMult: 1.55, color: "#10b981" } },
+  { id: "skin-phoenix", name: "Phoenix", category: "peles", rarity: "lendario", price: 3400, currency: "gems", rank: "S", blurb: "Fogo vermelho: penas de fênix em ouro e carmesim, com chamas vivas na ponta.", cueColors: { shaft: "#991b1b", wrap: "#450a0a", tip: "#fbbf24" }, cueGlow: "#ef4444", cueShape: "phoenix", cueDesign: "phoenix-art",
+    stats: { precisao: 84, forca: 92, efeito: 96, controle: 82 },
+    ability: { kind: "chama-tripla", name: "Renascimento da Fênix", desc: "Próxima tacada com efeito triplo e rastro de fogo vermelho da fênix.", uses: 2, cooldownSec: 16, spinMult: 3, color: "#ef4444" } },
+  { id: "skin-divine", name: "Divine", category: "peles", rarity: "lendario", price: 2200, currency: "gems", rank: "S", blurb: "Luz celestial: branco e ouro sagrado, auréola dourada e estrela de luz na ponta.", cueColors: { shaft: "#fefce8", wrap: "#a16207", tip: "#ffffff" }, cueGlow: "#fde68a", cueShape: "divine", cueDesign: "divine-art",
+    stats: { precisao: 96, forca: 80, efeito: 84, controle: 95 },
+    ability: { kind: "mira-neon", name: "Visão Celestial", desc: "Mostra a trajetória completa da tacada por 10 segundos, banhada em luz.", uses: 2, cooldownSec: 18, durationSec: 10, color: "#fde68a" } },
+  { id: "skin-venom", name: "Venom", category: "peles", rarity: "epico", price: 6000, rank: "A", blurb: "Energia tóxica: taco preto com a caveira verde e chamas verdes tóxicas subindo pelo cabo.", cueColors: { shaft: "#0c100b", wrap: "#05070a", tip: "#bef264" }, cueGlow: "#39ff14", cueShape: "skullbat", cueDesign: "venom-art",
+    stats: { precisao: 80, forca: 84, efeito: 97, controle: 84 },
+    ability: { kind: "efeito-perfeito", name: "Toxina Precisa", desc: "Spin máximo na próxima tacada, sem desvio lateral — o veneno vai exatamente onde você mirar.", uses: 2, cooldownSec: 15, color: "#39ff14" } },
+  { id: "skin-blood-moon", name: "Blood Moon", category: "peles", rarity: "epico", price: 2000, currency: "gems", rank: "A", blurb: "Energia vermelha: a lua de sangue brilha na ponta do taco, com fumaça carmesim em volta do cabo.", cueColors: { shaft: "#450a0a", wrap: "#1c0505", tip: "#fca5a5" }, cueGlow: "#dc2626", cueShape: "bloodmoon", cueDesign: "bloodmoon-art",
+    stats: { precisao: 87, forca: 93, efeito: 81, controle: 83 },
+    ability: { kind: "tacada-ouro", name: "Eclipse Sangrento", desc: "+45% de força na próxima tacada, sob a lua de sangue.", uses: 1, cooldownSec: 20, powerMult: 1.45, color: "#dc2626" } },
+  { id: "skin-arcane", name: "Arcane", category: "peles", rarity: "epico", price: 7500, rank: "A", blurb: "Magia mística: runas roxas girando em volta de uma gema arcana na ponta do taco.", cueColors: { shaft: "#4c1d95", wrap: "#2e1065", tip: "#e9d5ff" }, cueGlow: "#c084fc", cueShape: "arcane", cueDesign: "arcane-art",
+    stats: { precisao: 95, forca: 76, efeito: 94, controle: 90 },
+    ability: { kind: "assinatura-ouro", name: "Runas Arcanas", desc: "Guias de precisão estendidas em tacadas longas por 12 segundos.", uses: 2, cooldownSec: 18, durationSec: 12, color: "#c084fc" } },
+  { id: "skin-ocean-soul", name: "Ocean Soul", category: "peles", rarity: "epico", price: 6500, rank: "A", blurb: "Água e ondas: espirais de maré em azul profundo, com uma gota do oceano na ponta do taco.", cueColors: { shaft: "#075985", wrap: "#082f49", tip: "#bae6fd" }, cueGlow: "#0ea5e9", cueShape: "ocean", cueDesign: "ocean-art",
+    stats: { precisao: 90, forca: 78, efeito: 89, controle: 94 },
+    ability: { kind: "mira-firme", name: "Fluxo das Marés", desc: "Próxima tacada com a linha de mira estendida além da primeira bola, fluindo como a maré.", uses: 2, cooldownSec: 12, color: "#0ea5e9" } },
+  { id: "skin-diamond", name: "Diamond", category: "peles", rarity: "lendario", price: 2800, currency: "gems", rank: "S", blurb: "Cristais prismáticos: diamantes facetados em azul e violeta com ouro, e um grande cristal na ponta.", cueColors: { shaft: "#dbeafe", wrap: "#2b2160", tip: "#ffffff" }, cueGlow: "#67e8f9", cueShape: "diamond", cueDesign: "diamond-art",
+    stats: { precisao: 97, forca: 82, efeito: 91, controle: 96 },
+    ability: { kind: "mira-neon", name: "Brilho Prismático", desc: "Mostra a trajetória completa da tacada por 8 segundos, refratada como um diamante.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#67e8f9" } },
+  // Loja de Diamantes — premium items priced in gems (diamantes)
+  { id: "cue-prisma", name: "Taco Prisma", category: "tacos", rarity: "lendario", price: 2400, currency: "gems", blurb: "Cristal prismático que refrata a luz da mesa em ciano e violeta, com um cristal facetado na extremidade.", cueColors: { shaft: "#eafcff", wrap: "#cfeef7", tip: "#ffffff" }, cueGlow: "#38bdf8", cueShape: "prism", cueDesign: "crystal",
+    stats: { precisao: 94, forca: 80, efeito: 90, controle: 93 },
+    ability: { kind: "mira-neon", name: "Mira Prisma", desc: "Mostra a trajetória completa da tacada por 8 segundos.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#22d3ee" } },
+  { id: "skin-gelo-eterno", name: "Pele Gelo Eterno", category: "peles", rarity: "epico", price: 1600, currency: "gems", rank: "B", blurb: "Gelo eterno azul-cristal: cristais de gelo na ponta do taco e brilho frio.", cueColors: { shaft: "#bae6fd", wrap: "#0369a1", tip: "#f0f9ff" }, cueGlow: "#7dd3fc", cueShape: "ice", cueDesign: "ice-eternal",
+    stats: { precisao: 88, forca: 72, efeito: 93, controle: 90 },
+    ability: { kind: "efeito-perfeito", name: "Zero Absoluto", desc: "Spin máximo na próxima tacada, sem desvio lateral.", uses: 2, cooldownSec: 15, color: "#7dd3fc" } },
+  { id: "table-diamond", name: "Mesa Diamante", category: "mesas", rarity: "lendario", price: 800, currency: "gems", blurb: "Feltro azul-diamante profundo com bordas grafite.", felt: "#0b3d91", rail: "#23232b" },
+  { id: "avatar-dragon", name: "Avatar Dragão", category: "avatares", rarity: "lendario", price: 350, currency: "gems", blurb: "O dragão guardião da mesa.", avatarKey: "dragon" },
+  { id: "fx-diamond", name: "Rastro de Diamante", category: "efeitos", rarity: "lendario", price: 450, currency: "gems", blurb: "A bola branca deixa um rastro de poeira de diamante.", fxColor: "#a5f3fc" },
+  { id: "frame-prism", name: "Moldura Prisma", category: "molduras", rarity: "epico", price: 300, currency: "gems", blurb: "Anel prismático ciano em volta do avatar.", frameCss: "#22d3ee" },
+  // Passe de Elite exclusives — granted by pass rewards, never sold
+  { id: "frame-elite", name: "Moldura Elite", category: "molduras", rarity: "epico", price: 0, passOnly: true, blurb: "Anel violeta de elite em volta do avatar.", frameCss: "#a855f7" },
+  { id: "cue-elite", name: "Taco Elite GG", category: "tacos", rarity: "lendario", price: 0, passOnly: true, blurb: "Preto, violeta e ouro: o taco dos membros Elite.", cueColors: { shaft: "#1b1030", wrap: "#7c3aed", tip: "#f5c542" }, cueGlow: "#a855f7", cueDesign: "elite",
+    stats: { precisao: 93, forca: 90, efeito: 88, controle: 92 },
+    ability: { kind: "tacada-ouro", name: "Tacada Elite", desc: "+30% de força na próxima tacada, sem perder precisão.", uses: 2, cooldownSec: 20, powerMult: 1.3, color: "#a855f7" } },
+  // ------------------------------------------------ Passe Dragon (2.30) --
+  // The first Elite Pass season, themed by the owner: his banner, his two
+  // rendered cues (simple one on the FREE track, the Gohan one on the
+  // PAID track), the 7-star sphere as the paid profile picture, his gem
+  // frame and his Saiyan medal. Granted by the pass, never sold.
+  { id: "cue-dragon-free", name: "Taco Dragon das Runas", category: "tacos", rarity: "raro", price: 0, passOnly: true, blurb: "Madeira clara com empunhadura azul-petróleo coberta de estrelas laranjas e anéis de ouro.", cueColors: { shaft: "#d9b380", wrap: "#0d2b33", tip: "#f8fafc" }, cueGlow: "#22d3ee", cueDesign: "dragon-stars",
+    stats: { precisao: 78, forca: 76, efeito: 82, controle: 80 },
+    ability: { kind: "mira-firme", name: "Guia das Runas", desc: "As runas se alinham e a mira fica firme e estável na próxima tacada.", uses: 2, cooldownSec: 18, color: "#22d3ee" } },
+  { id: "cue-dragon-elite", name: "Taco Dragon do Gohan", category: "tacos", rarity: "lendario", price: 0, passOnly: true, blurb: "Azul e ouro com o rosto do Gohan, chamas azuis e raios em azul elétrico.", cueColors: { shaft: "#1d4ed8", wrap: "#0b1e3a", tip: "#f5c542" }, cueGlow: "#38bdf8", cueShape: "gohanstaff",
+    stats: { precisao: 92, forca: 94, efeito: 90, controle: 88 },
+    ability: { kind: "chama-tripla", name: "Chama do Dragão", desc: "Chamas azuis e raios em volta do taco: spin triplo na próxima tacada.", uses: 2, cooldownSec: 20, spinMult: 3, color: "#38bdf8" } },
+  { id: "avatar-dragon-sphere", name: "Esfera do Dragão — 7 Estrelas", category: "avatares", rarity: "epico", price: 0, passOnly: true, blurb: "A esfera do dragão de 7 estrelas como foto de perfil.", avatarKey: "dragon-sphere" },
+  { id: "frame-dragon", name: "Moldura Dragon de Gemas", category: "molduras", rarity: "lendario", price: 0, passOnly: true, blurb: "Moldura de gemas azuis e ouro em volta do avatar.", frameCss: "#f5c542", modelKey: "gemframe" },
+  { id: "medal-dragon", name: "Medalha Super Saiyajin", category: "molduras", rarity: "epico", price: 0, passOnly: true, blurb: "Medalha com o rosto Super Saiyajin e anel azul elétrico.", frameCss: "#38bdf8", modelKey: "saiyanicon" },
+];
+
+// ------------------------------------------------------------- recarga -----
+// Área de Recarga packs — mirrors EXCHANGE_PACKS on the server.
+export interface ExchangePack {
+  id: string;
+  payCurrency: "coins" | "gems";
+  pay: number;
+  getCurrency: "coins" | "gems";
+  get: number;
+  tag?: string;
+}
+
+export const EXCHANGE_PACKS: ExchangePack[] = [
+  { id: "pack-moedas-s", payCurrency: "gems", pay: 50, getCurrency: "coins", get: 4000 },
+  { id: "pack-moedas-m", payCurrency: "gems", pay: 120, getCurrency: "coins", get: 11000, tag: "Mais popular" },
+  { id: "pack-moedas-l", payCurrency: "gems", pay: 300, getCurrency: "coins", get: 30000, tag: "Melhor valor" },
+  { id: "pack-gemas-s", payCurrency: "coins", pay: 3000, getCurrency: "gems", get: 40 },
+  { id: "pack-gemas-m", payCurrency: "coins", pay: 8000, getCurrency: "gems", get: 120, tag: "Mais popular" },
+  { id: "pack-gemas-l", payCurrency: "coins", pay: 20000, getCurrency: "gems", get: 320, tag: "Melhor valor" },
+];
+
+// --------------------------------------------------------- Passe de Elite --
+// Mirrors PASS_TIERS on the server: cumulative points per tier and the
+// reward of each track.
+export interface PassRewardDef {
+  coins?: number;
+  gems?: number;
+  itemId?: string;
+}
+
+export interface PassTierDef {
+  tier: number;
+  points: number;
+  free: PassRewardDef;
+  elite: PassRewardDef;
+}
+
+export const PASS_TIERS: PassTierDef[] = [
+  { tier: 1, points: 100, free: { coins: 200 }, elite: { gems: 25 } },
+  { tier: 2, points: 250, free: { coins: 300 }, elite: { coins: 500 } },
+  { tier: 3, points: 450, free: { coins: 400 }, elite: { gems: 40 } },
+  { tier: 4, points: 700, free: { coins: 500 }, elite: { coins: 800 } },
+  { tier: 5, points: 1000, free: { coins: 700 }, elite: { itemId: "frame-dragon" } },
+  { tier: 6, points: 1400, free: { coins: 900 }, elite: { gems: 60 } },
+  { tier: 7, points: 1900, free: { coins: 1200 }, elite: { coins: 1200 } },
+  { tier: 8, points: 2500, free: { coins: 1500 }, elite: { gems: 90, itemId: "avatar-dragon-sphere" } },
+  { tier: 9, points: 3200, free: { coins: 2000 }, elite: { gems: 150, itemId: "medal-dragon" } },
+  { tier: 10, points: 4000, free: { coins: 3000, itemId: "cue-dragon-free" }, elite: { itemId: "cue-dragon-elite", gems: 200 } },
+];
+
+// ------------------------------------------------- Assistir e Ganhar track --
+// Mirrors AD_TIERS on the server: reward unlocked at each total-views mark.
+export interface AdTier {
+  views: number;
+  kind: "coins" | "gems" | "trial" | "skin";
+  amount?: number;
+  label: string;
+}
+
+export const AD_TIERS: AdTier[] = [
+  { views: 3, kind: "coins", amount: 3000, label: "3.000 moedas" },
+  { views: 6, kind: "gems", amount: 30, label: "30 gemas" },
+  { views: 10, kind: "trial", label: "Taco Dourado Lendário por 1h" },
+  { views: 15, kind: "coins", amount: 10000, label: "10.000 moedas" },
+  { views: 20, kind: "gems", amount: 100, label: "100 gemas" },
+  { views: 25, kind: "coins", amount: 60000, label: "60.000 moedas" },
+  { views: 30, kind: "skin", label: "Pele do Dragão do Fogo — para sempre" },
+];
+
+// ------------------------------------------------------- live catalog sync --
+// The Painel Admin edits the shop live: the server stores edited items,
+// brand-new items and removed ids (getCatalogSync), and the app applies them
+// over the built-in catalog below. Everything in the game — shop, previews
+// and the in-match cue/table — reads through getShopItems()/itemById(), so an
+// admin edit shows up everywhere without an app update.
+let effectiveItems: ShopItem[] = SHOP_ITEMS;
+
+export function getShopItems(): ShopItem[] {
+  return effectiveItems;
+}
+
+export function applyCatalogSync(
+  overrides: ShopItem[],
+  customItems: ShopItem[],
+  removedIds: string[],
+): void {
+  const removed = new Set(removedIds);
+  const byId = new Map<string, ShopItem>();
+  for (const item of SHOP_ITEMS) {
+    if (!removed.has(item.id)) byId.set(item.id, item);
+  }
+  for (const item of overrides) {
+    if (!removed.has(item.id)) byId.set(item.id, item);
+  }
+  for (const item of customItems) {
+    if (!removed.has(item.id)) byId.set(item.id, item);
+  }
+  effectiveItems = [...byId.values()];
+}
+
+export function itemById(id: string): ShopItem {
+  return (
+    effectiveItems.find((i) => i.id === id) ??
+    effectiveItems[0] ??
+    SHOP_ITEMS[0]!
+  );
+}
+
+export interface AvatarDef {
+  key: string;
+  label: string;
+  // drawn Lucide icon rendered by the UI — no emoji anywhere in the game
+  icon: LucideIcon;
+  bg: string;
+}
+
+export const AVATARS: AvatarDef[] = [
+  { key: "astro", label: "Astronauta", icon: Rocket, bg: "linear-gradient(135deg,#312e81,#7c3aed)" },
+  { key: "fox", label: "Raposa", icon: Squirrel, bg: "linear-gradient(135deg,#9a3412,#ea580c)" },
+  { key: "shark", label: "Tubarão", icon: Fish, bg: "linear-gradient(135deg,#0c4a6e,#0284c7)" },
+  { key: "robot", label: "Robô", icon: Bot, bg: "linear-gradient(135deg,#334155,#0ea5e9)" },
+  { key: "queen", label: "Rainha", icon: Crown, bg: "linear-gradient(135deg,#831843,#db2777)" },
+  { key: "skull", label: "Caveira", icon: Skull, bg: "linear-gradient(135deg,#1c1917,#57534e)" },
+  { key: "dragon", label: "Dragão", icon: Flame, bg: "linear-gradient(135deg,#065f46,#0ea5e9)" },
+  { key: "cat", label: "Gato", icon: Cat, bg: "linear-gradient(135deg,#713f12,#eab308)" },
+  { key: "lion", label: "Leão", icon: PawPrint, bg: "linear-gradient(135deg,#78350f,#d97706)" },
+  // Passe Dragon (paid track): the owner's 7-star dragon sphere as the
+  // profile picture — AvatarBadge renders its real image (AVATAR_IMAGES
+  // in itemImages.ts) instead of the fallback icon below
+  { key: "dragon-sphere", label: "Esfera do Dragão", icon: Sparkles, bg: "linear-gradient(135deg,#b45309,#f97316)" },
+];
+
+export function avatarByKey(key: string): AvatarDef {
+  return AVATARS.find((a) => a.key === key) ?? AVATARS[0]!;
+}
+
+export interface MissionDef {
+  id: string;
+  title: string;
+  desc: string;
+  kind: "diaria" | "semanal";
+}
+
+export const MISSIONS: MissionDef[] = [
+  { id: "daily-play-1", title: "Entrar na mesa", desc: "Jogue 1 partida hoje", kind: "diaria" },
+  { id: "daily-pot-5", title: "Mão quente", desc: "Encaçape 5 bolas hoje", kind: "diaria" },
+  { id: "daily-win-1", title: "Vitória do dia", desc: "Vença 1 partida hoje", kind: "diaria" },
+  { id: "daily-win-hard", title: "Desafio expert", desc: "Vença a IA no nível Difícil", kind: "diaria" },
+  { id: "weekly-win-5", title: "Sequência vencedora", desc: "Vença 5 partidas nesta semana", kind: "semanal" },
+  { id: "weekly-pot-40", title: "Colecionador de caçapas", desc: "Encaçape 40 bolas nesta semana", kind: "semanal" },
+];
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  desc: string;
+  icon: string;
+}
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  { id: "first-win", title: "Primeira vitória", desc: "Vença sua primeira partida", icon: "trophy" },
+  { id: "wins-10", title: "Veterano", desc: "Vença 10 partidas", icon: "medal" },
+  { id: "wins-50", title: "Lenda da mesa", desc: "Vença 50 partidas", icon: "crown" },
+  { id: "pot-100", title: "Encaçapador", desc: "Encaçape 100 bolas no total", icon: "target" },
+  { id: "pot-500", title: "Máquina de caçapas", desc: "Encaçape 500 bolas no total", icon: "flame" },
+  { id: "win-hard", title: "Caçador de experts", desc: "Vença a IA no nível Difícil", icon: "zap" },
+  { id: "win-9ball", title: "Rei do 9 Ball", desc: "Vença uma partida de 9 Ball", icon: "nine" },
+  { id: "champion", title: "Campeão de torneio", desc: "Vença um torneio GG Bilhar", icon: "award" },
+  { id: "rich-5000", title: "Cofre cheio", desc: "Acumule 5.000 moedas", icon: "coins" },
+  { id: "collector-5", title: "Colecionador", desc: "Tenha 10 itens no inventário", icon: "package" },
+];
+
+// ------------------------------------------------------- demo data (labeled) --
+// Ranking rivals and tournament opponents are demonstration data for this
+// first version, as the brief allows ("dados locais ou de teste claramente
+// identificados"). They are rendered with a visible "demonstração" label.
+
+export interface RankRow {
+  name: string;
+  avatar: string;
+  level: number;
+  wins: number;
+  points: number;
+}
+
+export const DEMO_RANKING: RankRow[] = [
+  { name: "ReiDaMesa", avatar: "lion", level: 32, wins: 412, points: 9840 },
+  { name: "SinucaPro", avatar: "shark", level: 29, wins: 377, points: 9120 },
+  { name: "RainhaDo8", avatar: "queen", level: 27, wins: 340, points: 8650 },
+  { name: "TacoDeOuro", avatar: "astro", level: 25, wins: 301, points: 7980 },
+  { name: "Fantasma", avatar: "skull", level: 24, wins: 288, points: 7410 },
+  { name: "BilharBoy", avatar: "fox", level: 21, wins: 244, points: 6720 },
+  { name: "MiraLaser", avatar: "robot", level: 19, wins: 205, points: 5980 },
+  { name: "GataDaMesa", avatar: "cat", level: 17, wins: 176, points: 5230 },
+];
+
+export const DEMO_OPPONENTS = [
+  "BilharBoy",
+  "MiraLaser",
+  "GataDaMesa",
+  "Fantasma",
+  "TacoDeOuro",
+  "SinucaPro",
+  "RainhaDo8",
+];
+
+export const AI_NAMES: Record<string, string> = {
+  facil: "IA — Aprendiz",
+  medio: "IA — Desafiante",
+  dificil: "IA — Expert",
+};
+
+/** Display persona for the AI plates in a match (reference-game style):
+ * a level badge and an XP bar fill per difficulty. Presentation only —
+ * the bar carries no numbers, just the persona's progress fill. */
+export const AI_LEVELS: Record<string, { level: number; xpPct: number }> = {
+  facil: { level: 6, xpPct: 40 },
+  medio: { level: 12, xpPct: 65 },
+  dificil: { level: 15, xpPct: 82 },
+};
+
+export const BALL_COLORS: Record<number, string> = {
+  1: "#f6c90e",
+  2: "#1d4ed8",
+  3: "#dc2626",
+  4: "#7c3aed",
+  5: "#f97316",
+  6: "#16a34a",
+  7: "#991b1b",
+  8: "#111114",
+  9: "#f6c90e",
+  10: "#1d4ed8",
+  11: "#dc2626",
+  12: "#7c3aed",
+  13: "#f97316",
+  14: "#16a34a",
+  15: "#991b1b",
+};

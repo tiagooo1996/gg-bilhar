@@ -1,0 +1,1 @@
+{"compilerOptions":{"paths":{"@space/privileged":["./server/.generated/privileged.contract"]},"types":["bun-types"]},"extends":"./tsconfig.base.json","include":["server/src/**/*"]}

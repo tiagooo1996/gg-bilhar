@@ -1,0 +1,425 @@
+// GG Bilhar — servidor standalone (Versão 2.42).
+//
+// O jogo nasceu como espaço do Muse: o navegador chama o servidor por
+// POST ./actions e o runtime do Muse (@hatch/space-sdk) fornecia o banco,
+// os arquivos e a execução das ações. Este arquivo é o equivalente
+// standalone disso, para rodar fora do Muse (Render, plano free):
+//
+// - escuta em process.env.PORT (o Render exige);
+// - serve o cliente compilado (client/dist) com fallback SPA;
+// - despacha POST /actions para o MESMO módulo server/src/actions.ts,
+//   com o MESMO formato de Ctx que o runtime do Muse entrega
+//   (database, storage/blobs, privileged handlers) — nenhuma ação foi
+//   reescrita ou adaptada para este servidor;
+// - o banco é o SQLite local (libsql + drizzle), com as migrations de
+//   drizzle/ aplicadas na subida, exatamente como o jogo roda hoje;
+// - os handlers privilegiados (server/src/privileged.ts) rodam no mesmo
+//   processo e leem o ambiente do servidor — a chave da InfinitePay
+//   (INFINITE_PAY_API_KEY) nunca é logada nem devolvida a nenhuma ação.
+//
+// O que este servidor NÃO faz (limites honestos da v2.42):
+// - não usa o Postgres do Supabase: mesmo com DATABASE_URL configurada,
+//   os dados continuam no SQLite local. O Admin mostra "supabase" quando
+//   a variável existe (é o que o jogo faz hoje no Muse), mas o banco
+//   usado aqui ainda é o local — a troca para Postgres precisa do schema
+//   pg-core, que ainda não existe. No plano free do Render o disco é
+//   efêmero: os dados locais se perdem a cada redeploy/reinício.
+// - não tem agente, inferência nem ferramentas do Muse (ctx.agent,
+//   ctx.inference, ctx.tool): nenhuma ação do jogo usa isso hoje; se uma
+//   ação futura usar, ela falha com erro claro em vez de silencioso.
+// - ctx.invalidateQueries() é no-op: no Muse ele avisa os clientes
+//   abertos via bridge; aqui cada cliente invalida o próprio cache
+//   React Query depois das mutações, como já faz.
+//
+// Variáveis de ambiente (nenhuma secreta vai para arquivo ou log):
+// - PORT: porta HTTP (o Render define; padrão 3000).
+// - GG_DATA_DIR: onde ficam app.db e os blobs (padrão ./data).
+// - DATABASE_URL: detectada e reportada, mas não usada (ver acima).
+// - INFINITE_PAY_API_KEY: lida só pelos handlers privilegiados.
+
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import { migrate } from "drizzle-orm/libsql/migrator";
+import {
+  createPrivilegedExecutor,
+  isAction,
+  type ActionDefinition,
+  type BlobClient,
+  type BlobMetadata,
+  type Ctx,
+  type PrivilegedTransport,
+} from "@hatch/space-sdk";
+import { Actions } from "./actions";
+import { PrivilegedHandlers } from "./privileged";
+import * as schema from "./schema";
+
+// ------------------------------------------------------------ caminhos -----
+
+// Raiz do repositório: sobe de server/src até a pasta que tem
+// package.json + drizzle/ + client/dist. Funciona tanto com
+// `bun run server/src/standalone.ts` quanto com o servidor compilado.
+function findRoot(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(process.cwd()),
+    resolve(here, "..", ".."),
+    resolve(here, ".."),
+  ];
+  for (const c of candidates) {
+    try {
+      const pkg = Bun.file(join(c, "package.json"));
+      if (pkg.size > 0) return c;
+    } catch {
+      // tenta o próximo candidato
+    }
+  }
+  return resolve(here, "..", "..");
+}
+
+const ROOT = findRoot();
+const DATA_DIR = process.env.GG_DATA_DIR
+  ? resolve(process.env.GG_DATA_DIR)
+  : join(ROOT, "data");
+const DB_PATH = join(DATA_DIR, "app.db");
+const BLOBS_DIR = join(DATA_DIR, "blobs");
+const DIST_DIR = join(ROOT, "client", "dist");
+const MIGRATIONS_DIR = join(ROOT, "drizzle");
+
+const PORT = Number(process.env.PORT ?? 3000);
+if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
+  console.error(`[gg-bilhar] PORT inválida: ${process.env.PORT ?? ""}`);
+  process.exit(1);
+}
+
+const databaseUrlConfigured = (process.env.DATABASE_URL ?? "").trim().length > 0;
+const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().length > 0;
+
+// ------------------------------------------------------------------ db -----
+
+// Os diretórios são criados ANTES de abrir o banco: o cliente libsql
+// falha se a pasta ainda não existir.
+await mkdir(DATA_DIR, { recursive: true });
+await mkdir(BLOBS_DIR, { recursive: true });
+
+const libsql = createClient({ url: `file:${DB_PATH}` });
+const db = drizzle(libsql, { schema });
+
+// Aplica as migrations SQLite (drizzle/0001–0016) na subida. O migrador
+// do drizzle grava o que já foi aplicado e só roda o que falta —
+// subir de novo com o banco pronto não reaplica nada.
+await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+
+// --------------------------------------------------------------- blobs -----
+// BlobClient em disco, com o mesmo contrato do runtime do Muse:
+// put(key, bytes, { contentType }), getUrl(key) -> /blobs/<key>.
+// O contentType vai num sidecar <key>.meta.json, porque a chave do jogo
+// (profile-photo/<id>) não tem extensão para adivinhar o tipo.
+
+function assertSafeKey(key: string): void {
+  if (!key || key.startsWith("/") || key.includes("..") || key.includes("\\")) {
+    throw new Error(`Chave de blob inválida: ${key}`);
+  }
+}
+
+function blobPath(key: string): string {
+  return join(BLOBS_DIR, ...key.split("/"));
+}
+
+function blobMetaPath(key: string): string {
+  return `${blobPath(key)}.meta.json`;
+}
+
+async function readMeta(key: string): Promise<{ contentType: string } | null> {
+  try {
+    const raw = await readFile(blobMetaPath(key), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && "contentType" in parsed) {
+      return { contentType: String((parsed as { contentType: unknown }).contentType) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const blobs: BlobClient = {
+  async put(key, data, options) {
+    assertSafeKey(key);
+    const bytes =
+      typeof data === "string"
+        ? Buffer.from(data, "utf8")
+        : data instanceof Blob
+          ? Buffer.from(await data.arrayBuffer())
+          : Buffer.from(data as ArrayBuffer);
+    const path = blobPath(key);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes);
+    await writeFile(
+      blobMetaPath(key),
+      JSON.stringify({ contentType: options?.contentType ?? "application/octet-stream" }),
+      "utf8",
+    );
+  },
+
+  async getUrl(key) {
+    assertSafeKey(key);
+    return `/blobs/${key.split("/").map(encodeURIComponent).join("/")}`;
+  },
+
+  async delete(key) {
+    assertSafeKey(key);
+    await rm(blobPath(key), { force: true });
+    await rm(blobMetaPath(key), { force: true });
+  },
+
+  async head(key): Promise<BlobMetadata | null> {
+    assertSafeKey(key);
+    try {
+      const info = await stat(blobPath(key));
+      if (!info.isFile()) return null;
+      const meta = await readMeta(key);
+      return {
+        key,
+        contentType: meta?.contentType ?? "application/octet-stream",
+        size: info.size,
+        sizeBytes: info.size,
+        etag: `${info.size}-${info.mtimeMs}`,
+        visibility: "public",
+        createdAtMs: info.birthtimeMs,
+        updatedAtMs: info.mtimeMs,
+        public: true,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async list(prefix = ""): Promise<BlobMetadata[]> {
+    const out: BlobMetadata[] = [];
+    async function walk(dir: string, rel: string): Promise<void> {
+      let entries;
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const relPath = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) await walk(join(dir, e.name), relPath);
+        else if (!e.name.endsWith(".meta.json")) {
+          const meta = await blobs.head(relPath);
+          if (meta && (!prefix || meta.key.startsWith(prefix))) out.push(meta);
+        }
+      }
+    }
+    await walk(BLOBS_DIR, "");
+    return out;
+  },
+};
+
+// ---------------------------------------------------------- privileged -----
+// O transporte privilegiado é o próprio conjunto de handlers do jogo
+// (server/src/privileged.ts): eles leem o ambiente do processo e
+// devolvem só booleanos, URLs de checkout e vereditos de pagamento —
+// a chave da InfinitePay nunca sai daqui.
+
+const privilegedTransport: PrivilegedTransport = async (contract, args) => {
+  const entry = PrivilegedHandlers.entries.find((e) => e.contract.name === contract.name);
+  if (!entry) {
+    throw new Error(`Handler privilegiado '${contract.name}' não configurado no servidor standalone.`);
+  }
+  return entry.handler(args);
+};
+
+// ----------------------------------------------------------------- ctx -----
+// O Ctx que as ações recebem é o mesmo formato do runtime do Muse.
+// agent / inference / tool não existem fora do Muse: nenhuma ação do
+// jogo usa esses campos hoje; se uma ação futura usar, falha com erro
+// claro em vez de fingir que funcionou.
+
+function unavailable(what: string): never {
+  throw new Error(`${what} não está disponível no servidor standalone.`);
+}
+
+function createCtx(def: ActionDefinition): Ctx {
+  return {
+    slug: "gg-bilhar",
+    invocationId: randomUUID(),
+    spaceDir: ROOT,
+    db: (() => db) as Ctx["db"],
+    blobs,
+    executePrivileged: createPrivilegedExecutor(
+      def.privileged ?? [],
+      privilegedTransport,
+    ).executePrivileged,
+    invalidateQueries: () => {},
+    emit: () => {},
+    agent: {
+      spawnTask: async () => unavailable("Tarefas de agente (ctx.agent)"),
+      send: async () => unavailable("Tarefas de agente (ctx.agent)"),
+      status: async () => unavailable("Tarefas de agente (ctx.agent)"),
+    } as Ctx["agent"],
+    inference: {
+      complete: async () => unavailable("Inferência (ctx.inference)"),
+    } as Ctx["inference"],
+    tool: {} as Ctx["tool"],
+  };
+}
+
+// ------------------------------------------------------------- actions -----
+// O cliente (client/src/api.ts) faz POST ./actions com
+// { action, args, actionCallId } e espera { data } ou { error }.
+// O despachante valida os argumentos e a resposta com os mesmos
+// schemas zod da definição da ação, como o worker do Muse faz.
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  return "Erro interno do servidor.";
+}
+
+async function handleActions(req: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "Corpo da requisição inválido: esperado JSON." }, 400);
+  }
+  const actionName =
+    body && typeof body === "object" && "action" in body
+      ? String((body as { action: unknown }).action)
+      : "";
+  const args =
+    body && typeof body === "object" && "args" in body
+      ? (body as { args: unknown }).args
+      : {};
+  const def = (Actions as Record<string, unknown>)[actionName];
+  if (!def || !isAction(def)) {
+    return json({ error: `Ação desconhecida: ${actionName || "(vazia)"}` }, 404);
+  }
+  let parsedArgs: unknown;
+  try {
+    parsedArgs = def.request.parse(args ?? {});
+  } catch (e) {
+    return json({ error: `Argumentos inválidos para ${actionName}: ${errorMessage(e)}` }, 400);
+  }
+  try {
+    const result = await def.handler(createCtx(def), parsedArgs);
+    const data = def.response.parse(result);
+    return json({ data });
+  } catch (e) {
+    // As ações lançam Error com mensagens em português feitas para o
+    // jogador ("E-mail ou senha incorretos", "Saldo insuficiente"...):
+    // devolve a mensagem com 400 para o cliente mostrar. Erro de
+    // validação da resposta é bug do servidor: 500 genérico.
+    if (e instanceof Error && !/response validation failed/i.test(e.message)) {
+      console.error(`[gg-bilhar] ação ${actionName} falhou: ${e.message}`);
+      return json({ error: e.message }, 400);
+    }
+    console.error(`[gg-bilhar] ação ${actionName} falhou (resposta inválida):`, e);
+    return json({ error: "O servidor não conseguiu responder essa ação. Tente de novo." }, 500);
+  }
+}
+
+// -------------------------------------------------------------- static -----
+// client/dist com fallback SPA: arquivo existe -> serve; senão, e não
+// for /assets/*, devolve index.html para o React resolver a rota.
+
+function safeJoin(base: string, rel: string): string | null {
+  const resolved = resolve(base, `.${sep}${rel}`);
+  return resolved === base || resolved.startsWith(base + sep) ? resolved : null;
+}
+
+async function serveStatic(pathname: string): Promise<Response> {
+  const rel = pathname === "/" ? "/index.html" : pathname;
+  const filePath = safeJoin(DIST_DIR, rel);
+  if (filePath) {
+    const file = Bun.file(filePath);
+    if (await file.exists()) return new Response(file);
+  }
+  if (pathname.startsWith("/assets/")) return new Response("Não encontrado.", { status: 404 });
+  const index = Bun.file(join(DIST_DIR, "index.html"));
+  if (await index.exists()) return new Response(index);
+  return new Response("Cliente não compilado: rode `bun run build` antes de subir o servidor.", {
+    status: 503,
+  });
+}
+
+async function serveBlob(pathname: string): Promise<Response> {
+  const key = decodeURIComponent(pathname.slice("/blobs/".length));
+  try {
+    assertSafeKey(key);
+  } catch {
+    return new Response("Não encontrado.", { status: 404 });
+  }
+  const file = Bun.file(blobPath(key));
+  if (!(await file.exists())) return new Response("Não encontrado.", { status: 404 });
+  const meta = await readMeta(key);
+  if (meta?.contentType) {
+    return new Response(file, { headers: { "content-type": meta.contentType } });
+  }
+  return new Response(file);
+}
+
+// -------------------------------------------------------------- server -----
+
+const server = Bun.serve({
+  port: PORT,
+  hostname: "0.0.0.0",
+  async fetch(req) {
+    const url = new URL(req.url);
+    const pathname = url.pathname;
+    try {
+      if (pathname === "/actions") {
+        if (req.method !== "POST") {
+          return json({ error: "Use POST em /actions." }, 405);
+        }
+        return await handleActions(req);
+      }
+      if (pathname === "/healthz" && req.method === "GET") {
+        return json({
+          ok: true,
+          mode: databaseUrlConfigured ? "supabase-configurada" : "local",
+          time: new Date().toISOString(),
+        });
+      }
+      if (pathname.startsWith("/blobs/") && req.method === "GET") {
+        return await serveBlob(pathname);
+      }
+      if (req.method === "GET" || req.method === "HEAD") {
+        return await serveStatic(pathname);
+      }
+      return new Response("Não encontrado.", { status: 404 });
+    } catch (e) {
+      console.error("[gg-bilhar] erro no servidor:", e);
+      return json({ error: "Erro interno do servidor." }, 500);
+    }
+  },
+});
+
+console.log(`[gg-bilhar] servidor standalone v2.42 no ar em http://0.0.0.0:${server.port}`);
+console.log(`[gg-bilhar] banco local SQLite em ${DB_PATH} (migrations de drizzle/ aplicadas)`);
+console.log(`[gg-bilhar] blobs em ${BLOBS_DIR} · cliente em ${DIST_DIR}`);
+console.log(
+  `[gg-bilhar] DATABASE_URL configurada: ${databaseUrlConfigured ? "sim" : "não"} · InfinitePay configurada: ${infinitePayConfigured ? "sim" : "não"}`,
+);
+if (databaseUrlConfigured) {
+  console.log(
+    "[gg-bilhar] AVISO: DATABASE_URL está configurada, mas o servidor standalone v2.42 ainda usa o banco local SQLite — o modo Postgres precisa do schema pg-core, ainda não ligado. Os dados continuam locais (e no plano free do Render o disco é efêmero).",
+  );
+}
+
+process.on("SIGTERM", () => {
+  server.stop();
+  process.exit(0);
+});

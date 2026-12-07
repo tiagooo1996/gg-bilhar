@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GG Bilhar</string>
+    <string name="title_activity_main">GG Bilhar</string>
+    <string name="package_name">com.ggbilhar.app</string>
+    <string name="custom_url_scheme">com.ggbilhar.app</string>
+</resources>

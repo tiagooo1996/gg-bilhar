@@ -1,0 +1,87 @@
+// GG Bilhar — real artwork for shop items. The hero tacos use the
+// premium art made for the game plus the Taco Prata / Taco Vermelho
+// renders from the owner's cue zip (Versão 2.26); the cue skins use the
+// owner's own renders from that zip, and the elemental skins use tiles
+// cut from the owner's reference sheet. Items not listed here fall back
+// to the live 3D preview.
+
+import tacoDourado from "../assets/taco-dourado.webp";
+import tacoRoxoNeon from "../assets/taco-roxo-neon.webp";
+import tacoCristal from "../assets/taco-cristal.webp";
+import tacoPrata from "../assets/taco-prata.webp";
+import tacoVermelho from "../assets/taco-vermelho.webp";
+import mesaPretaPremium from "../assets/mesa-preta-premium.webp";
+import skinSabre from "../assets/skin-sabre.webp";
+import skinCaneta from "../assets/skin-caneta.webp";
+import skinDragao from "../assets/skin-dragao.webp";
+import skinTridente from "../assets/skin-tridente.webp";
+import skinLuva from "../assets/skin-luva.webp";
+import skinGuardaChuva from "../assets/skin-guarda-chuva.webp";
+import skinFoguete from "../assets/skin-foguete.webp";
+import skinRaquete from "../assets/skin-raquete.webp";
+import skinAipo from "../assets/skin-aipo.webp";
+// Coleção Elemental (Versão 2.11): static art tiles sliced with
+// GraphicsMagick from the owner's own 4x3 reference sheet — skins show
+// this still art in the shop (they do NOT spin; only Tacos-tab cues use
+// the live rotating 3D preview).
+// Passe Dragon (Versão 2.30): the owner's own files for the themed
+// first season — his banner, his two rendered cues (free + paid) and
+// the 7-star dragon sphere he sent as the paid profile picture.
+import tacoDragonFree from "../assets/taco-dragon-free.webp";
+import tacoDragonElite from "../assets/taco-dragon-elite.webp";
+import avatarDragonSphere from "../assets/avatar-dragon-sphere.webp";
+import passeDragonBanner from "../assets/passe-dragon-banner.webp";
+
+export const PASSE_DRAGON_BANNER = passeDragonBanner;
+
+/** Profile-picture images for image avatars (AvatarBadge renders these
+ * instead of the preset Lucide icon), keyed by avatarKey. */
+export const AVATAR_IMAGES: Record<string, string> = {
+  "dragon-sphere": avatarDragonSphere,
+};
+
+import skinInferno from "../assets/skin-inferno.webp";
+import skinFrostbite from "../assets/skin-frostbite.webp";
+import skinThunder from "../assets/skin-thunder.webp";
+import skinPhantom from "../assets/skin-phantom.webp";
+import skinDragonking from "../assets/skin-dragonking.webp";
+import skinPhoenix from "../assets/skin-phoenix.webp";
+import skinDivine from "../assets/skin-divine.webp";
+import skinVenom from "../assets/skin-venom.webp";
+import skinBloodmoon from "../assets/skin-bloodmoon.webp";
+import skinArcane from "../assets/skin-arcane.webp";
+import skinOcean from "../assets/skin-ocean.webp";
+import skinDiamond from "../assets/skin-diamond.webp";
+
+export const ITEM_IMAGES: Record<string, string> = {
+  "cue-dragon-free": tacoDragonFree,
+  "cue-dragon-elite": tacoDragonElite,
+  "avatar-dragon-sphere": avatarDragonSphere,
+  "cue-gold": tacoDourado,
+  "cue-neon": tacoRoxoNeon,
+  "cue-crystal": tacoCristal,
+  "cue-silver": tacoPrata,
+  "cue-red": tacoVermelho,
+  "table-black": mesaPretaPremium,
+  "skin-sabre-pixel": skinSabre,
+  "skin-caneta-dourada": skinCaneta,
+  "skin-dragao-fogo": skinDragao,
+  "skin-tridente": skinTridente,
+  "skin-luva-boxe": skinLuva,
+  "skin-guarda-chuva": skinGuardaChuva,
+  "skin-foguete": skinFoguete,
+  "skin-raquete": skinRaquete,
+  "skin-aipo": skinAipo,
+  "skin-inferno": skinInferno,
+  "skin-frostbite": skinFrostbite,
+  "skin-thunder": skinThunder,
+  "skin-phantom": skinPhantom,
+  "skin-dragon-king": skinDragonking,
+  "skin-phoenix": skinPhoenix,
+  "skin-divine": skinDivine,
+  "skin-venom": skinVenom,
+  "skin-blood-moon": skinBloodmoon,
+  "skin-arcane": skinArcane,
+  "skin-ocean-soul": skinOcean,
+  "skin-diamond": skinDiamond,
+};

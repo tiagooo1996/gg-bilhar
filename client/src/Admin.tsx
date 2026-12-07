@@ -1,0 +1,2538 @@
+// GG Bilhar — Painel Admin: the owner controls the whole game from here.
+// Players (coins, gems, level, stats, inventory, reset, delete), the shop
+// catalog (edit any item, create new ones, remove items — all live in the
+// shop and in matches) and the economy settings. Everything is backed by
+// server actions; nothing here is local-only.
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Banknote,
+  Check,
+  ChevronLeft,
+  Clapperboard,
+  Coins,
+  Database,
+  Gem,
+  Gift,
+  Package,
+  Play,
+  Plus,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
+  Undo2,
+  Users,
+  Wallet,
+  X,
+  Zap,
+} from "lucide-react";
+import { api, type ApiResponse } from "./api";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import {
+  AVATARS,
+  RARITY_COLORS,
+  RARITY_LABELS,
+  SHOP_ITEMS,
+  avatarByKey,
+  getShopItems,
+  type AbilityKind,
+  type CueDesign,
+  type CueShape,
+  type Rarity,
+  type ShopItem,
+  type SkinRank,
+} from "./game/catalog";
+import { ItemPreview } from "./game/ItemPreview";
+
+const FIELDS = actionFields<typeof Actions>();
+
+type AdminProfile = ApiResponse<typeof api, "adminListProfiles">["profiles"][number];
+type CatalogSync = ApiResponse<typeof api, "getCatalogSync">;
+type SupabaseStatus = ApiResponse<typeof api, "getSupabaseStatus">;
+
+const fmt = (n: number) => n.toLocaleString("pt-BR");
+const intOf = (s: string) => {
+  const n = Number.parseInt(s, 10);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const inputCls =
+  "w-full rounded-lg border border-[var(--border)] bg-black/40 px-3 py-2 text-sm font-bold text-[var(--text)] outline-none focus:border-[var(--accent)]";
+const labelCls = "mb-1 block text-[11px] font-black tracking-wide text-[var(--dim)] uppercase";
+
+function AvatarMini({ avatarKey, size = 40 }: { avatarKey: string; size?: number }) {
+  const a = avatarByKey(avatarKey);
+  const Icon = a.icon;
+  return (
+    <span
+      className="flex shrink-0 items-center justify-center rounded-full text-white"
+      style={{ width: size, height: size, background: a.bg }}
+      aria-hidden
+    >
+      <Icon size={Math.round(size * 0.58)} strokeWidth={2.2} />
+    </span>
+  );
+}
+
+function ColorField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const hex = /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#000000";
+  return (
+    <div>
+      <span className={labelCls}>{label}</span>
+      <span className="flex items-center gap-2">
+        <input
+          type="color"
+          value={hex}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={label}
+          className="h-10 w-12 shrink-0 cursor-pointer rounded-lg border border-[var(--border)] bg-black/40 p-1"
+        />
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={`${label} (código da cor)`}
+          className={inputCls}
+        />
+        <span className="h-8 w-8 shrink-0 rounded-lg border border-white/20" style={{ background: value }} aria-hidden />
+      </span>
+    </div>
+  );
+}
+
+function NumField({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  min?: number;
+  max?: number;
+}) {
+  return (
+    <label className="block">
+      <span className={labelCls}>{label}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        value={value}
+        min={min}
+        max={max}
+        onChange={(e) => onChange(e.target.value)}
+        className={inputCls}
+        aria-label={label}
+      />
+    </label>
+  );
+}
+
+// ------------------------------------------------------------- players tab --
+function ProfileEditor({
+  profile,
+  toast,
+  isCurrent,
+  onDeleted,
+}: {
+  profile: AdminProfile;
+  toast: (m: string) => void;
+  isCurrent: boolean;
+  onDeleted: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [coinsSet, setCoinsSet] = useState(String(profile.coins));
+  const [gemsSet, setGemsSet] = useState(String(profile.gems));
+  const [adjCoins, setAdjCoins] = useState("1000");
+  const [adjGems, setAdjGems] = useState("50");
+  const [name, setName] = useState(profile.name);
+  const [level, setLevel] = useState(String(profile.level));
+  const [xp, setXp] = useState(String(profile.xp));
+  const [wins, setWins] = useState(String(profile.wins));
+  const [losses, setLosses] = useState(String(profile.losses));
+  const [matches, setMatches] = useState(String(profile.matches));
+  const [balls, setBalls] = useState(String(profile.ballsPotted));
+  const [grantId, setGrantId] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const stateQ = useQuery({
+    queryKey: ["state", profile.id],
+    queryFn: () => api.getState({ profileId: profile.id }),
+  });
+  const owned = new Set(stateQ.data?.ownedItems ?? []);
+  const grantable = getShopItems().filter((i) => !owned.has(i.id));
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-profiles"] });
+    void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
+    void queryClient.invalidateQueries({ queryKey: ["profiles"] });
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Erro no Painel Admin.");
+
+  const setWallet = useMutation({
+    mutationFn: async () =>
+      api.adminSetWallet({ profileId: profile.id, coins: intOf(coinsSet), gems: intOf(gemsSet) }),
+    onSuccess: (r) => {
+      toast(`Saldo de ${profile.name} definido: ${fmt(r.coins)} moedas e ${fmt(r.gems)} gemas.`);
+      refresh();
+    },
+    onError: fail,
+  });
+  const adjust = useMutation({
+    mutationFn: async (sign: 1 | -1) =>
+      api.adminAdjustWallet({
+        profileId: profile.id,
+        coinsDelta: sign * Math.abs(intOf(adjCoins)),
+        gemsDelta: sign * Math.abs(intOf(adjGems)),
+      }),
+    onSuccess: (r) => {
+      toast(`Saldo atualizado: ${fmt(r.coins)} moedas e ${fmt(r.gems)} gemas.`);
+      refresh();
+    },
+    onError: fail,
+  });
+  const updateProfile = useMutation({
+    mutationFn: async () =>
+      api.adminUpdateProfile({
+        profileId: profile.id,
+        name: name.trim(),
+        level: intOf(level),
+        xp: intOf(xp),
+        wins: intOf(wins),
+        losses: intOf(losses),
+        matches: intOf(matches),
+        ballsPotted: intOf(balls),
+      }),
+    onSuccess: () => {
+      toast(`Perfil de ${name.trim()} salvo.`);
+      refresh();
+    },
+    onError: fail,
+  });
+  const grant = useMutation({
+    mutationFn: async (itemId: string) => api.adminGrantItem({ profileId: profile.id, itemId }),
+    onSuccess: (_r, itemId) => {
+      toast(`Item entregue para ${profile.name}.`);
+      setGrantId("");
+      void itemId;
+      refresh();
+    },
+    onError: fail,
+  });
+  const revoke = useMutation({
+    mutationFn: async (itemId: string) => api.adminRevokeItem({ profileId: profile.id, itemId }),
+    onSuccess: () => {
+      toast("Item removido do inventário.");
+      refresh();
+    },
+    onError: fail,
+  });
+  const reset = useMutation({
+    mutationFn: async () => api.adminResetProfile({ profileId: profile.id }),
+    onSuccess: () => {
+      toast(`${profile.name} foi reiniciado do zero.`);
+      setConfirmReset(false);
+      refresh();
+    },
+    onError: fail,
+  });
+  const del = useMutation({
+    mutationFn: async () => api.adminDeleteProfile({ profileId: profile.id }),
+    onSuccess: () => {
+      toast(`Perfil ${profile.name} excluído.`);
+      refresh();
+      onDeleted();
+    },
+    onError: fail,
+  });
+
+  return (
+    <div className="gg-panel gg-pop mt-3 p-4">
+      <div className="flex items-center gap-3">
+        <AvatarMini avatarKey={profile.avatar} size={46} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-black">
+            {profile.name}
+            {isCurrent && <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black">VOCÊ</span>}
+          </p>
+          <p className="text-xs font-bold text-[var(--dim)]">
+            Nv. {profile.level} • {fmt(profile.wins)}V / {fmt(profile.losses)}D • {fmt(profile.matches)} partidas
+          </p>
+        </div>
+      </div>
+
+      {/* wallet */}
+      <p className="mt-4 flex items-center gap-1.5 text-sm font-black">
+        <Wallet size={15} className="text-[var(--gold)]" aria-hidden /> Carteira — moedas e gemas (diamantes)
+      </p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className={labelCls}>Moedas (definir)</span>
+          <input {...FIELDS.adminSetWallet.coins} type="number" inputMode="numeric" value={coinsSet} onChange={(e) => setCoinsSet(e.target.value)} className={inputCls} aria-label="Definir moedas" />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Gemas (definir)</span>
+          <input {...FIELDS.adminSetWallet.gems} type="number" inputMode="numeric" value={gemsSet} onChange={(e) => setGemsSet(e.target.value)} className={inputCls} aria-label="Definir gemas" />
+        </label>
+      </div>
+      <button type="button" className="gg-btn-gold mt-2 w-full px-3 py-2 text-sm" onClick={() => setWallet.mutate()} disabled={setWallet.isPending}>
+        Definir saldo exato
+      </button>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <NumField label="Adicionar/remover moedas" value={adjCoins} onChange={setAdjCoins} />
+        <NumField label="Adicionar/remover gemas" value={adjGems} onChange={setAdjGems} />
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button type="button" className="gg-btn-primary px-3 py-2 text-sm" onClick={() => adjust.mutate(1)} disabled={adjust.isPending}>
+          + Adicionar
+        </button>
+        <button type="button" className="gg-btn-ghost px-3 py-2 text-sm" onClick={() => adjust.mutate(-1)} disabled={adjust.isPending}>
+          − Remover
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {[1000, 10000, 100000].map((v) => (
+          <button
+            key={v}
+            type="button"
+            className="gg-btn-ghost px-2.5 py-1.5 text-xs"
+            onClick={() =>
+              void api
+                .adminAdjustWallet({ profileId: profile.id, coinsDelta: v, gemsDelta: 0 })
+                .then(() => {
+                  toast(`+${fmt(v)} moedas para ${profile.name}.`);
+                  refresh();
+                })
+                .catch(fail)
+            }
+          >
+            <Coins size={12} className="mr-1 inline text-[var(--gold)]" aria-hidden />+{fmt(v)}
+          </button>
+        ))}
+        {[100, 1000].map((v) => (
+          <button
+            key={v}
+            type="button"
+            className="gg-btn-ghost px-2.5 py-1.5 text-xs"
+            onClick={() =>
+              void api
+                .adminAdjustWallet({ profileId: profile.id, coinsDelta: 0, gemsDelta: v })
+                .then(() => {
+                  toast(`+${fmt(v)} gemas para ${profile.name}.`);
+                  refresh();
+                })
+                .catch(fail)
+            }
+          >
+            <Gem size={12} className="mr-1 inline text-sky-300" aria-hidden />+{fmt(v)}
+          </button>
+        ))}
+      </div>
+
+      {/* profile stats */}
+      <p className="mt-5 flex items-center gap-1.5 text-sm font-black">
+        <SlidersHorizontal size={15} className="text-[var(--gold)]" aria-hidden /> Perfil e estatísticas
+      </p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className={labelCls}>Nome</span>
+          <input {...FIELDS.adminUpdateProfile.name} type="text" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} aria-label="Nome do jogador" />
+        </label>
+        <NumField label="Nível" value={level} onChange={setLevel} min={1} max={999} />
+        <NumField label="XP no nível" value={xp} onChange={setXp} min={0} />
+        <NumField label="Vitórias" value={wins} onChange={setWins} min={0} />
+        <NumField label="Derrotas" value={losses} onChange={setLosses} min={0} />
+        <NumField label="Partidas" value={matches} onChange={setMatches} min={0} />
+        <NumField label="Bolas encaçapadas" value={balls} onChange={setBalls} min={0} />
+      </div>
+      <button type="button" className="gg-btn-primary mt-2 flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={() => updateProfile.mutate()} disabled={updateProfile.isPending}>
+        <Save size={15} aria-hidden /> Salvar perfil
+      </button>
+
+      {/* inventory */}
+      <p className="mt-5 flex items-center gap-1.5 text-sm font-black">
+        <Gift size={15} className="text-[var(--gold)]" aria-hidden /> Inventário — dar e tirar itens
+      </p>
+      <div className="mt-2 flex gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Item para entregar</span>
+          <select value={grantId} onChange={(e) => setGrantId(e.target.value)} className={inputCls} aria-label="Item para entregar de graça">
+            <option value="">Escolha um item para dar de graça…</option>
+            {grantable.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="gg-btn-gold shrink-0 px-3 py-2 text-sm" disabled={!grantId || grant.isPending} onClick={() => grantId && grant.mutate(grantId)}>
+          Dar item
+        </button>
+      </div>
+      <ul className="mt-2 space-y-1.5">
+        {[...owned].map((id) => {
+          const item = getShopItems().find((i) => i.id === id) ?? SHOP_ITEMS.find((i) => i.id === id);
+          return (
+            <li key={id} className="flex items-center gap-2 rounded-lg bg-black/30 px-3 py-2 text-sm font-bold">
+              <span className="min-w-0 flex-1 truncate">{item?.name ?? id}</span>
+              <button
+                type="button"
+                className="gg-btn-ghost flex shrink-0 items-center gap-1 px-2 py-1 text-xs"
+                onClick={() => revoke.mutate(id)}
+                disabled={revoke.isPending}
+                aria-label={`Tirar ${item?.name ?? id} do inventário`}
+              >
+                <X size={13} aria-hidden /> Tirar
+              </button>
+            </li>
+          );
+        })}
+        {owned.size === 0 && <li className="text-xs font-semibold text-[var(--dim)]">Carregando inventário…</li>}
+      </ul>
+
+      {/* danger zone */}
+      <div className="mt-5 grid grid-cols-2 gap-2">
+        {confirmReset ? (
+          <button type="button" className="rounded-xl bg-red-600 px-3 py-2 text-sm font-black text-white" onClick={() => reset.mutate()} disabled={reset.isPending}>
+            Confirmar reinício?
+          </button>
+        ) : (
+          <button type="button" className="gg-btn-ghost flex items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={() => setConfirmReset(true)}>
+            <RotateCcw size={15} aria-hidden /> Reiniciar perfil
+          </button>
+        )}
+        {confirmDelete ? (
+          <button type="button" className="rounded-xl bg-red-600 px-3 py-2 text-sm font-black text-white" onClick={() => del.mutate()} disabled={del.isPending}>
+            Confirmar exclusão?
+          </button>
+        ) : (
+          <button type="button" className="gg-btn-ghost flex items-center justify-center gap-1.5 px-3 py-2 text-sm text-red-300" onClick={() => setConfirmDelete(true)}>
+            <Trash2 size={15} aria-hidden /> Excluir perfil
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------- items tab --
+const ABILITY_KINDS: Array<{ kind: AbilityKind; label: string }> = [
+  { kind: "mira-firme", label: "Mira Firme — linha de mira estendida" },
+  { kind: "tacada-ouro", label: "Tacada Forte — mais força na próxima tacada" },
+  { kind: "mira-neon", label: "Mira Neon — trajetória completa por alguns segundos" },
+  { kind: "efeito-perfeito", label: "Efeito Perfeito — spin máximo" },
+  { kind: "corte-luz", label: "Corte de Luz — linha de desvio por alguns segundos" },
+  { kind: "assinatura-ouro", label: "Assinatura de Ouro — guias estendidas por alguns segundos" },
+  { kind: "furia-dragao", label: "Fúria do Dragão — força máxima com chamas" },
+  { kind: "chama-tripla", label: "Chama Tripla — efeito multiplicado" },
+  { kind: "sorte-aipo", label: "Sorte do Aipo — bola na boca da caçapa cai" },
+];
+
+const SHAPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "", label: "Nenhuma (taco normal)" },
+  { value: "trident", label: "Tridente (3 pontas)" },
+  { value: "glove", label: "Luva de boxe" },
+  { value: "umbrella", label: "Guarda-chuva" },
+  { value: "rocket", label: "Foguete" },
+  { value: "racket", label: "Raquete" },
+  { value: "celery", label: "Aipo com folhas" },
+  { value: "saber", label: "Sabre de luz — guarda dourada + lâmina ciano" },
+  { value: "pen", label: "Caneta-tinteiro (pena dourada)" },
+  { value: "dragon", label: "Cabeça de dragão dourada" },
+  { value: "ice", label: "Cristais de gelo" },
+  { value: "prism", label: "Cristal prismático" },
+  { value: "inferno", label: "Inferno — chamas e gema de lava" },
+  { value: "frostbite", label: "Frostbite — cristais de gelo azuis" },
+  { value: "thunder", label: "Thunder — raio dourado" },
+  { value: "phantom", label: "Phantom — gema fantasma roxa" },
+  { value: "dragonking", label: "Dragon King — cabeça de dragão esmeralda" },
+  { value: "phoenix", label: "Phoenix — penas de fogo" },
+  { value: "divine", label: "Divine — auréola e estrela celestial" },
+  { value: "venom", label: "Venom — caveira tóxica verde" },
+  { value: "skullbat", label: "Venom — taco de beisebol com caveira (modelo 3D)" },
+  { value: "gohanstaff", label: "Passe Dragon — bastão do Gohan (modelo 3D)" },
+  { value: "bloodmoon", label: "Blood Moon — lua vermelha" },
+  { value: "arcane", label: "Arcane — gema e anéis arcanos" },
+  { value: "ocean", label: "Ocean Soul — gota e onda azuis" },
+  { value: "diamond", label: "Diamond — cristal prismático grande" },
+];
+
+const DESIGN_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "", label: "Nenhuma (cor lisa)" },
+  { value: "wood", label: "Madeira com veios" },
+  { value: "carbon-pro", label: "Carbono fosco profissional" },
+  { value: "gold-engraved", label: "Ouro entalhado (Dourado)" },
+  { value: "silver-engraved", label: "Prata entalhada (Prata)" },
+  { value: "red-flames", label: "Chamas vermelhas (Vermelho)" },
+  { value: "neon-circuit", label: "Circuitos neon roxos (Roxo Neon)" },
+  { value: "crystal", label: "Cristal facetado transparente" },
+  { value: "legend", label: "Lendário GG — ouro e violeta" },
+  { value: "elite", label: "Elite GG — violeta e ouro" },
+  { value: "trident-regal", label: "Tridente — branco, negro e ouro" },
+  { value: "dragon-scales", label: "Escamas de dragão douradas" },
+  { value: "pen-gold", label: "Caneta — ouro polido" },
+  { value: "saber-energy", label: "Sabre — lâmina de energia ciano" },
+  { value: "rocket-art", label: "Foguete — amarelo e painéis vermelhos" },
+  { value: "glove-art", label: "Luva — negro, ouro e roxo" },
+  { value: "umbrella-art", label: "Guarda-chuva — negro e roxo" },
+  { value: "racket-art", label: "Raquete — carbono negro e roxo" },
+  { value: "celery-art", label: "Aipo — talo verde com faixas de ouro" },
+  { value: "lava", label: "Inferno — lava rachada" },
+  { value: "ice-crystal", label: "Frostbite — cristal de gelo azul" },
+  { value: "lightning", label: "Thunder — raios dourados em espiral" },
+  { value: "phantom-art", label: "Phantom — espiral roxa e gema" },
+  { value: "dragonking-art", label: "Dragon King — escamas verdes e ouro" },
+  { value: "phoenix-art", label: "Phoenix — penas de ouro e fogo" },
+  { value: "divine-art", label: "Divine — branco, ouro e estrelas" },
+  { value: "venom-art", label: "Venom — caveira tóxica" },
+  { value: "dragon-stars", label: "Passe Dragon — estrelas laranjas e runas (taco grátis)" },
+  { value: "bloodmoon-art", label: "Blood Moon — lua de sangue" },
+  { value: "arcane-art", label: "Arcane — runas roxas" },
+  { value: "ocean-art", label: "Ocean Soul — ondas prateadas" },
+  { value: "diamond-art", label: "Diamond — cristal prismático" },
+  { value: "ice-eternal", label: "Gelo Eterno — cristal de gelo claro" },
+];
+
+const CATEGORY_LABELS: Record<ShopItem["category"], string> = {
+  tacos: "Tacos",
+  peles: "Skins",
+  mesas: "Mesas",
+  avatares: "Avatares",
+  efeitos: "Efeitos",
+  molduras: "Molduras",
+};
+
+function ItemEditor({
+  initial,
+  isNew,
+  toast,
+  onClose,
+}: {
+  initial: ShopItem;
+  isNew: boolean;
+  toast: (m: string) => void;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [item, setItem] = useState<ShopItem>(initial);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const set = (patch: Partial<ShopItem>) => setItem((prev) => ({ ...prev, ...patch }));
+  const isCue = item.category === "tacos" || item.category === "peles";
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Erro ao salvar o item.");
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    void queryClient.invalidateQueries({ queryKey: ["state"] });
+  };
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const payload: ShopItem = {
+        id: item.id.trim(),
+        name: item.name.trim(),
+        category: item.category,
+        rarity: item.rarity,
+        price: Math.max(0, Math.round(item.price) || 0),
+        blurb: item.blurb,
+      };
+      if (item.category === "peles") {
+        if (item.rank) payload.rank = item.rank;
+        if (item.eventOnly) payload.eventOnly = true;
+        if (item.rewardOnly) payload.rewardOnly = true;
+      }
+      if (isCue || item.category === "tacos") {
+        if (item.currency) payload.currency = "gems";
+      }
+      if (isCue) {
+        payload.cueColors = item.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" };
+        if (item.cueGlow) payload.cueGlow = item.cueGlow;
+        if (item.cueShape) payload.cueShape = item.cueShape;
+        if (item.cueDesign) payload.cueDesign = item.cueDesign;
+        if (item.stats) payload.stats = item.stats;
+        if (item.ability) payload.ability = item.ability;
+      }
+      if (item.category === "mesas") {
+        payload.felt = item.felt ?? "#1577d2";
+        payload.rail = item.rail ?? "#3a2a1c";
+      }
+      if (item.category === "avatares") payload.avatarKey = item.avatarKey ?? "astro";
+      if (item.category === "efeitos") payload.fxColor = item.fxColor ?? "";
+      if (item.category === "molduras") {
+        payload.frameCss = item.frameCss ?? "transparent";
+        if (item.modelKey) payload.modelKey = item.modelKey;
+      }
+      return api.adminUpsertItem({ item: payload });
+    },
+    onSuccess: () => {
+      toast(`"${item.name}" salvo — já está valendo na loja e nas partidas.`);
+      refresh();
+      onClose();
+    },
+    onError: fail,
+  });
+
+  const remove = useMutation({
+    mutationFn: async () => api.adminRemoveItem({ itemId: item.id }),
+    onSuccess: () => {
+      toast(`"${item.name}" saiu da loja. Quem já tinha, mantém no inventário.`);
+      refresh();
+      onClose();
+    },
+    onError: fail,
+  });
+
+  const stats = item.stats;
+  const ability = item.ability;
+  const setStat = (key: keyof NonNullable<ShopItem["stats"]>, v: string) => {
+    if (!stats) return;
+    set({ stats: { ...stats, [key]: Math.max(0, Math.min(100, intOf(v))) } });
+  };
+  const setAbility = (patch: Partial<NonNullable<ShopItem["ability"]>>) => {
+    if (!ability) return;
+    set({ ability: { ...ability, ...patch } });
+  };
+
+  return (
+    <div className="gg-panel gg-pop mt-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-base font-black">{isNew ? "Novo item" : `Editar: ${initial.name}`}</p>
+        <button type="button" className="gg-btn-ghost flex h-9 w-9 items-center justify-center" onClick={onClose} aria-label="Fechar editor de item">
+          <X size={17} />
+        </button>
+      </div>
+
+      {(item.category === "tacos" || item.category === "peles" || item.category === "mesas") && (
+        <div className="mt-3 overflow-hidden rounded-xl">
+          {/* skins never spin — only Tacos-tab cues rotate */}
+          <ItemPreview item={item} height={150} spin={item.category !== "peles"} />
+        </div>
+      )}
+      {item.category === "avatares" && (
+        <div className="mt-3 flex justify-center">
+          <AvatarMini avatarKey={item.avatarKey ?? "astro"} size={76} />
+        </div>
+      )}
+      {item.category === "efeitos" && (
+        <div className="mt-3 flex justify-center">
+          {item.fxColor ? (
+            <span className="h-14 w-14 rounded-full" style={{ background: `radial-gradient(circle at 34% 30%, #fff, ${item.fxColor})`, boxShadow: `0 0 24px ${item.fxColor}` }} aria-hidden />
+          ) : (
+            <span className="h-14 w-14 rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #fff, #cfcfd6)" }} aria-hidden />
+          )}
+        </div>
+      )}
+      {item.category === "molduras" && (
+        <div className="mt-3 flex justify-center">
+          <AvatarMini avatarKey="astro" size={76} />
+        </div>
+      )}
+
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <label className="block col-span-2">
+          <span className={labelCls}>Nome do item</span>
+          <input {...FIELDS.adminUpsertItem.item.name} type="text" value={item.name} onChange={(e) => set({ name: e.target.value })} className={inputCls} aria-label="Nome do item" />
+        </label>
+        <label className="block col-span-2">
+          <span className={labelCls}>Descrição (aparece na loja)</span>
+          <textarea {...FIELDS.adminUpsertItem.item.blurb} value={item.blurb} onChange={(e) => set({ blurb: e.target.value })} className={inputCls} rows={2} aria-label="Descrição do item" />
+        </label>
+        {isNew ? (
+          <>
+            <label className="block">
+              <span className={labelCls}>Código (id único)</span>
+              <input {...FIELDS.adminRemoveItem.itemId} type="text" value={item.id} onChange={(e) => set({ id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} className={inputCls} aria-label="Código único do item" />
+            </label>
+            <label className="block">
+              <span className={labelCls}>Categoria</span>
+              <select
+                value={item.category}
+                onChange={(e) => {
+                  const category = e.target.value as ShopItem["category"];
+                  const patch: Partial<ShopItem> = { category };
+                  if ((category === "tacos" || category === "peles") && !item.cueColors) {
+                    patch.cueColors = { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" };
+                    patch.stats = { precisao: 70, forca: 70, efeito: 70, controle: 70 };
+                  }
+                  if (category === "mesas" && !item.felt) {
+                    patch.felt = "#1577d2";
+                    patch.rail = "#3a2a1c";
+                  }
+                  if (category === "avatares" && !item.avatarKey) patch.avatarKey = "astro";
+                  set(patch);
+                }}
+                className={inputCls}
+                aria-label="Categoria do item"
+              >
+                {(Object.keys(CATEGORY_LABELS) as Array<ShopItem["category"]>).map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : (
+          <p className="col-span-2 text-xs font-bold text-[var(--dim)]">
+            Categoria: {CATEGORY_LABELS[item.category]} • Código: {item.id}
+          </p>
+        )}
+        <label className="block">
+          <span className={labelCls}>Raridade</span>
+          <select value={item.rarity} onChange={(e) => set({ rarity: e.target.value as Rarity })} className={inputCls} aria-label="Raridade">
+            {(Object.keys(RARITY_LABELS) as Rarity[]).map((r) => (
+              <option key={r} value={r}>
+                {RARITY_LABELS[r]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {item.category === "peles" && (
+          <label className="block">
+            <span className={labelCls}>Rank da pele</span>
+            <select value={item.rank ?? ""} onChange={(e) => set({ rank: (e.target.value || undefined) as SkinRank | undefined })} className={inputCls} aria-label="Rank da pele">
+              <option value="">Sem rank</option>
+              {(["S", "A", "B", "C"] as SkinRank[]).map((r) => (
+                <option key={r} value={r}>
+                  Rank {r}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <NumField label="Preço" value={String(item.price)} onChange={(v) => set({ price: intOf(v) })} min={0} />
+        <label className="block">
+          <span className={labelCls}>Moeda do preço</span>
+          <select value={item.currency ?? "coins"} onChange={(e) => set({ currency: e.target.value === "gems" ? "gems" : undefined })} className={inputCls} aria-label="Moeda do preço">
+            <option value="coins">Moedas</option>
+            <option value="gems">Gemas (diamantes)</option>
+          </select>
+        </label>
+      </div>
+
+      {item.category === "peles" && (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={item.eventOnly ? "gg-btn-primary px-3 py-2 text-sm" : "gg-btn-ghost px-3 py-2 text-sm"}
+            onClick={() => set({ eventOnly: !item.eventOnly, rewardOnly: false })}
+            aria-pressed={!!item.eventOnly}
+          >
+            Apenas em eventos {item.eventOnly ? "✓" : ""}
+          </button>
+          <button
+            type="button"
+            className={item.rewardOnly ? "gg-btn-primary px-3 py-2 text-sm" : "gg-btn-ghost px-3 py-2 text-sm"}
+            onClick={() => set({ rewardOnly: !item.rewardOnly, eventOnly: false })}
+            aria-pressed={!!item.rewardOnly}
+          >
+            Recompensa de anúncios {item.rewardOnly ? "✓" : ""}
+          </button>
+        </div>
+      )}
+
+      {isCue && (
+        <>
+          <p className="mt-5 text-sm font-black">Status do taco (0–100)</p>
+          {stats ? (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <NumField label="Precisão" value={String(stats.precisao)} onChange={(v) => setStat("precisao", v)} min={0} max={100} />
+              <NumField label="Força" value={String(stats.forca)} onChange={(v) => setStat("forca", v)} min={0} max={100} />
+              <NumField label="Efeito" value={String(stats.efeito)} onChange={(v) => setStat("efeito", v)} min={0} max={100} />
+              <NumField label="Controle" value={String(stats.controle)} onChange={(v) => setStat("controle", v)} min={0} max={100} />
+              <NumField label="Sorte (opcional)" value={String(stats.sorte ?? 0)} onChange={(v) => setStat("sorte", v)} min={0} max={100} />
+            </div>
+          ) : (
+            <button type="button" className="gg-btn-ghost mt-2 px-3 py-2 text-sm" onClick={() => set({ stats: { precisao: 70, forca: 70, efeito: 70, controle: 70 } })}>
+              Adicionar status
+            </button>
+          )}
+
+          <p className="mt-5 flex items-center gap-1.5 text-sm font-black">
+            <Zap size={15} className="text-[var(--gold)]" aria-hidden /> Habilidade ativa
+          </p>
+          {ability ? (
+            <div className="mt-2 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block col-span-2">
+                  <span className={labelCls}>Tipo de habilidade</span>
+                  <select value={ability.kind} onChange={(e) => setAbility({ kind: e.target.value as AbilityKind })} className={inputCls} aria-label="Tipo de habilidade">
+                    {ABILITY_KINDS.map((k) => (
+                      <option key={k.kind} value={k.kind}>
+                        {k.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className={labelCls}>Nome da habilidade</span>
+                  <input {...FIELDS.adminUpsertItem.item.ability.name} type="text" value={ability.name} onChange={(e) => setAbility({ name: e.target.value })} className={inputCls} aria-label="Nome da habilidade" />
+                </label>
+                <ColorField label="Cor da habilidade" value={ability.color} onChange={(v) => setAbility({ color: v })} />
+                <label className="block col-span-2">
+                  <span className={labelCls}>Descrição da habilidade</span>
+                  <textarea {...FIELDS.adminUpsertItem.item.ability.desc} value={ability.desc} onChange={(e) => setAbility({ desc: e.target.value })} className={inputCls} rows={2} aria-label="Descrição da habilidade" />
+                </label>
+                <NumField label="Usos por partida" value={String(ability.uses)} onChange={(v) => setAbility({ uses: Math.max(1, Math.min(9, intOf(v))) })} min={1} max={9} />
+                <NumField label="Recarga (segundos)" value={String(ability.cooldownSec)} onChange={(v) => setAbility({ cooldownSec: Math.max(0, intOf(v)) })} min={0} />
+                <NumField label="Duração (s, 0 = sem duração)" value={String(ability.durationSec ?? 0)} onChange={(v) => setAbility({ durationSec: intOf(v) > 0 ? intOf(v) : undefined })} min={0} />
+                <NumField label="Multiplicador de força (ex.: 130 = +30%)" value={String(Math.round((ability.powerMult ?? 1) * 100))} onChange={(v) => setAbility({ powerMult: intOf(v) > 100 ? intOf(v) / 100 : undefined })} min={100} max={300} />
+                <NumField label="Multiplicador de efeito (100 = normal)" value={String(Math.round((ability.spinMult ?? 1) * 100))} onChange={(v) => setAbility({ spinMult: intOf(v) > 100 ? intOf(v) / 100 : undefined })} min={100} max={500} />
+              </div>
+              <button type="button" className="gg-btn-ghost px-3 py-2 text-xs" onClick={() => set({ ability: undefined })}>
+                Remover habilidade
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="gg-btn-ghost mt-2 px-3 py-2 text-sm"
+              onClick={() =>
+                set({
+                  ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida.", uses: 1, cooldownSec: 12, color: "#e9d5ff" },
+                })
+              }
+            >
+              Adicionar habilidade ativa
+            </button>
+          )}
+
+          <p className="mt-5 text-sm font-black">Visual do taco na partida</p>
+          <div className="mt-2 grid grid-cols-1 gap-2">
+            <ColorField label="Cor do cabo (frente)" value={item.cueColors?.shaft ?? "#c89b62"} onChange={(v) => set({ cueColors: { shaft: v, wrap: item.cueColors?.wrap ?? "#5b3a1e", tip: item.cueColors?.tip ?? "#3b82f6" } })} />
+            <ColorField label="Cor da empunhadura" value={item.cueColors?.wrap ?? "#5b3a1e"} onChange={(v) => set({ cueColors: { shaft: item.cueColors?.shaft ?? "#c89b62", wrap: v, tip: item.cueColors?.tip ?? "#3b82f6" } })} />
+            <ColorField label="Cor da ponta" value={item.cueColors?.tip ?? "#3b82f6"} onChange={(v) => set({ cueColors: { shaft: item.cueColors?.shaft ?? "#c89b62", wrap: item.cueColors?.wrap ?? "#5b3a1e", tip: v } })} />
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className={labelCls}>Forma especial 3D</span>
+              <select value={item.cueShape ?? ""} onChange={(e) => set({ cueShape: (e.target.value || undefined) as CueShape | undefined })} className={inputCls} aria-label="Forma especial 3D do taco">
+                {SHAPE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div>
+              <span className={labelCls}>Brilho neon</span>
+              {item.cueGlow ? (
+                <div className="flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <ColorField label="Cor do brilho" value={item.cueGlow} onChange={(v) => set({ cueGlow: v })} />
+                  </div>
+                  <button type="button" className="gg-btn-ghost shrink-0 px-2.5 py-2 text-xs" onClick={() => set({ cueGlow: undefined })}>
+                    Sem brilho
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="gg-btn-ghost px-3 py-2 text-sm" onClick={() => set({ cueGlow: "#a855f7" })}>
+                  Adicionar brilho
+                </button>
+              )}
+            </div>
+          </div>
+          <label className="mt-3 block">
+            <span className={labelCls}>Arte da superfície 3D (pintura do taco na partida)</span>
+            <select value={item.cueDesign ?? ""} onChange={(e) => set({ cueDesign: (e.target.value || undefined) as CueDesign | undefined })} className={inputCls} aria-label="Arte da superfície 3D do taco">
+              {DESIGN_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+
+      {item.category === "mesas" && (
+        <div className="mt-4 grid grid-cols-1 gap-2">
+          <ColorField label="Cor do feltro" value={item.felt ?? "#1577d2"} onChange={(v) => set({ felt: v })} />
+          <ColorField label="Cor da madeira (bordas)" value={item.rail ?? "#3a2a1c"} onChange={(v) => set({ rail: v })} />
+        </div>
+      )}
+      {item.category === "avatares" && (
+        <label className="mt-4 block">
+          <span className={labelCls}>Personagem do avatar</span>
+          <select value={item.avatarKey ?? "astro"} onChange={(e) => set({ avatarKey: e.target.value })} className={inputCls} aria-label="Personagem do avatar">
+            {AVATARS.map((a) => (
+              <option key={a.key} value={a.key}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {item.category === "efeitos" && (
+        <div className="mt-4">
+          <ColorField label="Cor do rastro (vazio = sem efeito)" value={item.fxColor ?? ""} onChange={(v) => set({ fxColor: v })} />
+        </div>
+      )}
+      {item.category === "molduras" && (
+        <div className="mt-4 space-y-3">
+          <ColorField label="Cor do anel da moldura" value={item.frameCss ?? "transparent"} onChange={(v) => set({ frameCss: v })} />
+          <label className="block">
+            <span className={labelCls}>Modelo 3D da prévia</span>
+            <select
+              className={inputCls}
+              value={item.modelKey ?? ""}
+              onChange={(e) => set({ modelKey: (e.target.value || undefined) as ShopItem["modelKey"] })}
+              aria-label="Modelo 3D da prévia da moldura"
+            >
+              <option value="">Nenhum (só a cor do anel)</option>
+              <option value="gemframe">Moldura de gemas do Passe Dragon (modelo 3D)</option>
+              <option value="saiyanicon">Medalha Super Saiyajin do Passe Dragon (modelo 3D)</option>
+            </select>
+          </label>
+        </div>
+      )}
+
+      <button type="button" className="gg-btn-gold mt-5 flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm" onClick={() => save.mutate()} disabled={save.isPending || !item.name.trim()}>
+        <Save size={16} aria-hidden /> {isNew ? "Criar item na loja" : "Salvar alterações"}
+      </button>
+      {!isNew && (
+        confirmRemove ? (
+          <button type="button" className="mt-2 w-full rounded-xl bg-red-600 px-3 py-2.5 text-sm font-black text-white" onClick={() => remove.mutate()} disabled={remove.isPending}>
+            Confirmar: tirar "{item.name}" da loja?
+          </button>
+        ) : (
+          <button type="button" className="gg-btn-ghost mt-2 flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm text-red-300" onClick={() => setConfirmRemove(true)}>
+            <Trash2 size={15} aria-hidden /> Remover da loja
+          </button>
+        )
+      )}
+    </div>
+  );
+}
+
+function ItemsTab({ toast, catalog }: { toast: (m: string) => void; catalog: CatalogSync | undefined }) {
+  const queryClient = useQueryClient();
+  const [category, setCategory] = useState<"todos" | ShopItem["category"]>("todos");
+  const [editing, setEditing] = useState<{ item: ShopItem; isNew: boolean } | null>(null);
+  const items = getShopItems().filter((i) => category === "todos" || i.category === category);
+  const removedBuiltins = SHOP_ITEMS.filter((i) => (catalog?.removedIds ?? []).includes(i.id));
+  const customIds = new Set((catalog?.customItems ?? []).map((i) => i.id));
+  const overrideIds = new Set((catalog?.overrides ?? []).map((i) => i.id));
+
+  const restore = useMutation({
+    mutationFn: async (item: ShopItem) => api.adminUpsertItem({ item }),
+    onSuccess: (_r, item) => {
+      toast(`"${item.name}" voltou para a loja.`);
+      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao restaurar."),
+  });
+
+  const newDraft = (): ShopItem => ({
+    id: `custom-${Date.now().toString(36)}`,
+    name: "Novo taco",
+    category: "tacos",
+    rarity: "comum",
+    price: 1000,
+    blurb: "Criado no Painel Admin.",
+    cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
+    stats: { precisao: 70, forca: 70, efeito: 70, controle: 70 },
+    ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida.", uses: 1, cooldownSec: 12, color: "#e9d5ff" },
+  });
+
+  return (
+    <div>
+      <button type="button" className="gg-btn-gold flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm" onClick={() => setEditing({ item: newDraft(), isNew: true })}>
+        <Plus size={16} aria-hidden /> Criar item novo
+      </button>
+      <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Categorias de itens">
+        {(["todos", "tacos", "peles", "mesas", "avatares", "efeitos", "molduras"] as const).map((c) => (
+          <button
+            key={c}
+            type="button"
+            role="tab"
+            aria-selected={category === c}
+            className={category === c ? "gg-btn-primary shrink-0 px-3 py-1.5 text-xs" : "gg-btn-ghost shrink-0 px-3 py-1.5 text-xs"}
+            onClick={() => setCategory(c)}
+          >
+            {c === "todos" ? "Todos" : CATEGORY_LABELS[c]}
+          </button>
+        ))}
+      </div>
+
+      {editing && (
+        <ItemEditor
+          key={`${editing.item.id}-${editing.isNew ? "new" : "edit"}`}
+          initial={editing.item}
+          isNew={editing.isNew}
+          toast={toast}
+          onClose={() => setEditing(null)}
+        />
+      )}
+
+      <ul className="mt-3 space-y-2">
+        {items.map((item) => (
+          <li key={item.id}>
+            <button
+              type="button"
+              className="gg-panel flex w-full items-center gap-3 p-3 text-left"
+              onClick={() => setEditing({ item, isNew: false })}
+              aria-label={`Editar ${item.name}`}
+            >
+              {item.category === "avatares" ? (
+                <AvatarMini avatarKey={item.avatarKey ?? "astro"} size={40} />
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-lg font-black" style={{ background: "rgba(0,0,0,0.4)", color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }} aria-hidden>
+                  {item.name.slice(0, 1)}
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-black">{item.name}</span>
+                <span className="block text-xs font-bold text-[var(--dim)]">
+                  {CATEGORY_LABELS[item.category]} • {RARITY_LABELS[item.rarity]}
+                  {item.price > 0 ? ` • ${fmt(item.price)} ${item.currency === "gems" ? "gemas" : "moedas"}` : " • grátis"}
+                  {item.eventOnly ? " • só em eventos" : ""}
+                  {item.rewardOnly ? " • recompensa de anúncios" : ""}
+                </span>
+              </span>
+              {customIds.has(item.id) && <span className="shrink-0 rounded bg-green-600 px-1.5 py-0.5 text-[10px] font-black text-white">NOVO</span>}
+              {overrideIds.has(item.id) && <span className="shrink-0 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black">EDITADO</span>}
+              <span className="shrink-0 text-xs font-black text-[var(--gold)]">Editar</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {removedBuiltins.length > 0 && (
+        <div className="mt-5">
+          <p className="text-sm font-black text-[var(--dim)]">Removidos da loja</p>
+          <ul className="mt-2 space-y-2">
+            {removedBuiltins.map((item) => (
+              <li key={item.id} className="gg-panel flex items-center gap-3 p-3 opacity-70">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-black">{item.name}</span>
+                  <span className="block text-xs font-bold text-[var(--dim)]">{CATEGORY_LABELS[item.category]}</span>
+                </span>
+                <button type="button" className="gg-btn-ghost flex shrink-0 items-center gap-1 px-2.5 py-1.5 text-xs" onClick={() => restore.mutate(item)} disabled={restore.isPending}>
+                  <Undo2 size={13} aria-hidden /> Restaurar
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ----------------------------------------------------------- recarga tab --
+// Real-money recharge control: the owner prices every BRL pack and the
+// Elite Pass here, and confirms/cancels purchase orders. Confirming an
+// order is what credits the player — it stands in for the payment
+// provider's webhook until the owner connects the payment API keys, at
+// which point confirmations arrive automatically and this stays as the
+// manual override.
+type RechargePackRow = {
+  id: string;
+  kind: "gemas" | "moedas";
+  amount: string;
+  bonus: string;
+  priceReais: string;
+  tag: string;
+  payLink: string;
+};
+
+const centsToReais = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
+const reaisToCents = (s: string) => {
+  const n = Number.parseFloat(s.replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+};
+const fmtBrl = (cents: number) =>
+  (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+type PassConfigData = ApiResponse<typeof api, "adminGetSettings">["passConfig"];
+type PassRewardData = PassConfigData["tiers"][number]["free"];
+
+/** Passe de Elite editor (Versão 2.30): the owner renames the pass,
+ * swaps its banner and rewrites every tier's rewards (coins, gems or
+ * any catalog item, per track) — the pass screen and the reward claims
+ * read the saved configuration, never a hardcoded copy. */
+function PassEditor({ toast }: { toast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({}) });
+  const [draft, setDraft] = useState<PassConfigData | null>(null);
+  const config = draft ?? settingsQ.data?.passConfig ?? null;
+  const items = getShopItems();
+
+  const save = useMutation({
+    mutationFn: async () => api.adminUpdatePassConfig({ config: config! }),
+    onSuccess: () => {
+      toast("Passe salvo — nome, banner e recompensas já estão valendo.");
+      setDraft(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["pass"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar o passe."),
+  });
+
+  if (!config) {
+    return (
+      <div className="gg-panel p-4">
+        <p className="font-black">Editar o Passe de Elite</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando a configuração do passe…</p>
+      </div>
+    );
+  }
+
+  const setTierPoints = (i: number, v: string) =>
+    setDraft({ ...config, tiers: config.tiers.map((t, j) => (j === i ? { ...t, points: Math.max(0, intOf(v)) } : t)) });
+  const setReward = (i: number, track: "free" | "elite", patch: Partial<PassRewardData>) =>
+    setDraft({
+      ...config,
+      tiers: config.tiers.map((t, j) => (j === i ? { ...t, [track]: { ...t[track], ...patch } } : t)),
+    });
+  const rewardFields = (i: number, track: "free" | "elite") => {
+    const r = config.tiers[i]![track];
+    const num = (label: string, key: "coins" | "gems", v: number | undefined) => (
+      <label className="block flex-1">
+        <span className={labelCls}>{label}</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          value={v ?? 0}
+          onChange={(e) => setReward(i, track, { [key]: Math.max(0, intOf(e.target.value)) || undefined })}
+          className={inputCls}
+          aria-label={`${label} — nível ${i + 1}, trilha ${track === "elite" ? "Elite" : "grátis"}`}
+        />
+      </label>
+    );
+    return (
+      <div className="flex flex-wrap items-end gap-2">
+        {num("Moedas", "coins", r.coins)}
+        {num("Diamantes", "gems", r.gems)}
+        <label className="block min-w-40 flex-1">
+          <span className={labelCls}>Item (opcional)</span>
+          <select
+            className={inputCls}
+            value={r.itemId ?? ""}
+            onChange={(e) => setReward(i, track, { itemId: e.target.value || undefined })}
+            aria-label={`Item — nível ${i + 1}, trilha ${track === "elite" ? "Elite" : "grátis"}`}
+          >
+            <option value="">Nenhum item</option>
+            {items.map((it) => (
+              <option key={it.id} value={it.id}>
+                {it.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    );
+  };
+
+  return (
+    <div className="gg-panel p-4">
+      <p className="font-black">Editar o Passe de Elite — nome, banner e itens</p>
+      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+        O tema atual é o PASSE DRAGON. Troque o nome, a temporada e o banner, e monte as recompensas de
+        cada nível: moedas, diamantes ou qualquer item do catálogo, na trilha grátis e na Elite.
+      </p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <label className="block">
+          <span className={labelCls}>Nome do passe</span>
+          <input
+            {...FIELDS.adminUpdatePassConfig.config.name}
+            type="text"
+            value={config.name}
+            onChange={(e) => setDraft({ ...config, name: e.target.value })}
+            className={inputCls}
+            aria-label="Nome do passe"
+          />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Temporada</span>
+          <input
+            {...FIELDS.adminUpdatePassConfig.config.seasonLabel}
+            type="text"
+            value={config.seasonLabel}
+            onChange={(e) => setDraft({ ...config, seasonLabel: e.target.value })}
+            className={inputCls}
+            aria-label="Rótulo da temporada do passe"
+          />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Banner</span>
+          <select
+            className={inputCls}
+            value={config.banner}
+            onChange={(e) => setDraft({ ...config, banner: e.target.value as PassConfigData["banner"] })}
+            aria-label="Banner do passe"
+          >
+            <option value="dragon">PASSE DRAGON</option>
+            <option value="classico">Clássico (sem banner)</option>
+          </select>
+        </label>
+      </div>
+      <div className="mt-3 space-y-3">
+        {config.tiers.map((t, i) => (
+          <div key={t.tier} className="rounded-xl border border-[var(--border)] bg-black/25 p-3">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] text-sm font-black">
+                {t.tier}
+              </span>
+              <label className="block w-32">
+                <span className={labelCls}>Pontos p/ desbloquear</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={t.points}
+                  onChange={(e) => setTierPoints(i, e.target.value)}
+                  className={inputCls}
+                  aria-label={`Pontos do nível ${t.tier}`}
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Trilha grátis</p>
+            {rewardFields(i, "free")}
+            <p className="mt-2 text-[11px] font-black tracking-wide text-[var(--gold)] uppercase">Trilha Elite (paga)</p>
+            {rewardFields(i, "elite")}
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="gg-btn-gold mt-4 flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm disabled:opacity-45"
+        onClick={() => save.mutate()}
+        disabled={save.isPending || !config.name.trim() || !config.seasonLabel.trim()}
+      >
+        <Save size={16} aria-hidden /> Salvar o passe
+      </button>
+    </div>
+  );
+}
+
+/** InfinitePay automatic delivery (Versão 2.42): status + configuration.
+ * The API key itself lives ONLY in the hosting environment
+ * (INFINITE_PAY_API_KEY) — this panel never sees it, it only shows
+ * whether the server found it, and edits the handle and the optional
+ * webhook/redirect URLs sent when each order's checkout link is
+ * created. With the key present, every new order gets its own InfinitePay
+ * checkout link and paid orders credit automatically (the server always
+ * re-confirms with payment_check first, because the webhook has no
+ * signature). Without it, the manual links and the manual confirmation
+ * below keep working as the fallback. */
+function InfinitePayPanel({ toast }: { toast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const statusQ = useQuery({ queryKey: ["infinitepay-status"], queryFn: () => api.getInfinitePayStatus({}) });
+  const [handle, setHandle] = useState<string | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
+  const [redirectUrl, setRedirectUrl] = useState<string | null>(null);
+  const data = statusQ.data;
+
+  const save = useMutation({
+    mutationFn: async () =>
+      api.adminUpdateSettings({
+        infinitePayHandle: (handle ?? data?.handle ?? "tiago-guilherme-467").trim(),
+        infinitePayWebhookUrl: (webhookUrl ?? data?.webhookUrl ?? "").trim(),
+        infinitePayRedirectUrl: (redirectUrl ?? data?.redirectUrl ?? "").trim(),
+      }),
+    onSuccess: () => {
+      toast("Configuração da InfinitePay salva — vale pros pedidos novos.");
+      setHandle(null);
+      setWebhookUrl(null);
+      setRedirectUrl(null);
+      void queryClient.invalidateQueries({ queryKey: ["infinitepay-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar a InfinitePay."),
+  });
+
+  return (
+    <div className="gg-panel p-4">
+      <p className="flex items-center gap-2 font-black">
+        <Zap size={18} className="text-green-400" aria-hidden /> InfinitePay — entrega automática
+      </p>
+      {statusQ.isPending ? (
+        <p className="mt-2 text-sm font-bold text-[var(--dim)]">Verificando a ligação com a InfinitePay…</p>
+      ) : data ? (
+        <>
+          <p className="mt-2">
+            {data.mode === "automatico" ? (
+              <span className="rounded-md bg-green-500/20 px-2 py-0.5 text-[11px] font-black text-green-400">
+                AUTOMÁTICO LIGADO — chave da API encontrada no servidor
+              </span>
+            ) : (
+              <span className="rounded-md bg-amber-400/20 px-2 py-0.5 text-[11px] font-black text-amber-300">
+                MODO MANUAL — chave da API não encontrada no servidor
+              </span>
+            )}
+          </p>
+          <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+            {data.mode === "automatico"
+              ? "Cada pedido novo nasce com um link de checkout próprio da InfinitePay. Quando o jogador paga, ele toca em “Já paguei — verificar” (ou o webhook chama o jogo, quando houver URL pública) e o servidor confirma o pagamento direto na InfinitePay antes de creditar — diamantes, moedas ou o Passe de Elite caem na hora, sem você confirmar nada."
+              : "Enquanto a variável INFINITE_PAY_API_KEY não estiver no ambiente da hospedagem, os pedidos usam os seus links manuais de pagamento de cada pacote e a confirmação continua manual, aqui embaixo em Pedidos de recarga. A chave nunca é colada aqui nem em nenhuma tela: ela só existe no ambiente do servidor."}{" "}
+            O webhook da InfinitePay não tem assinatura, então o jogo nunca credita só pelo aviso dele — a
+            confirmação é sempre refeita na API (payment_check) e o valor precisa bater com o do pedido.
+          </p>
+          <label className="mt-3 block">
+            <span className={labelCls}>Sua InfiniteTag (sem o $)</span>
+            <input
+              {...FIELDS.adminUpdateSettings.infinitePayHandle}
+              type="text"
+              className={inputCls}
+              value={handle ?? data.handle}
+              onChange={(e) => setHandle(e.target.value)}
+              placeholder="tiago-guilherme-467"
+              aria-label="InfiniteTag da InfinitePay"
+            />
+          </label>
+          <label className="mt-2 block">
+            <span className={labelCls}>URL do webhook (opcional — só quando o jogo tiver endereço público)</span>
+            <input
+              {...FIELDS.adminUpdateSettings.infinitePayWebhookUrl}
+              type="url"
+              className={inputCls}
+              value={webhookUrl ?? data.webhookUrl}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="https://…"
+              aria-label="URL do webhook da InfinitePay"
+            />
+          </label>
+          <label className="mt-2 block">
+            <span className={labelCls}>URL de retorno após o pagamento (opcional)</span>
+            <input
+              {...FIELDS.adminUpdateSettings.infinitePayRedirectUrl}
+              type="url"
+              className={inputCls}
+              value={redirectUrl ?? data.redirectUrl}
+              onChange={(e) => setRedirectUrl(e.target.value)}
+              placeholder="https://…"
+              aria-label="URL de retorno da InfinitePay"
+            />
+          </label>
+          <button
+            type="button"
+            className="gg-btn-primary mt-3 flex w-full items-center justify-center gap-1.5 px-4 py-2.5 text-sm disabled:opacity-45"
+            onClick={() => save.mutate()}
+            disabled={save.isPending}
+          >
+            <Save size={15} aria-hidden /> Salvar configuração da InfinitePay
+          </button>
+          <button
+            type="button"
+            className="gg-btn-ghost mt-2 flex w-full items-center justify-center gap-1.5 px-4 py-2 text-sm"
+            onClick={() => void statusQ.refetch()}
+          >
+            <RefreshCw size={15} aria-hidden /> Testar ligação
+          </button>
+        </>
+      ) : (
+        <p className="mt-2 text-sm font-bold text-[var(--dim)]">Não foi possível verificar a ligação agora.</p>
+      )}
+    </div>
+  );
+}
+
+function RechargeTab({ toast }: { toast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const packsQ = useQuery({ queryKey: ["admin-recharge-packs"], queryFn: () => api.adminGetRechargePacks({}) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({}) });
+  const ordersQ = useQuery({ queryKey: ["admin-orders"], queryFn: () => api.adminListOrders({}) });
+  const [rows, setRows] = useState<RechargePackRow[] | null>(null);
+  const [eliteBrl, setEliteBrl] = useState<string | null>(null);
+  const [elitePayLink, setElitePayLink] = useState<string | null>(null);
+  const [adLink, setAdLink] = useState<string | null>(null);
+  const [watchUnitId, setWatchUnitId] = useState<string | null>(null);
+  const [watchName, setWatchName] = useState<string | null>(null);
+
+  const serverRows: RechargePackRow[] = (packsQ.data?.packs ?? []).map((p) => ({
+    id: p.id,
+    kind: p.kind,
+    amount: String(p.amount),
+    bonus: String(p.bonus),
+    priceReais: centsToReais(p.priceCents),
+    tag: p.tag ?? "",
+    payLink: p.payLink ?? "",
+  }));
+  const packs = rows ?? serverRows;
+  const setRow = (i: number, patch: Partial<RechargePackRow>) =>
+    setRows(packs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  const savePacks = useMutation({
+    mutationFn: async () =>
+      api.adminSaveRechargePacks({
+        packs: packs.map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          amount: Math.max(1, intOf(r.amount)),
+          bonus: Math.max(0, intOf(r.bonus)),
+          priceCents: Math.max(50, reaisToCents(r.priceReais)),
+          ...(r.tag.trim() ? { tag: r.tag.trim() } : {}),
+          ...(r.payLink.trim() ? { payLink: r.payLink.trim() } : {}),
+        })),
+      }),
+    onSuccess: () => {
+      toast("Pacotes de recarga salvos — já estão valendo na Recarga.");
+      setRows(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-recharge-packs"] });
+      void queryClient.invalidateQueries({ queryKey: ["store-offers"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar os pacotes."),
+  });
+  const saveEliteBrl = useMutation({
+    mutationFn: async () =>
+      api.adminUpdateSettings({
+        elitePassBrl: Math.max(0, reaisToCents(eliteBrl ?? centsToReais(settingsQ.data?.elitePassBrl ?? 2490))),
+        elitePassPayLink: (elitePayLink ?? settingsQ.data?.elitePassPayLink ?? "").trim(),
+      }),
+    onSuccess: () => {
+      toast("Preço e link do Passe de Elite salvos.");
+      setEliteBrl(null);
+      setElitePayLink(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["pass"] });
+      void queryClient.invalidateQueries({ queryKey: ["store-offers"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar o preço."),
+  });
+  const saveAdLink = useMutation({
+    mutationFn: async () =>
+      api.adminUpdateSettings({
+        adLink: (adLink ?? settingsQ.data?.adLink ?? "").trim(),
+        admobWatchUnitId: (watchUnitId ?? settingsQ.data?.admobWatchUnitId ?? "ca-app-pub-6698872499975353/6614266260").trim(),
+        admobWatchName: (watchName ?? settingsQ.data?.admobWatchName ?? "Assistir e Ganhar").trim(),
+      }),
+    onSuccess: () => {
+      toast("Anúncios salvos — link e bloco AdMob do Assistir e Ganhar já estão valendo.");
+      setAdLink(null);
+      setWatchUnitId(null);
+      setWatchName(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["store-offers"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar os anúncios."),
+  });
+  const confirmOrder = useMutation({
+    mutationFn: async (orderId: number) => api.adminConfirmOrder({ orderId }),
+    onSuccess: () => {
+      toast("Pagamento confirmado — o pedido foi creditado ao jogador.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-profiles"] });
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao confirmar o pedido."),
+  });
+  const cancelOrder = useMutation({
+    mutationFn: async (orderId: number) => api.adminCancelOrder({ orderId }),
+    onSuccess: () => {
+      toast("Pedido cancelado.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao cancelar o pedido."),
+  });
+
+  const orders = ordersQ.data?.orders ?? [];
+  const statusChip = (status: string) =>
+    status === "pago" ? (
+      <span className="rounded-md bg-green-500/20 px-2 py-0.5 text-[11px] font-black text-green-400">PAGO</span>
+    ) : status === "cancelado" ? (
+      <span className="rounded-md bg-black/40 px-2 py-0.5 text-[11px] font-black text-[var(--dim)]">CANCELADO</span>
+    ) : (
+      <span className="rounded-md bg-amber-400/20 px-2 py-0.5 text-[11px] font-black text-amber-300">AGUARDANDO PAGAMENTO</span>
+    );
+
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Banknote size={18} className="text-green-400" aria-hidden /> Pacotes de recarga (dinheiro real)
+        </p>
+        <p className="mt-1 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Estes são os pacotes vendidos na Área de Recarga. Preço em reais, conteúdo em diamantes ou
+          moedas virtuais. Ao salvar, os preços novos valem na hora para pedidos novos. Em cada pacote
+          você pode colar o seu link de pagamento (InfinitePay, Pix, cartão…): com o link salvo, o
+          jogador é levado a ele ao comprar e em “Pagar agora” nos pedidos dele.
+        </p>
+        {packsQ.isPending ? (
+          <p className="mt-3 text-sm font-bold text-[var(--dim)]">Carregando pacotes…</p>
+        ) : (
+          <>
+            <div className="mt-3 space-y-2">
+              {packs.map((r, i) => (
+                <div key={r.id} className="rounded-xl border border-[var(--border)] bg-black/25 p-3">
+                  <div className="flex items-center gap-2">
+                    {r.kind === "gemas" ? (
+                      <Gem size={18} className="shrink-0 text-sky-300" aria-hidden />
+                    ) : (
+                      <Coins size={18} className="shrink-0 text-[var(--gold)]" aria-hidden />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs font-bold text-[var(--dim)]">{r.id}</span>
+                    <button
+                      type="button"
+                      className="gg-btn-ghost flex h-8 w-8 shrink-0 items-center justify-center"
+                      onClick={() => setRows(packs.filter((_, j) => j !== i))}
+                      aria-label={`Remover pacote ${r.id}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className={labelCls}>Conteúdo</span>
+                      <select
+                        value={r.kind}
+                        onChange={(e) => setRow(i, { kind: e.target.value as "gemas" | "moedas" })}
+                        className={inputCls}
+                        aria-label={`Conteúdo do pacote ${r.id}`}
+                      >
+                        <option value="gemas">Diamantes</option>
+                        <option value="moedas">Moedas</option>
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className={labelCls}>Preço (R$)</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={r.priceReais}
+                        onChange={(e) => setRow(i, { priceReais: e.target.value })}
+                        className={inputCls}
+                        aria-label={`Preço em reais do pacote ${r.id}`}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className={labelCls}>Quantidade</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        value={r.amount}
+                        onChange={(e) => setRow(i, { amount: e.target.value })}
+                        className={inputCls}
+                        aria-label={`Quantidade do pacote ${r.id}`}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className={labelCls}>Bônus (extra grátis)</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        value={r.bonus}
+                        onChange={(e) => setRow(i, { bonus: e.target.value })}
+                        className={inputCls}
+                        aria-label={`Bônus do pacote ${r.id}`}
+                      />
+                    </label>
+                    <label className="col-span-2 block">
+                      <span className={labelCls}>Etiqueta (ex.: Mais popular — vazio = nenhuma)</span>
+                      <input
+                        type="text"
+                        value={r.tag}
+                        onChange={(e) => setRow(i, { tag: e.target.value })}
+                        className={inputCls}
+                        aria-label={`Etiqueta do pacote ${r.id}`}
+                      />
+                    </label>
+                    <label className="col-span-2 block">
+                      <span className={labelCls}>Seu link de pagamento deste pacote (vazio = sem link)</span>
+                      <input
+                        type="url"
+                        inputMode="url"
+                        placeholder="https://link.mercadopago.com.br/seu-pacote"
+                        value={r.payLink}
+                        onChange={(e) => setRow(i, { payLink: e.target.value })}
+                        className={inputCls}
+                        aria-label={`Link de pagamento do pacote ${r.id}`}
+                      />
+                    </label>
+                  </div>
+                  <p className="mt-2 text-xs font-bold text-[var(--dim)]">
+                    O jogador paga {fmtBrl(reaisToCents(r.priceReais))} e recebe{" "}
+                    {fmt(Math.max(1, intOf(r.amount)) + Math.max(0, intOf(r.bonus)))}{" "}
+                    {r.kind === "gemas" ? "diamantes" : "moedas"} ao confirmar o pagamento.
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="gg-btn-ghost flex items-center gap-1.5 px-3 py-2 text-sm"
+                onClick={() =>
+                  setRows([
+                    ...packs,
+                    {
+                      id: `brl-pacote-${packs.length + 1}`,
+                      kind: "gemas",
+                      amount: "100",
+                      bonus: "0",
+                      priceReais: "9,90",
+                      tag: "",
+                      payLink: "",
+                    },
+                  ])
+                }
+              >
+                <Plus size={15} aria-hidden /> Novo pacote
+              </button>
+              <button
+                type="button"
+                className="gg-btn-gold flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-45"
+                onClick={() => savePacks.mutate()}
+                disabled={savePacks.isPending || packs.length === 0}
+              >
+                <Save size={15} aria-hidden /> Salvar pacotes
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="font-black">Passe de Elite — preço em dinheiro real</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+          Além dos {fmt(settingsQ.data?.elitePassGems ?? 450)} diamantes, o jogador pode comprar o Passe
+          de Elite com dinheiro real por este preço:
+        </p>
+        <div className="mt-2 flex items-end gap-2">
+          <label className="block flex-1">
+            <span className={labelCls}>Preço do Passe de Elite (R$)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={eliteBrl ?? centsToReais(settingsQ.data?.elitePassBrl ?? 2490)}
+              onChange={(e) => setEliteBrl(e.target.value)}
+              className={inputCls}
+              aria-label="Preço do Passe de Elite em reais"
+            />
+          </label>
+          <button
+            type="button"
+            className="gg-btn-gold flex items-center gap-1.5 px-4 py-2 text-sm disabled:opacity-45"
+            onClick={() => saveEliteBrl.mutate()}
+            disabled={saveEliteBrl.isPending}
+          >
+            <Save size={15} aria-hidden /> Salvar
+          </button>
+        </div>
+        <label className="mt-2 block">
+          <span className={labelCls}>Seu link de pagamento do Passe de Elite (vazio = sem link)</span>
+          <input
+            {...FIELDS.adminUpdateSettings.elitePassPayLink}
+            type="url"
+            inputMode="url"
+            placeholder="https://link.mercadopago.com.br/passe-elite"
+            value={elitePayLink ?? settingsQ.data?.elitePassPayLink ?? ""}
+            onChange={(e) => setElitePayLink(e.target.value)}
+            className={inputCls}
+            aria-label="Link de pagamento do Passe de Elite"
+          />
+        </label>
+      </div>
+
+      <PassEditor toast={toast} />
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Clapperboard size={18} className="text-[var(--accent)]" aria-hidden /> Anúncios — Assistir e Ganhar
+        </p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+          Cole aqui o link do anunciante (a página que você quer divulgar). Com o link salvo, tocar em
+          “Assistir anúncio” no Assistir e Ganhar abre essa página em uma nova guia — e a visualização
+          continua contando na trilha de recompensas do jogador.
+        </p>
+        <div className="mt-2 flex items-end gap-2">
+          <label className="block flex-1">
+            <span className={labelCls}>Link dos anúncios (vazio = nenhum)</span>
+            <input
+              {...FIELDS.adminUpdateSettings.adLink}
+              type="url"
+              inputMode="url"
+              placeholder="https://seu-anunciante.com.br/pagina"
+              value={adLink ?? settingsQ.data?.adLink ?? ""}
+              onChange={(e) => setAdLink(e.target.value)}
+              className={inputCls}
+              aria-label="Link dos anúncios do Assistir e Ganhar"
+            />
+          </label>
+          <button
+            type="button"
+            className="gg-btn-gold flex items-center gap-1.5 px-4 py-2 text-sm disabled:opacity-45"
+            onClick={() => saveAdLink.mutate()}
+            disabled={saveAdLink.isPending}
+          >
+            <Save size={15} aria-hidden /> Salvar
+          </button>
+        </div>
+        <div className="mt-4 border-t border-[var(--border)] pt-3">
+          <p className="text-sm font-black text-[var(--gold)]">AdMob — Premiado do Assistir e Ganhar (ligado)</p>
+          <p className="mt-1 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+            O segundo bloco Premiado do dono, separado do bloco da roleta. É com este ID que o jogo carrega o
+            anúncio recompensado do Assistir e Ganhar; cada visualização assistida até o fim conta 1 na trilha
+            (moedas, diamantes, teste do Taco Dourado e a Pele do Dragão do Fogo no final). O ID do app é o
+            mesmo dos dois blocos: <span className="font-mono text-xs break-all">ca-app-pub-6698872499975353~9549878804</span> —
+            ele mora no AndroidManifest.xml do APK, não aqui.
+          </p>
+          <label className="mt-2 block">
+            <span className={labelCls}>Nome do bloco do Assistir e Ganhar</span>
+            <input
+              {...FIELDS.adminUpdateSettings.admobWatchName}
+              type="text"
+              className={inputCls}
+              value={watchName ?? settingsQ.data?.admobWatchName ?? "Assistir e Ganhar"}
+              onChange={(e) => setWatchName(e.target.value)}
+              placeholder="Assistir e Ganhar"
+              aria-label="Nome do bloco AdMob do Assistir e Ganhar"
+            />
+          </label>
+          <label className="mt-2 block">
+            <span className={labelCls}>ID do bloco Premiado do Assistir e Ganhar (ca-app-pub-…/…)</span>
+            <input
+              {...FIELDS.adminUpdateSettings.admobWatchUnitId}
+              type="text"
+              className={inputCls}
+              value={watchUnitId ?? settingsQ.data?.admobWatchUnitId ?? "ca-app-pub-6698872499975353/6614266260"}
+              onChange={(e) => setWatchUnitId(e.target.value)}
+              placeholder="ca-app-pub-6698872499975353/6614266260"
+              aria-label="ID do bloco AdMob do Assistir e Ganhar"
+            />
+          </label>
+          <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+            Conferência: bloco do Assistir e Ganhar{" "}
+            <span className="font-mono break-all">ca-app-pub-6698872499975353/6614266260</span> • bloco da roleta{" "}
+            <span className="font-mono break-all">ca-app-pub-6698872499975353/5942193320</span> (editável na aba Roleta).
+            O botão Salvar acima grava o link e este bloco juntos.
+          </p>
+        </div>
+      </div>
+
+      <InfinitePayPanel toast={toast} />
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Receipt size={18} className="text-[var(--accent)]" aria-hidden /> Pedidos de recarga
+        </p>
+        <p className="mt-1 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Pedidos pagos pelo checkout da InfinitePay são creditados automaticamente assim que o
+          pagamento é confirmado na API. Esta confirmação manual continua como reserva pros pedidos
+          dos links manuais: confirme aqui os pagamentos que você receber (Pix, cartão, boleto) —
+          confirmar credita o pacote ou ativa o Passe de Elite do jogador na hora.
+        </p>
+        {ordersQ.isPending ? (
+          <p className="mt-3 text-sm font-bold text-[var(--dim)]">Carregando pedidos…</p>
+        ) : orders.length === 0 ? (
+          <p className="mt-3 text-sm font-bold text-[var(--dim)]">Nenhum pedido ainda. Os pedidos aparecem aqui quando um jogador toca em comprar na Área de Recarga.</p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {orders.map((o) => (
+              <li key={o.id} className="rounded-xl border border-[var(--border)] bg-black/25 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-black">#{o.id}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold">{o.title}</span>
+                  {statusChip(o.status)}
+                </div>
+                <p className="mt-1 text-xs font-bold text-[var(--dim)]">
+                  {o.profileName} • {fmtBrl(o.amountCents)} • {new Date(o.createdAt).toLocaleString("pt-BR")}
+                  {o.kind === "gemas" ? ` • credita ${fmt(o.gems)} diamantes` : ""}
+                  {o.kind === "moedas" ? ` • credita ${fmt(o.coins)} moedas` : ""}
+                  {o.kind === "passe-elite" ? " • ativa o Passe de Elite" : ""}
+                  {o.autoCheckout ? " • checkout InfinitePay (automático)" : " • link manual"}
+                  {o.captureMethod ? ` • pago via ${o.captureMethod}` : ""}
+                </p>
+                {o.status === "aguardando_pagamento" && (
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      className="gg-btn-gold flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-45"
+                      onClick={() => confirmOrder.mutate(o.id)}
+                      disabled={confirmOrder.isPending}
+                    >
+                      <Check size={15} aria-hidden /> Confirmar pagamento
+                    </button>
+                    <button
+                      type="button"
+                      className="gg-btn-ghost flex items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-45"
+                      onClick={() => cancelOrder.mutate(o.id)}
+                      disabled={cancelOrder.isPending}
+                    >
+                      <X size={15} aria-hidden /> Cancelar
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ economy tab --
+function EconomyTab({ toast }: { toast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({}) });
+  const [startingCoins, setStartingCoins] = useState<string | null>(null);
+  const [dailyReward, setDailyReward] = useState<string | null>(null);
+  const [winCoins, setWinCoins] = useState<string | null>(null);
+  const [levelUpGems, setLevelUpGems] = useState<string | null>(null);
+  const [elitePassGems, setElitePassGems] = useState<string | null>(null);
+  const data = settingsQ.data;
+  const v = (local: string | null, server: number | undefined) => local ?? String(server ?? 0);
+
+  const save = useMutation({
+    mutationFn: async () =>
+      api.adminUpdateSettings({
+        startingCoins: intOf(v(startingCoins, data?.startingCoins)),
+        dailyReward: intOf(v(dailyReward, data?.dailyReward)),
+        winCoins: intOf(v(winCoins, data?.winCoins)),
+        levelUpGems: intOf(v(levelUpGems, data?.levelUpGems)),
+        elitePassGems: intOf(v(elitePassGems, data?.elitePassGems)),
+      }),
+    onSuccess: () => {
+      toast("Economia do jogo salva — já está valendo.");
+      setStartingCoins(null);
+      setDailyReward(null);
+      setWinCoins(null);
+      setLevelUpGems(null);
+      setElitePassGems(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar a economia."),
+  });
+
+  if (settingsQ.isPending) return <p className="mt-4 text-sm font-bold text-[var(--dim)]">Carregando economia…</p>;
+  if (!data) return <p className="mt-4 text-sm font-bold text-[var(--dim)]">Não foi possível carregar a economia.</p>;
+
+  return (
+    <div className="gg-panel mt-3 p-4">
+      <p className="text-sm leading-relaxed font-semibold text-[var(--dim)]">
+        Estes números valem para o jogo inteiro: bônus de perfil novo, recompensa diária, prêmio base de
+        vitória (antes dos bônus de dificuldade) e gemas pagas a cada nível novo.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className={labelCls}>Moedas iniciais (perfil novo)</span>
+          <input {...FIELDS.adminUpdateSettings.startingCoins} type="number" inputMode="numeric" value={v(startingCoins, data.startingCoins)} onChange={(e) => setStartingCoins(e.target.value)} className={inputCls} aria-label="Moedas iniciais de perfil novo" />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Recompensa diária (moedas)</span>
+          <input {...FIELDS.adminUpdateSettings.dailyReward} type="number" inputMode="numeric" value={v(dailyReward, data.dailyReward)} onChange={(e) => setDailyReward(e.target.value)} className={inputCls} aria-label="Recompensa diária em moedas" />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Prêmio base da vitória (moedas)</span>
+          <input {...FIELDS.adminUpdateSettings.winCoins} type="number" inputMode="numeric" value={v(winCoins, data.winCoins)} onChange={(e) => setWinCoins(e.target.value)} className={inputCls} aria-label="Prêmio base da vitória em moedas" />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Gemas por nível novo</span>
+          <input {...FIELDS.adminUpdateSettings.levelUpGems} type="number" inputMode="numeric" value={v(levelUpGems, data.levelUpGems)} onChange={(e) => setLevelUpGems(e.target.value)} className={inputCls} aria-label="Gemas por nível novo" />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Preço do Passe de Elite (diamantes)</span>
+          <input {...FIELDS.adminUpdateSettings.elitePassGems} type="number" inputMode="numeric" value={v(elitePassGems, data.elitePassGems)} onChange={(e) => setElitePassGems(e.target.value)} className={inputCls} aria-label="Preço do Passe de Elite em diamantes" />
+        </label>
+      </div>
+      <button type="button" className="gg-btn-gold mt-3 flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm" onClick={() => save.mutate()} disabled={save.isPending}>
+        <Save size={16} aria-hidden /> Salvar economia
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ roleta tab --
+// Roleta de Prêmios (Versão 2.35): the owner edits the whole wheel
+// here — each prize's kind (moedas/diamantes), amount, chance
+// percentage and segment color — plus the advertiser link the roulette
+// ads open. The earning rules are fixed by the game (1 free spin/day,
+// 1 per hour of play, 2 per ad, 15 ads per 12h window); the prizes and
+// their odds are fully the owner's.
+type RoulettePrizeRow = ApiResponse<typeof api, "adminGetRoulette">["prizes"][number];
+
+function RouletteTab({ toast }: { toast: (m: string) => void }) {
+  const queryClient = useQueryClient();
+  const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({}) });
+  const [prizes, setPrizes] = useState<RoulettePrizeRow[] | null>(null);
+  const [adLink, setAdLink] = useState<string | null>(null);
+  const [admobAppId, setAdmobAppId] = useState<string | null>(null);
+  const [admobUnitId, setAdmobUnitId] = useState<string | null>(null);
+  const [admobName, setAdmobName] = useState<string | null>(null);
+  const rows = prizes ?? configQ.data?.prizes ?? [];
+  const link = adLink ?? configQ.data?.adLink ?? "";
+  const appId = admobAppId ?? configQ.data?.admobAppId ?? "ca-app-pub-6698872499975353~9549878804";
+  const unitId = admobUnitId ?? configQ.data?.admobRewardedUnitId ?? "ca-app-pub-6698872499975353/5942193320";
+  const unitName = admobName ?? configQ.data?.admobRewardedName ?? "Roleta Premiada";
+  const totalChance = rows.reduce((s, p) => s + (Number.isFinite(p.chance) ? p.chance : 0), 0);
+
+  const update = (i: number, patch: Partial<RoulettePrizeRow>) =>
+    setPrizes(rows.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  const remove = (i: number) => setPrizes(rows.filter((_, j) => j !== i));
+  const add = () => {
+    let n = rows.length + 1;
+    let id = `premio-${n}`;
+    while (rows.some((p) => p.id === id)) {
+      n += 1;
+      id = `premio-${n}`;
+    }
+    setPrizes([...rows, { id, kind: "coins", amount: 100, chance: 5, color: "#7c3aed" }]);
+  };
+
+  const save = useMutation({
+    mutationFn: async () =>
+      api.adminUpdateRoulette({
+        prizes: rows,
+        adLink: link,
+        admobAppId: appId.trim(),
+        admobRewardedUnitId: unitId.trim(),
+        admobRewardedName: unitName.trim(),
+      }),
+    onSuccess: () => {
+      toast("Roleta salva — prêmios, chances e AdMob já estão valendo.");
+      setPrizes(null);
+      setAdLink(null);
+      setAdmobAppId(null);
+      setAdmobUnitId(null);
+      setAdmobName(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-roulette"] });
+      void queryClient.invalidateQueries({ queryKey: ["roulette"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar a roleta."),
+  });
+
+  if (configQ.isPending) return <p className="mt-4 text-sm font-bold text-[var(--dim)]">Carregando a roleta…</p>;
+  if (!configQ.data) return <p className="mt-4 text-sm font-bold text-[var(--dim)]">Não foi possível carregar a roleta.</p>;
+
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Gift size={18} aria-hidden /> Roleta de Prêmios — prêmios e chances
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Cada linha é um pedaço da roleta: o que paga (moedas ou diamantes), quanto paga e a chance
+          percentual de sair. O sorteio é feito no servidor com essas chances — se a soma passar ou
+          faltar de 100%, as proporções são mantidas. As regras de rodadas são fixas: 1 grátis por
+          dia, 1 a cada 1h de jogo e 2 por anúncio assistido, com no máximo 15 anúncios por conta a
+          cada 12h.
+        </p>
+        <p className="mt-2 text-sm font-black">
+          Soma das chances:{" "}
+          <span className={totalChance === 100 ? "text-green-400" : "text-[var(--gold)]"}>
+            {totalChance}%{totalChance === 100 ? " — perfeita" : " (o sorteio usa as proporções)"}
+          </span>
+        </p>
+      </div>
+
+      {rows.map((p, i) => {
+        const share = totalChance > 0 ? Math.round((p.chance / totalChance) * 1000) / 10 : 0;
+        return (
+          <div key={p.id} className="gg-panel p-3">
+            <div className="flex items-center gap-2">
+              <span className="h-6 w-6 shrink-0 rounded-full border border-white/30" style={{ background: p.color }} aria-hidden />
+              <p className="min-w-0 flex-1 truncate text-sm font-black">
+                {p.kind === "coins" ? `${p.amount} moedas` : `${p.amount} diamantes`}
+                <span className="ml-2 text-xs font-bold text-[var(--dim)]">chance real ≈ {share}%</span>
+              </p>
+              <button
+                type="button"
+                className="gg-btn-ghost flex shrink-0 items-center gap-1 px-2 py-1.5 text-[11px] text-red-300"
+                onClick={() => remove(i)}
+                disabled={rows.length <= 2}
+                aria-label={`Remover o prêmio ${p.id}`}
+              >
+                <Trash2 size={13} aria-hidden /> Remover
+              </button>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className={labelCls}>Tipo do prêmio</span>
+                <select
+                  className={inputCls}
+                  value={p.kind}
+                  onChange={(e) => update(i, { kind: e.target.value as RoulettePrizeRow["kind"] })}
+                  aria-label={`Tipo do prêmio ${i + 1}`}
+                >
+                  <option value="coins">Moedas</option>
+                  <option value="gems">Diamantes</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className={labelCls}>Quantidade</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={1000000}
+                  className={inputCls}
+                  value={p.amount}
+                  onChange={(e) => update(i, { amount: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                  aria-label={`Quantidade do prêmio ${i + 1}`}
+                />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Chance (%)</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  className={inputCls}
+                  value={p.chance}
+                  onChange={(e) => update(i, { chance: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })}
+                  aria-label={`Chance percentual do prêmio ${i + 1}`}
+                />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Cor do pedaço</span>
+                <span className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    className="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-[var(--border)] bg-black/30 p-0.5"
+                    value={/^#[0-9a-fA-F]{6}$/.test(p.color) ? p.color : "#7c3aed"}
+                    onChange={(e) => update(i, { color: e.target.value })}
+                    aria-label={`Cor do prêmio ${i + 1}`}
+                  />
+                  <input
+                    type="text"
+                    className={inputCls}
+                    value={p.color}
+                    onChange={(e) => update(i, { color: e.target.value })}
+                    aria-label={`Cor hexadecimal do prêmio ${i + 1}`}
+                  />
+                </span>
+              </label>
+            </div>
+          </div>
+        );
+      })}
+
+      <button
+        type="button"
+        className="gg-btn-ghost flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm"
+        onClick={add}
+        disabled={rows.length >= 12}
+      >
+        <Plus size={16} aria-hidden /> Adicionar prêmio (máx. 12)
+      </button>
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Clapperboard size={18} aria-hidden /> AdMob — Premiado “Roleta Premiada” (ligado)
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          IDs reais do Google AdMob do GG Bilhar. O ID do app vai também no AndroidManifest.xml do
+          APK (meta-data <span className="font-mono text-xs">com.google.android.gms.ads.APPLICATION_ID</span>) —
+          é o mesmo arquivo pro APK de teste e pra publicação na Play Store. O ID do bloco é o que o
+          jogo usa pra carregar o anúncio Premiado da roleta. Prêmio do bloco: 2 Rodadas por anúncio
+          assistido até o fim (igual ao crédito do servidor), com limite de 15 anúncios a cada 12h por conta.
+        </p>
+        <label className="mt-3 block">
+          <span className={labelCls}>ID do app AdMob (ca-app-pub-…~…)</span>
+          <input
+            type="text"
+            className={inputCls}
+            value={appId}
+            onChange={(e) => setAdmobAppId(e.target.value)}
+            placeholder="ca-app-pub-6698872499975353~9549878804"
+            aria-label="ID do app AdMob"
+          />
+        </label>
+        <label className="mt-2 block">
+          <span className={labelCls}>Nome do bloco de anúncios</span>
+          <input
+            {...FIELDS.adminUpdateRoulette.admobRewardedName}
+            type="text"
+            className={inputCls}
+            value={unitName}
+            onChange={(e) => setAdmobName(e.target.value)}
+            placeholder="Roleta Premiada"
+            aria-label="Nome do bloco de anúncios AdMob"
+          />
+        </label>
+        <label className="mt-2 block">
+          <span className={labelCls}>ID do bloco Premiado (ca-app-pub-…/…)</span>
+          <input
+            type="text"
+            className={inputCls}
+            value={unitId}
+            onChange={(e) => setAdmobUnitId(e.target.value)}
+            placeholder="ca-app-pub-6698872499975353/5942193320"
+            aria-label="ID do bloco de anúncios Premiado do AdMob"
+          />
+        </label>
+        <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          Conferência: App <span className="font-mono break-all">ca-app-pub-6698872499975353~9549878804</span> •
+          Bloco <span className="font-mono break-all">ca-app-pub-6698872499975353/5942193320</span>. Se trocar de bloco no
+          AdMob, atualize aqui e no manifesto do APK antes de gerar a próxima versão.
+        </p>
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Clapperboard size={18} aria-hidden /> Link dos anúncios da roleta
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          A página do anunciante que abre quando o jogador toca em "Assistir" na roleta. Deixe vazio
+          para usar o link de anúncios da Recarga (Assistir e Ganhar) — e vazio nos dois lugares
+          mantém os anúncios simulados dentro do jogo.
+        </p>
+        <label className="mt-2 block">
+          <span className={labelCls}>Link dos anúncios da roleta (https://…)</span>
+          <input
+            {...FIELDS.adminUpdateRoulette.adLink}
+            type="url"
+            className={inputCls}
+            value={link}
+            onChange={(e) => setAdLink(e.target.value)}
+            placeholder="https://…"
+            aria-label="Link dos anúncios da roleta"
+          />
+        </label>
+      </div>
+
+      <button
+        type="button"
+        className="gg-btn-gold flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm"
+        onClick={() => save.mutate()}
+        disabled={save.isPending || rows.length < 2}
+      >
+        <Save size={16} aria-hidden /> Salvar roleta
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ antixit tab --
+// GG AntiXit V2 (V1 na Versão 2.19; V2 na Versão 2.21): the game's own
+// server-side anti-cheat. The protections run in the server actions
+// (prices, balances and progress are always validated server-side;
+// AntiXit adds the atomic rate-limit reservation, the pure validation
+// rules, one-payment-per-tournament-stage and a champion check) and
+// every blocked attempt lands in this log with its risk score.
+const ANTIXIT_KIND_LABELS: Record<string, string> = {
+  partida_rapida_ou_concorrente: "Partida rápida demais ou registro concorrente",
+  partida_rapida_demais: "Partida registrada rápida demais",
+  bolas_impossiveis: "Bolas impossíveis pro modo",
+  tacada_invalida: "Tacada com parâmetros impossíveis pro motor",
+  bonus_torneio_invalido: "Bônus de torneio inválido",
+  anuncio_rapido_demais: "Anúncio registrado rápido demais",
+  diario_repetido: "Recompensa diária repetida",
+  campeao_sem_final: "Campeão sem vencer a final",
+  chave_torneio_invalida: "Chave de torneio fora do formato",
+  roleta_diaria_repetida: "Rodada grátis da roleta repetida no mesmo dia",
+  roleta_anuncio_rapido: "Anúncio da roleta registrado rápido demais",
+  roleta_giro_rapido: "Giro da roleta rápido demais",
+};
+
+function AntiXitTab() {
+  const eventsQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({}) });
+  const events = eventsQ.data?.events ?? [];
+  // Invasion simulation battery (Versão 2.22): synthetic cheat payloads
+  // judged by the same pure AntiXit rules the live guards call. The
+  // action is read-only — running it never touches real data.
+  const sim = useMutation({
+    mutationFn: async () => api.adminAntiXitSimulations({}),
+  });
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Shield size={18} aria-hidden /> GG AntiXit V2 — ativo
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Proteção própria do GG Bilhar, rodando no servidor: preços e saldos são sempre conferidos no
+          servidor, o intervalo mínimo entre partidas agora é reservado de forma atômica no banco
+          (dois registros simultâneos nunca passam juntos), as regras puras da V2 conferem bolas por
+          modo e parâmetros, anúncios têm intervalo mínimo, o bônus de cada fase do torneio só é pago
+          uma vez e o título de campeão exige a vitória na final gravada no chaveamento. Desde a
+          Versão 2.22, cada partida registrada traz a telemetria das tacadas do jogador e os
+          parâmetros de cada tacada são julgados pela regra evaluateShot: força, ângulo ou efeito
+          impossíveis pro motor viram o alerta "Tacada com parâmetros impossíveis" abaixo. Toda
+          tentativa bloqueada aparece no registro, com a pontuação de risco dos sinais —
+          a pontuação só marca pra revisão, nunca bane sozinha.
+        </p>
+        <p className="mt-2 text-sm font-black">
+          Tentativas bloqueadas até agora: <span className="text-[var(--gold)]">{eventsQ.data?.total ?? 0}</span>
+        </p>
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Play size={17} aria-hidden /> Simulações de invasão
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Roda uma bateria de ataques sintéticos — bolas impossíveis, força e efeito fora do motor,
+          registros rápidos demais, sinais de fraude combinados — contra as regras do AntiXit e mostra
+          o veredito de cada um, com dois controles honestos que precisam passar. É só leitura: nada é
+          registrado, pago ou bloqueado nos dados reais.
+        </p>
+        <button
+          type="button"
+          className="gg-btn-primary mt-3 flex items-center gap-2 px-4 py-2.5 text-sm"
+          disabled={sim.isPending}
+          onClick={() => sim.mutate()}
+        >
+          <Shield size={16} aria-hidden /> {sim.isPending ? "Rodando simulações…" : "Rodar simulações de invasão"}
+        </button>
+        {sim.isError && (
+          <p className="mt-2 text-sm font-bold text-red-400">Não foi possível rodar as simulações. Tente de novo.</p>
+        )}
+        {sim.data && (
+          <div className="mt-3">
+            <p className="text-sm font-black">
+              Resultado:{" "}
+              <span className={sim.data.passed === sim.data.total ? "text-green-400" : "text-red-400"}>
+                {sim.data.passed}/{sim.data.total} comportamentos corretos
+              </span>
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {sim.data.results.map((r) => (
+                <li key={r.name} className="flex items-start gap-2 text-sm">
+                  {r.ok ? (
+                    <Check size={15} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
+                  ) : (
+                    <X size={15} className="mt-0.5 shrink-0 text-red-400" aria-hidden />
+                  )}
+                  <span>
+                    <span className="font-bold">{r.name}</span>{" "}
+                    <span className="font-semibold text-[var(--dim)]">
+                      — esperado: {r.expected} · veredito: {r.blocked ? "bloqueado/marcado" : "liberado"} · {r.detail}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      {eventsQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Carregando registro de segurança…</p>}
+      {!eventsQ.isPending && events.length === 0 && (
+        <p className="gg-panel p-4 text-sm font-bold text-[var(--dim)]">
+          Nenhuma tentativa bloqueada ainda. Se alguém tentar burlar a loja, as compras ou as partidas, o
+          bloqueio aparece aqui.
+        </p>
+      )}
+      <ul className="space-y-2">
+        {events.map((e) => (
+          <li key={e.id} className="gg-panel p-3">
+            <p className="flex flex-wrap items-center gap-x-2 text-sm font-black">
+              <Shield size={14} className="text-red-400" aria-hidden />
+              {ANTIXIT_KIND_LABELS[e.kind] ?? e.kind}
+              <span className="text-xs font-bold text-[var(--dim)]">
+                {e.profileName} • {new Date(e.createdAt).toLocaleString("pt-BR")}
+              </span>
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">{e.detail}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ------------------------------------------------------- banco de dados --
+// Versão 2.39: the owner's Supabase project is wired into the game — this
+// tab shows the live status (project health checked with the publishable
+// key on every open/test), what is already configured in code, and the
+// two steps that remain on the hosting side. The connection string
+// (DATABASE_URL) is a hosting environment variable: it is never typed,
+// shown or stored here — only whether the environment carries it.
+function BancoTab() {
+  const statusQ = useQuery({ queryKey: ["supabase-status"], queryFn: () => api.getSupabaseStatus({}) });
+  const s: SupabaseStatus | undefined = statusQ.data;
+
+  const statusCard = (label: string, value: string, ok: boolean | null, hint?: string) => (
+    <div className="gg-panel p-3">
+      <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">{label}</p>
+      <p className={`mt-1 flex items-center gap-1.5 text-sm font-black ${ok === null ? "" : ok ? "text-green-300" : "text-amber-300"}`}>
+        <span className={`h-2 w-2 shrink-0 rounded-full ${ok === null ? "bg-[var(--dim)]" : ok ? "bg-green-400" : "bg-amber-400"}`} aria-hidden />
+        {value}
+      </p>
+      {hint && <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{hint}</p>}
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <h2 className="flex flex-1 items-center gap-2 text-base font-black">
+          <Database size={18} className="text-[var(--gold)]" aria-hidden /> Banco de dados — Supabase
+        </h2>
+        <button
+          type="button"
+          className="gg-btn-ghost flex items-center gap-1.5 px-3 py-2 text-sm"
+          onClick={() => void statusQ.refetch()}
+          disabled={statusQ.isFetching}
+        >
+          <RefreshCw size={15} aria-hidden /> {statusQ.isFetching ? "Testando…" : "Testar conexão"}
+        </button>
+      </div>
+
+      {statusQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Conferindo o projeto Supabase…</p>}
+      {statusQ.isError && (
+        <div className="gg-panel p-3">
+          <p className="text-sm font-black text-red-300">Não deu pra conferir o status agora.</p>
+          <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+            {statusQ.error instanceof Error ? statusQ.error.message : "Erro desconhecido."} Toque em "Testar
+            conexão" pra tentar de novo.
+          </p>
+        </div>
+      )}
+
+      {s && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            {statusCard(
+              "Modo do banco",
+              s.mode === "supabase" ? "Supabase (Postgres)" : "Local / de teste",
+              s.mode === "supabase",
+              s.mode === "supabase"
+                ? "A hospedagem já tem a DATABASE_URL e o servidor usa o Postgres do Supabase."
+                : "O jogo segue no banco local até a hospedagem receber a DATABASE_URL — nada quebra e nenhum dado se perde.",
+            )}
+            {statusCard(
+              "Projeto Supabase",
+              s.authOk ? `No ar (HTTP ${s.authStatus})` : s.authStatus > 0 ? `Respondeu HTTP ${s.authStatus}` : "Sem resposta",
+              s.authOk,
+              "Checagem ao vivo do serviço de autenticação do projeto, com a chave publicável.",
+            )}
+            {statusCard(
+              "API REST (PostgREST)",
+              s.restReachable ? `Respondendo (HTTP ${s.restStatus})` : "Sem resposta",
+              s.restReachable,
+              "A raiz da API pede a chave secreta por design — responder já prova que a API está de pé. O jogo usa o Postgres direto.",
+            )}
+            {statusCard(
+              "DATABASE_URL",
+              s.databaseUrlConfigured ? "Configurada na hospedagem" : "Aguardando a hospedagem",
+              s.databaseUrlConfigured,
+              "A string de conexão (com a senha do banco) fica só nas variáveis da hospedagem — nunca no código e nunca aqui.",
+            )}
+          </div>
+
+          <div className="gg-panel space-y-2 p-3">
+            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Projeto configurado no jogo</p>
+            <p className="text-xs font-bold text-[var(--dim)]">URL do projeto</p>
+            <p className="-mt-1 font-mono text-sm break-all">{s.supabaseUrl}</p>
+            <p className="text-xs font-bold text-[var(--dim)]">Chave publicável (publishable key)</p>
+            <p className="-mt-1 font-mono text-sm break-all">{s.publishableKey}</p>
+            <p className="flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+              <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
+              A chave publicável é pública por design — ela só identifica o projeto e pode ficar no código
+              do app. A senha do banco e a chave secreta (service role) nunca entram no código.
+            </p>
+          </div>
+
+          <div className="gg-panel space-y-2 p-3">
+            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Tabelas no Postgres — migration pronta</p>
+            <p className="font-mono text-sm break-all">{s.postgresMigrationFile}</p>
+            <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
+              O schema completo do jogo traduzido pro Postgres do Supabase: {s.postgresTables} tabelas
+              (perfis, inventário, carteira, missões, conquistas, passe, recarga, partidas online,
+              AntiXit, rank global, roleta e torneios) com os mesmos nomes, padrões e índices únicos do
+              banco local — e o RLS ligado em todas, sem policies, pra chave publicável sozinha não ler
+              nem escrever nelas.
+            </p>
+          </div>
+
+          <div className="gg-panel space-y-2 p-3">
+            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Pra ligar o banco de verdade — 2 passos na hospedagem</p>
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm font-semibold">
+              <li>
+                Criar as tabelas: no painel do Supabase, abra o <strong>SQL Editor</strong>, cole o conteúdo
+                do arquivo da migration acima e rode. Ele é seguro de rodar de novo — não apaga nem duplica
+                nada.
+              </li>
+              <li>
+                Na hospedagem do servidor, crie a variável <strong>DATABASE_URL</strong> com a string de
+                conexão do projeto (Supabase → Settings → Database → Connection string → URI, trocando{" "}
+                <span className="font-mono">[YOUR-PASSWORD]</span> pela senha do banco). Com ela no
+                ambiente, o modo acima vira <strong>Supabase</strong> sozinho.
+              </li>
+            </ol>
+            <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
+              Conferido às {new Date(s.checkedAt).toLocaleTimeString("pt-BR")} de{" "}
+              {new Date(s.checkedAt).toLocaleDateString("pt-BR")}. Enquanto os dois passos não acontecem, o
+              jogo continua no modo local/de teste, funcionando como hoje.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// --------------------------------------------------------------- the screen --
+export function AdminScreen({
+  back,
+  toast,
+  currentProfileId,
+}: {
+  back: () => void;
+  toast: (m: string) => void;
+  currentProfileId: number;
+}) {
+  const [tab, setTab] = useState<"jogadores" | "itens" | "recarga" | "economia" | "roleta" | "antixit" | "banco">("jogadores");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({}) });
+  const catalogQ = useQuery({ queryKey: ["catalog"], queryFn: () => api.getCatalogSync({}) });
+  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({}) });
+  const profiles = profilesQ.data?.profiles ?? [];
+  const selected = profiles.find((p) => p.id === selectedId) ?? null;
+  const totalCoins = profiles.reduce((s, p) => s + p.coins, 0);
+  const totalGems = profiles.reduce((s, p) => s + p.gems, 0);
+  const totalMatches = profiles.reduce((s, p) => s + p.matches, 0);
+  const totalWins = profiles.reduce((s, p) => s + p.wins, 0);
+
+  const tabBtn = (id: typeof tab, label: string, icon: React.ReactNode) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      className={tab === id ? "gg-btn-primary flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-sm" : "gg-btn-ghost flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-sm"}
+      onClick={() => setTab(id)}
+    >
+      {icon} {label}
+    </button>
+  );
+
+  return (
+    <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+      <div className="flex items-center gap-3 pt-4 pt-safe">
+        <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
+          <ChevronLeft size={22} />
+        </button>
+        <h1 className="flex flex-1 items-center gap-2 text-xl font-black tracking-wide">
+          <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
+        </h1>
+      </div>
+
+      <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+        <div className="gg-panel p-3">
+          <p className="text-lg font-black">{profiles.length}</p>
+          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Jogadores</p>
+        </div>
+        <div className="gg-panel p-3">
+          <p className="flex items-center justify-center gap-1 text-lg font-black text-[var(--gold)]">
+            <Coins size={16} aria-hidden /> {fmt(totalCoins)}
+          </p>
+          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Moedas no jogo</p>
+        </div>
+        <div className="gg-panel p-3">
+          <p className="flex items-center justify-center gap-1 text-lg font-black text-sky-200">
+            <Gem size={16} aria-hidden /> {fmt(totalGems)}
+          </p>
+          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Gemas no jogo</p>
+        </div>
+      </div>
+
+      <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+        <div className="gg-panel p-3">
+          <p className="text-lg font-black">{fmt(totalMatches)}</p>
+          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Partidas jogadas</p>
+        </div>
+        <div className="gg-panel p-3">
+          <p className="text-lg font-black">{fmt(totalWins)}</p>
+          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Vitórias somadas</p>
+        </div>
+        <button
+          type="button"
+          className="gg-panel p-3"
+          onClick={() => setTab("antixit")}
+          aria-label="Ver alertas do GG AntiXit"
+        >
+          <p className="flex items-center justify-center gap-1 text-lg font-black text-red-300">
+            <Shield size={16} aria-hidden /> {fmt(securityQ.data?.total ?? 0)}
+          </p>
+          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Alertas AntiXit</p>
+        </button>
+      </div>
+
+      <div className="mt-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Seções do Painel Admin">
+        {tabBtn("jogadores", "Jogadores", <Users size={16} aria-hidden />)}
+        {tabBtn("itens", "Itens da loja", <Package size={16} aria-hidden />)}
+        {tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
+        {tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
+        {tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
+        {tabBtn("antixit", "AntiXit", <Shield size={16} aria-hidden />)}
+        {tabBtn("banco", "Banco de dados", <Database size={16} aria-hidden />)}
+      </div>
+
+      {tab === "jogadores" && (
+        <div className="mt-3">
+          {profilesQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Carregando jogadores…</p>}
+          <ul className="space-y-2">
+            {profiles.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  className="gg-panel flex w-full items-center gap-3 p-3 text-left"
+                  style={selectedId === p.id ? { borderColor: "var(--gold)" } : undefined}
+                  onClick={() => setSelectedId(selectedId === p.id ? null : p.id)}
+                  aria-expanded={selectedId === p.id}
+                  aria-label={`Gerenciar ${p.name}`}
+                >
+                  <AvatarMini avatarKey={p.avatar} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-black">
+                      {p.name}
+                      {p.id === currentProfileId && <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black">VOCÊ</span>}
+                    </span>
+                    <span className="block text-xs font-bold text-[var(--dim)]">Nv. {p.level} • {fmt(p.wins)} vitórias • {fmt(p.matches)} partidas</span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="flex items-center justify-end gap-1 text-sm font-black text-[var(--gold)]">
+                      <Coins size={13} aria-hidden /> {fmt(p.coins)}
+                    </span>
+                    <span className="flex items-center justify-end gap-1 text-sm font-black text-sky-200">
+                      <Gem size={13} aria-hidden /> {fmt(p.gems)}
+                    </span>
+                  </span>
+                </button>
+                {selectedId === p.id && selected && (
+                  <ProfileEditor
+                    key={p.id}
+                    profile={selected}
+                    toast={toast}
+                    isCurrent={p.id === currentProfileId}
+                    onDeleted={() => setSelectedId(null)}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+          {!profilesQ.isPending && profiles.length === 0 && (
+            <p className="text-sm font-bold text-[var(--dim)]">Nenhum jogador cadastrado ainda.</p>
+          )}
+        </div>
+      )}
+
+      {tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} />}
+      {tab === "recarga" && <RechargeTab toast={toast} />}
+      {tab === "economia" && <EconomyTab toast={toast} />}
+      {tab === "roleta" && <RouletteTab toast={toast} />}
+      {tab === "antixit" && <AntiXitTab />}
+      {tab === "banco" && <BancoTab />}
+
+      <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+        <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
+        Tudo que você salvar aqui vale na hora: preços e itens novos aparecem na loja, status e habilidades
+        novos valem na próxima partida, moedas/diamantes entram direto na carteira do jogador e os preços
+        da Recarga R$ e do Passe de Elite passam a valer para os pedidos novos. Moedas e diamantes
+        continuam virtuais: sem saques e sem apostas.
+      </p>
+    </div>
+  );
+}

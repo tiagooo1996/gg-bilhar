@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #07030d;
+  --surface: #150b26;
+  --surface2: #1e1038;
+  --text: #f3efff;
+  --dim: #a79fc4;
+  --border: #3b2566;
+  --accent: #a855f7;
+  --gold: #f5c542;
+  --blue: #2563eb;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+  html, body {
+    background: var(--bg);
+    color: var(--text);
+    overscroll-behavior: none;
+  }
+  /* Versão 2.35 (lançamento): long words and names wrap inside their
+     box instead of pushing past the game screen's edge. */
+  p, h1, h2, h3, h4, li, button, span {
+    overflow-wrap: break-word;
+  }
+}
+
+.gg-gold-text {
+  background: linear-gradient(180deg, #fff3c4 0%, #f5c542 45%, #b97f10 80%, #f5c542 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 2px 6px rgba(245, 197, 66, 0.35));
+}
+
+.gg-panel {
+  background: linear-gradient(160deg, rgba(88, 28, 175, 0.28), rgba(21, 11, 38, 0.95) 55%);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius);
+}
+
+/* Versão 2.35 (lançamento): the shared buttons got a tighter, more
+   modern cut — 10px radius, a hair of letter-spacing, a soft press
+   feedback and slightly shallower shadows, so the big CTAs read as
+   compact game buttons instead of chunky web buttons. */
+.gg-btn-primary {
+  background: linear-gradient(180deg, #b06ef7, #7c3aed 55%, #6d28d9);
+  border: 1px solid rgba(216, 180, 254, 0.65);
+  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  color: #fff;
+  font-weight: 800;
+  border-radius: 10px;
+  letter-spacing: 0.01em;
+  transition: transform 0.08s ease, filter 0.15s ease;
+}
+
+.gg-btn-gold {
+  background: linear-gradient(180deg, #ffd964, #f5c542 55%, #d99a06);
+  border: 1px solid rgba(255, 240, 190, 0.8);
+  box-shadow: 0 4px 14px rgba(245, 197, 66, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  color: #3a2703;
+  font-weight: 900;
+  border-radius: 10px;
+  letter-spacing: 0.01em;
+  transition: transform 0.08s ease, filter 0.15s ease;
+}
+
+.gg-btn-ghost {
+  background: rgba(30, 16, 56, 0.85);
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  color: var(--text);
+  border-radius: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  transition: transform 0.08s ease, filter 0.15s ease;
+}
+
+.gg-btn-primary:active, .gg-btn-gold:active, .gg-btn-ghost:active {
+  transform: scale(0.98);
+  filter: brightness(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gg-btn-primary, .gg-btn-gold, .gg-btn-ghost { transition: none; }
+  .gg-btn-primary:active, .gg-btn-gold:active, .gg-btn-ghost:active { transform: none; }
+}
+
+.gg-glow {
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.55), 0 0 42px rgba(124, 58, 237, 0.3);
+}
+
+@keyframes gg-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.gg-float { animation: gg-float 3.2s ease-in-out infinite; }
+
+@keyframes gg-pop {
+  0% { transform: scale(0.92); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.gg-pop { animation: gg-pop 0.18s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gg-float, .gg-pop { animation: none; }
+}
+
+/* Versão 2.38: light sweep across the simulated rewarded-ad stage, so
+   the web preview visibly plays like an ad instead of sitting still. */
+@keyframes gg-ad-sweep {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  60%, 100% { transform: translateX(340%) skewX(-18deg); }
+}
+.gg-ad-sweep { animation: gg-ad-sweep 3s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gg-ad-sweep { animation: none; }
+}

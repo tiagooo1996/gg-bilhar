@@ -1,0 +1,11 @@
+{
+	"appId": "com.ggbilhar.app",
+	"appName": "GG Bilhar",
+	"webDir": "../client/dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#07030d"
+	}
+}

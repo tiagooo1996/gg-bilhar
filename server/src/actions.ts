@@ -1,0 +1,5022 @@
+// GG Bilhar — server actions: local profiles, virtual coin wallet, shop,
+// inventory, missions, achievements and demo tournaments. Coins are purely
+// virtual: no betting, deposits, withdrawals or transfers exist here.
+
+import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { and, desc, eq, lt, ne, sql } from "drizzle-orm";
+import * as schema from "./schema";
+import {
+  POSTGRES_MIGRATION_FILE,
+  POSTGRES_TABLE_COUNT,
+  SUPABASE_PUBLISHABLE_KEY,
+  SUPABASE_URL,
+  checkSupabaseHealth,
+} from "./supabase";
+import { Privileged } from "@space/privileged";
+import {
+  ANTIXIT_VERSION,
+  LIMITS as ANTIXIT_LIMITS,
+  evaluateShot,
+  isRateLimited,
+  scoreSignals,
+  validateMatchRequest,
+} from "./antixit";
+
+// ---------------------------------------------------------------- catalog --
+// Server-side copy of the shop catalog (id -> price/category). The client
+// renders names/rarity from its own catalog; prices are always validated here.
+type PriceDef = {
+  price: number;
+  slot: "cue" | "table" | "avatar" | "effect" | "frame";
+  currency?: "coins" | "gems";
+  eventOnly?: boolean;
+  rewardOnly?: boolean;
+  passOnly?: boolean;
+};
+
+const ITEM_PRICES: Record<string, PriceDef> = {
+  "cue-classic": { price: 0, slot: "cue" },
+  "cue-pro-black": { price: 1200, slot: "cue" },
+  "cue-gold": { price: 8000, slot: "cue" },
+  "cue-neon": { price: 4000, slot: "cue" },
+  "cue-crystal": { price: 2800, slot: "cue", currency: "gems" },
+  "cue-legend": { price: 4200, slot: "cue", currency: "gems" },
+  "cue-silver": { price: 2500, slot: "cue" },
+  "cue-red": { price: 5000, slot: "cue" },
+  "table-blue": { price: 0, slot: "table" },
+  "table-black": { price: 4500, slot: "table" },
+  "table-neon": { price: 5000, slot: "table" },
+  "table-green": { price: 1500, slot: "table" },
+  "avatar-astro": { price: 0, slot: "avatar" },
+  "avatar-shark": { price: 600, slot: "avatar" },
+  "avatar-queen": { price: 1200, slot: "avatar" },
+  "avatar-robot": { price: 900, slot: "avatar" },
+  "avatar-fox": { price: 700, slot: "avatar" },
+  "avatar-skull": { price: 3500, slot: "avatar" },
+  "fx-none": { price: 0, slot: "effect" },
+  "fx-fire": { price: 1100, slot: "effect" },
+  "fx-ice": { price: 1100, slot: "effect" },
+  "fx-bolt": { price: 1600, slot: "effect" },
+  "fx-star": { price: 2200, slot: "effect" },
+  "frame-none": { price: 0, slot: "frame" },
+  "frame-gold": { price: 1500, slot: "frame" },
+  "frame-neon": { price: 1300, slot: "frame" },
+  "frame-diamond": { price: 8000, slot: "frame" },
+  // Skins (cue skins): equip into the cue slot like any other cue.
+  "skin-sabre-pixel": { price: 3500, slot: "cue", currency: "gems" },
+  "skin-caneta-dourada": { price: 0, slot: "cue", eventOnly: true },
+  "skin-dragao-fogo": { price: 0, slot: "cue", rewardOnly: true },
+  "skin-tridente": { price: 8000, slot: "cue" },
+  "skin-luva-boxe": { price: 2000, slot: "cue" },
+  "skin-guarda-chuva": { price: 1500, slot: "cue" },
+  "skin-foguete": { price: 2500, slot: "cue" },
+  "skin-raquete": { price: 1200, slot: "cue" },
+  "skin-aipo": { price: 800, slot: "cue" },
+  // Coleção Elemental (Versão 2.11): 12 elemental skins, cue slot.
+  "skin-inferno": { price: 3200, slot: "cue", currency: "gems" },
+  "skin-frostbite": { price: 7000, slot: "cue" },
+  "skin-thunder": { price: 8000, slot: "cue" },
+  "skin-phantom": { price: 7000, slot: "cue" },
+  "skin-dragon-king": { price: 2500, slot: "cue", currency: "gems" },
+  "skin-phoenix": { price: 3400, slot: "cue", currency: "gems" },
+  "skin-divine": { price: 2200, slot: "cue", currency: "gems" },
+  "skin-venom": { price: 6000, slot: "cue" },
+  "skin-blood-moon": { price: 2000, slot: "cue", currency: "gems" },
+  "skin-arcane": { price: 7500, slot: "cue" },
+  "skin-ocean-soul": { price: 6500, slot: "cue" },
+  "skin-diamond": { price: 2800, slot: "cue", currency: "gems" },
+  // Loja de Diamantes: premium items priced in gems.
+  "cue-prisma": { price: 2400, slot: "cue", currency: "gems" },
+  "skin-gelo-eterno": { price: 1600, slot: "cue", currency: "gems" },
+  "table-diamond": { price: 800, slot: "table", currency: "gems" },
+  "avatar-dragon": { price: 350, slot: "avatar", currency: "gems" },
+  "fx-diamond": { price: 450, slot: "effect", currency: "gems" },
+  "frame-prism": { price: 300, slot: "frame", currency: "gems" },
+  // Passe de Elite exclusives: granted by pass rewards, never sold.
+  "frame-elite": { price: 0, slot: "frame", passOnly: true },
+  "cue-elite": { price: 0, slot: "cue", passOnly: true },
+  // Passe Dragon (Versão 2.30): the themed first season's items — the
+  // free cue, the paid Gohan cue, the sphere profile picture, the gem
+  // frame and the Saiyan medal. Granted by the pass, never sold.
+  "cue-dragon-free": { price: 0, slot: "cue", passOnly: true },
+  "cue-dragon-elite": { price: 0, slot: "cue", passOnly: true },
+  "avatar-dragon-sphere": { price: 0, slot: "avatar", passOnly: true },
+  "frame-dragon": { price: 0, slot: "frame", passOnly: true },
+  "medal-dragon": { price: 0, slot: "frame", passOnly: true },
+};
+
+// ------------------------------------------------------------- recarga -----
+// Área de Recarga: fixed virtual exchange packs. Gems buy coin packs and
+// coins buy gem packs — everything stays inside the game's virtual economy
+// (no real money, no deposits, no withdrawals).
+const EXCHANGE_PACKS: Record<
+  string,
+  { payCurrency: "coins" | "gems"; pay: number; getCurrency: "coins" | "gems"; get: number; label: string }
+> = {
+  "pack-moedas-s": { payCurrency: "gems", pay: 50, getCurrency: "coins", get: 4000, label: "Pacote de 4.000 moedas" },
+  "pack-moedas-m": { payCurrency: "gems", pay: 120, getCurrency: "coins", get: 11000, label: "Pacote de 11.000 moedas" },
+  "pack-moedas-l": { payCurrency: "gems", pay: 300, getCurrency: "coins", get: 30000, label: "Pacote de 30.000 moedas" },
+  "pack-gemas-s": { payCurrency: "coins", pay: 3000, getCurrency: "gems", get: 40, label: "Pacote de 40 diamantes" },
+  "pack-gemas-m": { payCurrency: "coins", pay: 8000, getCurrency: "gems", get: 120, label: "Pacote de 120 diamantes" },
+  "pack-gemas-l": { payCurrency: "coins", pay: 20000, getCurrency: "gems", get: 320, label: "Pacote de 320 diamantes" },
+};
+
+// --------------------------------------------------------- Passe de Elite --
+// Season pass: points come from finished matches (win 100, loss 40, +5 per
+// ball potted). Each tier unlocks a free-track reward and, for Elite owners,
+// an elite-track reward. Mirrors PASS_TIERS in the client catalog.
+const PASS_SEASON = "temporada-1";
+
+interface PassReward {
+  coins?: number;
+  gems?: number;
+  itemId?: string;
+}
+
+const PASS_TIERS: Array<{ tier: number; points: number; free: PassReward; elite: PassReward }> = [
+  { tier: 1, points: 100, free: { coins: 200 }, elite: { gems: 25 } },
+  { tier: 2, points: 250, free: { coins: 300 }, elite: { coins: 500 } },
+  { tier: 3, points: 450, free: { coins: 400 }, elite: { gems: 40 } },
+  { tier: 4, points: 700, free: { coins: 500 }, elite: { coins: 800 } },
+  { tier: 5, points: 1000, free: { coins: 700 }, elite: { itemId: "frame-dragon" } },
+  { tier: 6, points: 1400, free: { coins: 900 }, elite: { gems: 60 } },
+  { tier: 7, points: 1900, free: { coins: 1200 }, elite: { coins: 1200 } },
+  { tier: 8, points: 2500, free: { coins: 1500 }, elite: { gems: 90, itemId: "avatar-dragon-sphere" } },
+  { tier: 9, points: 3200, free: { coins: 2000 }, elite: { gems: 150, itemId: "medal-dragon" } },
+  { tier: 10, points: 4000, free: { coins: 3000, itemId: "cue-dragon-free" }, elite: { itemId: "cue-dragon-elite", gems: 200 } },
+];
+
+// Pass configuration (Versão 2.30): the owner edits the pass itself in
+// the Painel Admin — its name, season label, banner and every tier's
+// rewards — stored as one JSON document in game_settings ("passConfig").
+// The built-in default below is the PASSE DRAGON, the themed first
+// season; anything the admin saves replaces it wholesale, and a
+// corrupted document falls back to the default instead of breaking the
+// pass screen or the claims.
+const passRewardSchema = z.object({
+  coins: z.number().int().min(0).max(100000).optional(),
+  gems: z.number().int().min(0).max(10000).optional(),
+  itemId: z.string().min(1).max(60).optional(),
+});
+const passTierSchema = z.object({
+  tier: z.number().int().min(1).max(10),
+  points: z.number().int().min(0).max(1000000),
+  free: passRewardSchema,
+  elite: passRewardSchema,
+});
+const passConfigSchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  seasonLabel: z.string().trim().min(1).max(40),
+  banner: z.enum(["dragon", "classico"]),
+  tiers: z.array(passTierSchema).length(10),
+});
+type PassConfig = z.infer<typeof passConfigSchema>;
+
+const DEFAULT_PASS_CONFIG: PassConfig = {
+  name: "PASSE DRAGON",
+  seasonLabel: "Primeira Temporada",
+  banner: "dragon",
+  tiers: PASS_TIERS,
+};
+
+async function getPassConfig(ctx: Ctx): Promise<PassConfig> {
+  const raw = await getTextSetting(ctx, "passConfig");
+  if (!raw) return DEFAULT_PASS_CONFIG;
+  try {
+    const parsed = passConfigSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // corrupted JSON falls back to the built-in Dragon pass
+  }
+  return DEFAULT_PASS_CONFIG;
+}
+
+// Assistir e Ganhar (Watch Ads Get Rewards): reward per total-views tier.
+// Tier 10 grants a 1-hour trial of the golden cue; tier 30 grants the
+// Fire Dragon cue skin permanently.
+const AD_TIERS: Record<number, { coins?: number; gems?: number; trialHours?: number; itemId?: string }> = {
+  3: { coins: 3000 },
+  6: { gems: 30 },
+  10: { trialHours: 1 },
+  15: { coins: 10000 },
+  20: { gems: 100 },
+  25: { coins: 60000 },
+  30: { itemId: "skin-dragao-fogo" },
+};
+
+// ------------------------------------------------------ Roleta de Prêmios --
+// Versão 2.35 (versão de lançamento): the prize wheel. The prize table —
+// what each segment pays and its chance percentage — is owner-edited
+// data in game_settings ("rouletteConfig"), exactly like the pass
+// config: the owner changes amounts, chances and the roulette ad link
+// in the Painel Admin (Roleta tab) and it applies instantly. Spins come
+// from three honest sources, all enforced server-side in roulette_state:
+// 1 free spin per day, 1 spin per full hour of play (heartbeat ticks,
+// credited from real elapsed time, capped per tick), and 2 spins per
+// watched ad — at most 15 ads per 12-hour window per account. The draw
+// itself is server-side: the client only animates the wheel to the
+// segment the server picked.
+interface RoulettePrize {
+  id: string;
+  kind: "coins" | "gems";
+  amount: number;
+  chance: number; // percentage weight; the draw normalizes by the total
+  color: string;
+}
+
+// AdMob (Versão 2.37): IDs reais do dono, criados no painel do
+// Google AdMob. O App ID vai TAMBÉM no AndroidManifest.xml do APK
+// (meta-data com.google.android.gms.ads.APPLICATION_ID) — é lá que
+// o SDK nativo lê na inicialização, tanto no APK de teste quanto
+// na publicação da Play Store. O ID do bloco Premiado é o que o
+// jogo pede ao SDK na hora de carregar o anúncio recompensado da
+// roleta: bloco "Roleta Premiada", formato Premiado (Rewarded),
+// prêmio configurado no AdMob como 2 Rodadas — exatamente o que o
+// servidor credita aqui (ROULETTE_SPINS_PER_AD = 2).
+const ADMOB_APP_ID = "ca-app-pub-6698872499975353~9549878804";
+const ADMOB_REWARDED_UNIT_ID = "ca-app-pub-6698872499975353/5942193320";
+const ADMOB_REWARDED_NAME = "Roleta Premiada";
+// Segundo bloco (Versão 2.37): o Premiado do Assistir e Ganhar —
+// OUTRO bloco, com ID próprio, separado do da roleta. Mesmo App ID
+// (é o mesmo app no AdMob). Cada visualização assistida até o fim
+// conta 1 na trilha de recompensas (moedas/diamantes, teste do Taco
+// Dourado e, no fim, a Pele do Dragão do Fogo) via watchAd.
+const ADMOB_WATCH_UNIT_ID = "ca-app-pub-6698872499975353/6614266260";
+const ADMOB_WATCH_NAME = "Assistir e Ganhar";
+
+const ROULETTE_ADS_LIMIT = 15;
+const ROULETTE_ADS_WINDOW_MS = 12 * 3600_000;
+const ROULETTE_SPINS_PER_AD = 2;
+const ROULETTE_HOUR_SECONDS = 3600;
+const ROULETTE_TICK_CAP_MS = 90_000; // one heartbeat can credit at most 90s
+const ROULETTE_SPIN_MIN_MS = 2_000; // the wheel animation takes ~5s
+
+// Versão 2.36: the wheel alternates — one moedas segment, one diamante
+// segment, and so on, with the values varying around the wheel instead
+// of all the moedas grouped on one side and all the diamantes on the
+// other (the owner's call from the launch screenshot).
+const DEFAULT_ROULETTE_PRIZES: RoulettePrize[] = [
+  { id: "moedas-100", kind: "coins", amount: 100, chance: 30, color: "#b97f10" },
+  { id: "diamante-1", kind: "gems", amount: 1, chance: 18, color: "#0ea5e9" },
+  { id: "moedas-500", kind: "coins", amount: 500, chance: 24, color: "#7c3aed" },
+  { id: "diamantes-15", kind: "gems", amount: 15, chance: 9, color: "#0369a1" },
+  { id: "moedas-2000", kind: "coins", amount: 2000, chance: 12, color: "#2563eb" },
+  { id: "diamantes-90", kind: "gems", amount: 90, chance: 3, color: "#67e8f9" },
+  { id: "moedas-5000", kind: "coins", amount: 5000, chance: 4, color: "#f5c542" },
+];
+
+/** The wheel ALWAYS alternates moedas / diamantes (owner's rule):
+ * interleave the two kinds keeping each kind's configured order, with
+ * any leftovers of the longer side closing the wheel. Applied to every
+ * config that leaves getRouletteConfig — the built-in default and any
+ * table the owner saved in the Painel Admin alike — so the segments
+ * never come out grouped by kind again. */
+function interleaveRoulettePrizes(prizes: RoulettePrize[]): RoulettePrize[] {
+  const coins = prizes.filter((p) => p.kind === "coins");
+  const gems = prizes.filter((p) => p.kind === "gems");
+  const out: RoulettePrize[] = [];
+  const n = Math.max(coins.length, gems.length);
+  for (let i = 0; i < n; i++) {
+    const c = coins[i];
+    if (c) out.push(c);
+    const g = gems[i];
+    if (g) out.push(g);
+  }
+  return out;
+}
+
+const roulettePrizeSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9-]+$/, "Use apenas letras minúsculas, números e hífens no id do prêmio."),
+  kind: z.enum(["coins", "gems"]),
+  amount: z.number().int().min(1).max(1000000),
+  chance: z.number().min(0).max(100),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "A cor do prêmio precisa ser um hexadecimal como #f5c542."),
+});
+
+const admobAppIdSchema = z
+  .string()
+  .regex(/^ca-app-pub-\d+~\d+$/, "O ID do app AdMob precisa ser no formato ca-app-pub-XXXX~YYYY.");
+const admobUnitIdSchema = z
+  .string()
+  .regex(/^ca-app-pub-\d+\/\d+$/, "O ID do bloco AdMob precisa ser no formato ca-app-pub-XXXX/YYYY.");
+
+const rouletteConfigSchema = z.object({
+  prizes: z.array(roulettePrizeSchema).min(2).max(12),
+  adLink: z.string().max(500),
+  // AdMob Premiado da roleta (Versão 2.37). Optional on input so a
+  // config saved before 2.37 (prizes + adLink only) still parses —
+  // getRouletteConfig fills any missing field with the owner's
+  // real IDs below.
+  admobAppId: admobAppIdSchema.optional(),
+  admobRewardedUnitId: admobUnitIdSchema.optional(),
+  admobRewardedName: z.string().min(1).max(80).optional(),
+});
+
+type RouletteConfig = {
+  prizes: RoulettePrize[];
+  adLink: string;
+  admobAppId: string;
+  admobRewardedUnitId: string;
+  admobRewardedName: string;
+};
+
+const DEFAULT_ROULETTE_CONFIG: RouletteConfig = {
+  prizes: DEFAULT_ROULETTE_PRIZES,
+  adLink: "",
+  admobAppId: ADMOB_APP_ID,
+  admobRewardedUnitId: ADMOB_REWARDED_UNIT_ID,
+  admobRewardedName: ADMOB_REWARDED_NAME,
+};
+
+async function getRouletteConfig(ctx: Ctx): Promise<RouletteConfig> {
+  const raw = await getTextSetting(ctx, "rouletteConfig");
+  if (raw) {
+    try {
+      const parsed = rouletteConfigSchema.safeParse(JSON.parse(raw));
+      if (parsed.success && parsed.data.prizes.some((p) => p.chance > 0)) {
+        return {
+          prizes: interleaveRoulettePrizes(parsed.data.prizes as RoulettePrize[]),
+          adLink: parsed.data.adLink,
+          admobAppId: parsed.data.admobAppId ?? ADMOB_APP_ID,
+          admobRewardedUnitId: parsed.data.admobRewardedUnitId ?? ADMOB_REWARDED_UNIT_ID,
+          admobRewardedName: parsed.data.admobRewardedName ?? ADMOB_REWARDED_NAME,
+        };
+      }
+    } catch {
+      // corrupted JSON falls back to the built-in prize table
+    }
+  }
+  return { ...DEFAULT_ROULETTE_CONFIG, prizes: interleaveRoulettePrizes(DEFAULT_ROULETTE_CONFIG.prizes) };
+}
+
+/** AdMob do Assistir e Ganhar (Versão 2.37): the SECOND rewarded
+ * block, stored as plain text settings next to the advertiser link
+ * ("admobWatchUnitId" / "admobWatchName", edited in the Painel Admin
+ * Recarga tab). The App ID is the app's single AdMob ID, shared with
+ * the roulette block; only the unit ID differs. A stored value that
+ * fails the AdMob format check falls back to the owner's real block
+ * instead of breaking the ads screen. */
+async function getWatchAdmob(ctx: Ctx): Promise<{
+  admobAppId: string;
+  admobWatchUnitId: string;
+  admobWatchName: string;
+}> {
+  const unitRaw = (await getTextSetting(ctx, "admobWatchUnitId")) ?? "";
+  const nameRaw = (await getTextSetting(ctx, "admobWatchName")) ?? "";
+  return {
+    admobAppId: ADMOB_APP_ID,
+    admobWatchUnitId: admobUnitIdSchema.safeParse(unitRaw.trim()).success
+      ? unitRaw.trim()
+      : ADMOB_WATCH_UNIT_ID,
+    admobWatchName: nameRaw.trim() ? nameRaw.trim().slice(0, 80) : ADMOB_WATCH_NAME,
+  };
+}
+
+// Versão 2.36: what the PLAYER-facing actions may return about a prize —
+// id, kind, amount and color only. The chance percentage is admin-only
+// data (Painel Admin, Roleta tab): it never leaves the server in
+// getRoulette or spinRoulette, so no screen can show it to the player.
+const roulettePublicPrizeSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["coins", "gems"]),
+  amount: z.number(),
+  color: z.string(),
+});
+
+function publicPrize(p: RoulettePrize): z.infer<typeof roulettePublicPrizeSchema> {
+  return { id: p.id, kind: p.kind, amount: p.amount, color: p.color };
+}
+
+type RouletteRow = typeof schema.rouletteState.$inferSelect;
+
+/** Load (creating on first use) the profile's roulette row, applying
+ * the lazy 12-hour ad-window reset so every reader sees the window the
+ * player actually has right now. */
+async function loadRouletteState(ctx: Ctx, profileId: number): Promise<RouletteRow> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.rouletteState)
+    .where(eq(schema.rouletteState.profileId, profileId))
+    .limit(1);
+  let row = rows[0];
+  if (!row) {
+    const inserted = await db
+      .insert(schema.rouletteState)
+      .values({ profileId })
+      .returning();
+    row = inserted[0];
+    if (!row) throw new Error("Não foi possível abrir a roleta.");
+  }
+  if (row.adsWindowStart > 0 && Date.now() - row.adsWindowStart >= ROULETTE_ADS_WINDOW_MS) {
+    await db
+      .update(schema.rouletteState)
+      .set({ adsWindowStart: 0, adsInWindow: 0 })
+      .where(eq(schema.rouletteState.profileId, profileId));
+    row = { ...row, adsWindowStart: 0, adsInWindow: 0 };
+  }
+  return row;
+}
+
+function roulettePublicState(config: RouletteConfig, row: RouletteRow, adLink: string) {
+  return {
+    prizes: config.prizes.map(publicPrize),
+    adLink,
+    // AdMob Premiado (Versão 2.37): the client uses admobRewardedUnitId
+    // to request the rewarded ad from the native SDK in the APK; the
+    // App ID is returned too so the screen/Admin can confirm both IDs
+    // are the owner's real ones. spinsPerAd mirrors the reward set in
+    // the AdMob panel (2 Rodadas) and the server credit.
+    admobAppId: config.admobAppId,
+    admobRewardedUnitId: config.admobRewardedUnitId,
+    admobRewardedName: config.admobRewardedName,
+    spinsPerAd: ROULETTE_SPINS_PER_AD,
+    spins: row.spins,
+    canClaimDaily: row.dailyDay !== todayKey(),
+    playSecondsIntoHour: row.playSeconds % ROULETTE_HOUR_SECONDS,
+    adsUsed: row.adsInWindow,
+    adsLimit: ROULETTE_ADS_LIMIT,
+    adsResetAt: row.adsWindowStart > 0 ? row.adsWindowStart + ROULETTE_ADS_WINDOW_MS : 0,
+  };
+}
+
+const STARTER_ITEMS = [
+  "cue-classic",
+  "table-blue",
+  "avatar-astro",
+  "fx-none",
+  "frame-none",
+];
+
+const MISSION_DEFS: Record<string, { target: number; reward: number }> = {
+  "daily-play-1": { target: 1, reward: 150 },
+  "daily-pot-5": { target: 5, reward: 200 },
+  "daily-win-1": { target: 1, reward: 300 },
+  "daily-win-hard": { target: 1, reward: 500 },
+  "weekly-win-5": { target: 5, reward: 1200 },
+  "weekly-pot-40": { target: 40, reward: 900 },
+};
+
+const ACHIEVEMENT_DEFS: Record<string, { reward: number }> = {
+  "first-win": { reward: 200 },
+  "wins-10": { reward: 800 },
+  "wins-50": { reward: 3000 },
+  "pot-100": { reward: 1000 },
+  "pot-500": { reward: 4000 },
+  "win-hard": { reward: 600 },
+  "win-9ball": { reward: 500 },
+  "champion": { reward: 2500 },
+  "rich-5000": { reward: 1000 },
+  "collector-5": { reward: 1500 },
+};
+
+const STARTING_COINS = 1000;
+const DAILY_REWARD = 250;
+
+// ------------------------------------------------------------- admin panel --
+// The owner edits the game live from the Painel Admin: shop items (edited,
+// created or removed) live in item_overrides as full item JSON, and economy
+// numbers live in game_settings. Everything below falls back to the built-in
+// defaults above when the admin never changed anything.
+
+const SETTING_DEFAULTS: Record<string, number> = {
+  startingCoins: STARTING_COINS,
+  dailyReward: DAILY_REWARD,
+  winCoins: 150,
+  levelUpGems: 10,
+  elitePassGems: 450,
+  // Passe de Elite price in BRL centavos for the real-money recharge —
+  // the owner sets it in the Painel Admin (Recarga tab).
+  elitePassBrl: 2490,
+};
+
+async function getSetting(ctx: Ctx, key: string): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.gameSettings)
+    .where(eq(schema.gameSettings.key, key))
+    .limit(1);
+  const raw = rows[0]?.value;
+  const n = raw != null ? Number(raw) : NaN;
+  return Number.isFinite(n) ? n : (SETTING_DEFAULTS[key] ?? 0);
+}
+
+async function getAllSettings(ctx: Ctx) {
+  const out: Record<string, number> = {};
+  for (const key of Object.keys(SETTING_DEFAULTS)) {
+    out[key] = await getSetting(ctx, key);
+  }
+  return out as {
+    startingCoins: number;
+    dailyReward: number;
+    winCoins: number;
+    levelUpGems: number;
+    elitePassGems: number;
+    elitePassBrl: number;
+  };
+}
+
+// ------------------------------------------------- recarga com dinheiro --
+// Versão 2.2: real-money recharge, prepared end-to-end for the payment
+// provider the owner will connect later. The BRL-priced packs live as JSON
+// in game_settings (key "rechargePacks") so the owner edits every price in
+// the Painel Admin without an app update; the Elite Pass BRL price is the
+// "elitePassBrl" numeric setting (centavos). Buying creates a
+// purchase_orders row in "aguardando_pagamento" — NOTHING is credited at
+// checkout. Credit happens only when the order flips to "pago", which the
+// provider's webhook will do once the API keys are connected; until then
+// the owner confirms orders manually in the Painel Admin (Recarga tab).
+
+const rechargePackSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9-]+$/, "Use apenas letras minúsculas, números e hífens no id."),
+  kind: z.enum(["gemas", "moedas"]),
+  amount: z.number().int().min(1).max(100000000),
+  bonus: z.number().int().min(0).max(100000000),
+  priceCents: z.number().int().min(50).max(100000000),
+  tag: z.string().max(30).optional(),
+  // Versão 2.14: the owner's own payment link for this pack (Mercado Pago,
+  // Pix, Stripe — whatever page the owner pastes in the Painel Admin).
+  // When set, the Área de Recarga sends the player to this link to pay;
+  // the order still only credits on confirmation, exactly as before.
+  payLink: z.string().max(500).optional(),
+});
+
+/** A payment/ad link the owner pastes must be a full http(s) URL — an
+ * empty value simply means "no link". Anything else is rejected with a
+ * message the owner can act on. */
+function assertHttpLink(value: string, field: string) {
+  const v = value.trim();
+  if (!v) return;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error(`Link inválido em ${field}: cole o endereço completo, começando com https://`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(`Link inválido em ${field}: o endereço precisa começar com https://`);
+  }
+}
+
+type RechargePack = z.infer<typeof rechargePackSchema>;
+
+const DEFAULT_RECHARGE_PACKS: RechargePack[] = [
+  { id: "brl-gemas-60", kind: "gemas", amount: 60, bonus: 0, priceCents: 490 },
+  { id: "brl-gemas-320", kind: "gemas", amount: 320, bonus: 30, priceCents: 1990, tag: "Mais popular" },
+  { id: "brl-gemas-800", kind: "gemas", amount: 800, bonus: 120, priceCents: 4490 },
+  { id: "brl-gemas-2200", kind: "gemas", amount: 2200, bonus: 500, priceCents: 9990, tag: "Melhor valor" },
+  { id: "brl-moedas-12000", kind: "moedas", amount: 12000, bonus: 0, priceCents: 990 },
+  { id: "brl-moedas-70000", kind: "moedas", amount: 70000, bonus: 10000, priceCents: 2990, tag: "Melhor valor" },
+];
+
+async function getTextSetting(ctx: Ctx, key: string): Promise<string | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.gameSettings)
+    .where(eq(schema.gameSettings.key, key))
+    .limit(1);
+  return rows[0]?.value ?? null;
+}
+
+async function setTextSetting(ctx: Ctx, key: string, value: string) {
+  const db = ctx.db<typeof schema>();
+  const existing = await db
+    .select()
+    .from(schema.gameSettings)
+    .where(eq(schema.gameSettings.key, key))
+    .limit(1);
+  if (existing[0]) {
+    await db
+      .update(schema.gameSettings)
+      .set({ value })
+      .where(eq(schema.gameSettings.key, key));
+  } else {
+    await db.insert(schema.gameSettings).values({ key, value });
+  }
+}
+
+async function getRechargePacks(ctx: Ctx): Promise<RechargePack[]> {
+  const raw = await getTextSetting(ctx, "rechargePacks");
+  if (!raw) return DEFAULT_RECHARGE_PACKS;
+  try {
+    const parsed = z.array(rechargePackSchema).safeParse(JSON.parse(raw));
+    if (parsed.success && parsed.data.length > 0) return parsed.data;
+  } catch {
+    // corrupted JSON falls back to the built-in packs
+  }
+  return DEFAULT_RECHARGE_PACKS;
+}
+
+/** Owner-pasted links (Versão 2.14), stored as text settings: the Elite
+ * Pass payment link and the advertiser link for Assistir e Ganhar. */
+async function getLinkSetting(ctx: Ctx, key: string): Promise<string> {
+  return (await getTextSetting(ctx, key)) ?? "";
+}
+
+/** The payment link that applies to one order: the Elite Pass link for
+ * the pass, otherwise the link set on that pack ("" when none). */
+async function payLinkForPackId(ctx: Ctx, packId: string): Promise<string> {
+  if (packId === "passe-elite") return getLinkSetting(ctx, "elitePassPayLink");
+  const packs = await getRechargePacks(ctx);
+  return packs.find((p) => p.id === packId)?.payLink ?? "";
+}
+
+// --------------------------------------- entrega automática InfinitePay --
+// Versão 2.42: the InfinitePay Checkout API is connected. When the
+// hosting environment carries INFINITE_PAY_API_KEY (read only by the
+// privileged host handlers — never by action code, never returned),
+// createPurchaseOrder creates a per-order checkout link at InfinitePay
+// (POST /links, handle below, price in centavos, our order_nsu) and the
+// player pays on that link. The webhook carries NO signature, so
+// nothing is ever credited from a webhook payload alone: every
+// confirmation — the player's "Verificar pagamento", the webhook
+// action, a future poll — goes through POST /payment_check first, and
+// only a paid answer whose amount matches the order credits it, through
+// the same atomic claim the manual Admin confirmation uses. Without the
+// API key (or if the API call fails) the order falls back to the
+// owner's manual payment links and manual Admin confirmation, unchanged.
+// No public URL or domain exists yet: webhook_url is only sent when
+// the owner configures one in the Painel Admin (Recarga tab).
+
+const INFINITE_PAY_HANDLE_DEFAULT = "tiago-guilherme-467";
+
+type InfinitePayConfig = { handle: string; webhookUrl: string; redirectUrl: string };
+
+async function getInfinitePayConfig(ctx: Ctx): Promise<InfinitePayConfig> {
+  const handle = (await getTextSetting(ctx, "infinitePayHandle"))?.trim();
+  return {
+    handle: handle || INFINITE_PAY_HANDLE_DEFAULT,
+    webhookUrl: (await getTextSetting(ctx, "infinitePayWebhookUrl"))?.trim() ?? "",
+    redirectUrl: (await getTextSetting(ctx, "infinitePayRedirectUrl"))?.trim() ?? "",
+  };
+}
+
+type PurchaseOrderRow = typeof schema.purchaseOrders.$inferSelect;
+
+/** Credits a paid order exactly once: the atomic claim flips
+ * aguardando_pagamento → pago and only the winning call credits
+ * (diamantes/moedas on the profile + ledger line, or the Elite Pass).
+ * Shared by the manual Admin confirmation and the automatic InfinitePay
+ * confirmation, so both paths pay exactly the same way. */
+async function creditPaidOrder(ctx: Ctx, order: PurchaseOrderRow): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const won = await db
+    .update(schema.purchaseOrders)
+    .set({ status: "pago" })
+    .where(
+      and(
+        eq(schema.purchaseOrders.id, order.id),
+        eq(schema.purchaseOrders.status, "aguardando_pagamento"),
+      ),
+    )
+    .returning({ id: schema.purchaseOrders.id });
+  if (won.length === 0) throw new Error("Este pedido já foi confirmado ou cancelado.");
+  try {
+    const profile = await loadProfile(ctx, order.profileId);
+    if (order.kind === "passe-elite") {
+      const pass = await loadPass(ctx, profile.id);
+      await db
+        .update(schema.passProgress)
+        .set({ eliteOwned: 1 })
+        .where(eq(schema.passProgress.id, pass.id));
+    } else {
+      const patch: Partial<ProfileRow> = {};
+      if (order.gems > 0) patch.gems = profile.gems + order.gems;
+      if (order.coins > 0) patch.coins = profile.coins + order.coins;
+      if (Object.keys(patch).length > 0) {
+        await db
+          .update(schema.profiles)
+          .set(patch)
+          .where(eq(schema.profiles.id, profile.id));
+      }
+      if (order.coins > 0) {
+        await addLedger(ctx, profile.id, order.coins, `Recarga: ${order.title}`, profile.coins + order.coins);
+      }
+    }
+  } catch (e) {
+    // the credit failed after the claim: reopen the order so it can be retried
+    await db
+      .update(schema.purchaseOrders)
+      .set({ status: "aguardando_pagamento" })
+      .where(eq(schema.purchaseOrders.id, order.id));
+    throw e;
+  }
+}
+
+/** Verifies one order at InfinitePay via payment_check (through the
+ * privileged handler, which holds the API key) and credits it when —
+ * and only when — the API answers paid with the order's exact amount.
+ * Returns what happened; API problems are reported, never credited. */
+async function verifyAndCreditOrder(
+  ctx: Ctx,
+  order: PurchaseOrderRow,
+): Promise<{ status: string; credited: boolean; message: string }> {
+  if (order.status === "pago") {
+    return { status: "pago", credited: false, message: "Este pedido já foi pago e creditado." };
+  }
+  if (order.status === "cancelado") {
+    return { status: "cancelado", credited: false, message: "Este pedido está cancelado." };
+  }
+  if (!order.orderNsu) {
+    return {
+      status: order.status,
+      credited: false,
+      message:
+        "Este pedido foi criado com o link manual de pagamento, que não confirma sozinho — a entrega é feita pela confirmação no Painel Admin.",
+    };
+  }
+  const config = await getInfinitePayConfig(ctx);
+  const check = await ctx.executePrivileged(Privileged.infinitePayCheckPayment, {
+    handle: config.handle,
+    orderNsu: order.orderNsu,
+    transactionNsu: order.transactionNsu,
+    slug: "",
+  });
+  if (!check.ok) {
+    return {
+      status: order.status,
+      credited: false,
+      message:
+        check.error === "not-configured"
+          ? "A confirmação automática ainda não está ligada no servidor (falta a chave da API da InfinitePay no ambiente). O dono pode confirmar o pedido manualmente no Painel Admin."
+          : "Não foi possível consultar a InfinitePay agora. Tente de novo em instantes — nada foi creditado.",
+    };
+  }
+  if (!check.paid) {
+    return {
+      status: order.status,
+      credited: false,
+      message: "Pagamento ainda não confirmado pela InfinitePay. Se você acabou de pagar, aguarde um pouco e verifique de novo.",
+    };
+  }
+  if (check.amountCents != null && check.amountCents !== order.amountCents) {
+    await logSecurityEvent(
+      ctx,
+      order.profileId,
+      "pagamento_valor_divergente",
+      `Pedido #${order.id}: payment_check confirmou ${check.amountCents} centavos, mas o pedido é de ${order.amountCents}. Nada creditado.`,
+    );
+    return {
+      status: order.status,
+      credited: false,
+      message: "O valor confirmado pela InfinitePay é diferente do valor do pedido — nada foi creditado. Fale com o suporte do jogo.",
+    };
+  }
+  const db = ctx.db<typeof schema>();
+  if (check.transactionNsu || check.captureMethod) {
+    await db
+      .update(schema.purchaseOrders)
+      .set({
+        transactionNsu: check.transactionNsu || order.transactionNsu,
+        captureMethod: check.captureMethod || order.captureMethod,
+      })
+      .where(eq(schema.purchaseOrders.id, order.id));
+  }
+  await creditPaidOrder(ctx, order);
+  ctx.invalidateQueries();
+  return { status: "pago", credited: true, message: "Pagamento confirmado — seu pacote já foi creditado!" };
+}
+
+// ----------------------------------------------------- matchmaking online --
+// Versão 2.14: a real queue on the server. A player joins for a mode and
+// the server pairs two WAITING players of the same mode whose levels are
+// at most MATCH_LEVEL_WINDOW apart — never wider, the search simply keeps
+// waiting. A queue row is only a candidate while its heartbeat
+// (updated_at, refreshed by pollMatchmaking) is fresher than
+// QUEUE_FRESH_MS, so a player who closed the app stops being paired
+// within a minute and a half.
+const MATCH_LEVEL_WINDOW = 10;
+const QUEUE_FRESH_MS = 90_000;
+
+type QueueRow = typeof schema.matchmakingQueue.$inferSelect;
+
+const matchmakingResponse = z.object({
+  status: z.enum(["idle", "waiting", "matched"]),
+  level: z.number(),
+  minLevel: z.number(),
+  maxLevel: z.number(),
+  opponent: z
+    .object({
+      profileId: z.number(),
+      name: z.string(),
+      avatar: z.string(),
+      level: z.number(),
+      photoUrl: z.string(),
+    })
+    .nullable(),
+});
+
+/** If the profile is paired, free its partner back to "waiting". */
+async function freeQueuePartner(ctx: Ctx, profileId: number) {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.matchmakingQueue)
+    .where(eq(schema.matchmakingQueue.profileId, profileId))
+    .limit(1);
+  const mine = rows[0];
+  if (mine && mine.status === "matched" && mine.opponentProfileId != null) {
+    await db
+      .update(schema.matchmakingQueue)
+      .set({ status: "waiting", opponentProfileId: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.matchmakingQueue.profileId, mine.opponentProfileId),
+          eq(schema.matchmakingQueue.status, "matched"),
+        ),
+      );
+  }
+}
+
+/** Try to pair one waiting row with the longest-waiting compatible
+ * candidate. Both claims are conditional updates, so two players joining
+ * at the same moment cannot both claim the same partner: the loser of
+ * the race simply stays waiting. Returns the (possibly updated) row. */
+async function tryPairQueue(ctx: Ctx, mine: QueueRow): Promise<QueueRow | null> {
+  if (mine.status !== "waiting") return null;
+  const db = ctx.db<typeof schema>();
+  const freshAfter = Date.now() - QUEUE_FRESH_MS;
+  const candidates = await db
+    .select()
+    .from(schema.matchmakingQueue)
+    .where(
+      and(
+        eq(schema.matchmakingQueue.mode, mine.mode),
+        eq(schema.matchmakingQueue.status, "waiting"),
+      ),
+    )
+    .orderBy(schema.matchmakingQueue.id);
+  const partner = candidates.find(
+    (c) =>
+      c.profileId !== mine.profileId &&
+      Math.abs(c.level - mine.level) <= MATCH_LEVEL_WINDOW &&
+      c.updatedAt.getTime() >= freshAfter,
+  );
+  if (!partner) return null;
+  const claimed = await db
+    .update(schema.matchmakingQueue)
+    .set({ status: "matched", opponentProfileId: mine.profileId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.matchmakingQueue.id, partner.id),
+        eq(schema.matchmakingQueue.status, "waiting"),
+      ),
+    )
+    .returning();
+  if (claimed.length === 0) return null;
+  const mineClaimed = await db
+    .update(schema.matchmakingQueue)
+    .set({ status: "matched", opponentProfileId: partner.profileId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.matchmakingQueue.id, mine.id),
+        eq(schema.matchmakingQueue.status, "waiting"),
+      ),
+    )
+    .returning();
+  if (mineClaimed.length === 0) {
+    // lost the race for my own row (a simultaneous join paired me with
+    // someone else): release the partner back to waiting if they were
+    // paired with me, and report my current row as-is
+    await db
+      .update(schema.matchmakingQueue)
+      .set({ status: "waiting", opponentProfileId: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.matchmakingQueue.id, partner.id),
+          eq(schema.matchmakingQueue.opponentProfileId, mine.profileId),
+        ),
+      );
+    const rows = await db
+      .select()
+      .from(schema.matchmakingQueue)
+      .where(eq(schema.matchmakingQueue.id, mine.id))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+  return mineClaimed[0] ?? null;
+}
+
+/** Shape a queue row into the matchmaking response, resolving the
+ * opponent's public identity when paired. */
+async function matchmakingState(
+  ctx: Ctx,
+  row: QueueRow,
+): Promise<z.infer<typeof matchmakingResponse>> {
+  const db = ctx.db<typeof schema>();
+  let opponent: z.infer<typeof matchmakingResponse>["opponent"] = null;
+  if (row.status === "matched" && row.opponentProfileId != null) {
+    const prof = await db
+      .select()
+      .from(schema.profiles)
+      .where(eq(schema.profiles.id, row.opponentProfileId))
+      .limit(1);
+    const p = prof[0];
+    if (p) {
+      opponent = {
+        profileId: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        level: p.level,
+        photoUrl: await photoUrlFor(ctx, p),
+      };
+    }
+  }
+  return {
+    status: row.status,
+    level: row.level,
+    minLevel: Math.max(1, row.level - MATCH_LEVEL_WINDOW),
+    maxLevel: row.level + MATCH_LEVEL_WINDOW,
+    opponent,
+  };
+}
+
+// ------------------------------------------------------ convites de amigo --
+// Versão 2.15: a direct friend invite. The inviter gets a short code to
+// share; the friend opens Jogar Online, types the code and accepts —
+// which pairs the two in the matchmaking queue as matched with each
+// other, IGNORING the ±10 level window on purpose (a friend invite is
+// not a public search). The inviter's screen polls getInvite and sees
+// the guest the moment they accept. Codes live for 30 minutes.
+const INVITE_TTL_MS = 30 * 60_000;
+const INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+const invitePerson = z.object({
+  profileId: z.number(),
+  name: z.string(),
+  avatar: z.string(),
+  level: z.number(),
+  photoUrl: z.string(),
+});
+
+const inviteResponse = z.object({
+  status: z.enum(["waiting", "accepted", "expired", "cancelled", "not_found"]),
+  code: z.string(),
+  mode: z.enum(["8ball", "9ball"]).nullable(),
+  expiresAt: z.number(),
+  inviter: invitePerson.nullable(),
+  guest: invitePerson.nullable(),
+});
+
+type InviteRow = typeof schema.gameInvites.$inferSelect;
+
+async function publicPerson(
+  ctx: Ctx,
+  profileId: number | null,
+): Promise<z.infer<typeof invitePerson> | null> {
+  if (profileId == null) return null;
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.profiles)
+    .where(eq(schema.profiles.id, profileId))
+    .limit(1);
+  const p = rows[0];
+  if (!p) return null;
+  return {
+    profileId: p.id,
+    name: p.name,
+    avatar: p.avatar,
+    level: p.level,
+    photoUrl: await photoUrlFor(ctx, p),
+  };
+}
+
+/** Shape an invite row into the response, flipping a stale waiting
+ * invite to "expired" lazily (and persisting that flip once). */
+async function inviteState(
+  ctx: Ctx,
+  row: InviteRow,
+): Promise<z.infer<typeof inviteResponse>> {
+  const db = ctx.db<typeof schema>();
+  let status = row.status;
+  if (status === "waiting" && row.expiresAt <= Date.now()) {
+    status = "expired";
+    await db
+      .update(schema.gameInvites)
+      .set({ status: "expired" })
+      .where(
+        and(
+          eq(schema.gameInvites.id, row.id),
+          eq(schema.gameInvites.status, "waiting"),
+        ),
+      );
+  }
+  return {
+    status,
+    code: row.code,
+    mode: row.mode,
+    expiresAt: row.expiresAt,
+    inviter: await publicPerson(ctx, row.inviterProfileId),
+    guest: await publicPerson(ctx, row.guestProfileId),
+  };
+}
+
+async function loadInviteByCode(ctx: Ctx, code: string): Promise<InviteRow | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.gameInvites)
+    .where(eq(schema.gameInvites.code, code))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+const cueStatsSchema = z.object({
+  precisao: z.number().int().min(0).max(100),
+  forca: z.number().int().min(0).max(100),
+  efeito: z.number().int().min(0).max(100),
+  controle: z.number().int().min(0).max(100),
+  sorte: z.number().int().min(0).max(100).optional(),
+});
+
+const abilitySchema = z.object({
+  kind: z.enum([
+    "mira-firme",
+    "tacada-ouro",
+    "mira-neon",
+    "efeito-perfeito",
+    "corte-luz",
+    "assinatura-ouro",
+    "furia-dragao",
+    "chama-tripla",
+    "sorte-aipo",
+  ]),
+  name: z.string().trim().min(1).max(60),
+  desc: z.string().max(300),
+  uses: z.number().int().min(1).max(9),
+  cooldownSec: z.number().int().min(0).max(300),
+  durationSec: z.number().int().min(0).max(60).optional(),
+  powerMult: z.number().min(1).max(3).optional(),
+  spinMult: z.number().min(1).max(5).optional(),
+  color: z.string().min(1).max(30),
+});
+
+const shopItemSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/, "Use apenas letras minúsculas, números e hífens no id."),
+  name: z.string().trim().min(1).max(60),
+  category: z.enum(["tacos", "mesas", "avatares", "efeitos", "molduras", "peles"]),
+  rarity: z.enum(["comum", "raro", "epico", "lendario"]),
+  price: z.number().int().min(0).max(1000000),
+  blurb: z.string().max(400),
+  stats: cueStatsSchema.optional(),
+  ability: abilitySchema.optional(),
+  rank: z.enum(["S", "A", "B", "C"]).optional(),
+  currency: z.literal("gems").optional(),
+  eventOnly: z.boolean().optional(),
+  rewardOnly: z.boolean().optional(),
+  passOnly: z.boolean().optional(),
+  cueColors: z
+    .object({
+      shaft: z.string().min(1).max(30),
+      wrap: z.string().min(1).max(30),
+      tip: z.string().min(1).max(30),
+    })
+    .optional(),
+  cueGlow: z.string().min(1).max(30).optional(),
+  cueShape: z
+    .enum([
+      "trident", "glove", "umbrella", "rocket", "racket", "celery", "saber", "pen", "dragon", "ice", "prism",
+      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond",
+    ])
+    .optional(),
+  cueDesign: z
+    .enum([
+      "wood", "carbon-pro", "gold-engraved", "silver-engraved", "red-flames", "neon-circuit", "crystal", "legend", "elite",
+      "trident-regal", "dragon-scales", "pen-gold", "saber-energy", "rocket-art", "glove-art", "umbrella-art", "racket-art", "celery-art",
+      "lava", "ice-crystal", "lightning", "phantom-art", "dragonking-art", "phoenix-art", "divine-art", "venom-art", "dragon-stars", "bloodmoon-art", "arcane-art", "ocean-art", "diamond-art", "ice-eternal",
+    ])
+    .optional(),
+  felt: z.string().min(1).max(30).optional(),
+  rail: z.string().min(1).max(30).optional(),
+  avatarKey: z.string().min(1).max(40).optional(),
+  fxColor: z.string().max(30).optional(),
+  frameCss: z.string().max(60).optional(),
+  modelKey: z.enum(["saiyanicon", "gemframe"]).optional(),
+});
+
+type ShopItemData = z.infer<typeof shopItemSchema>;
+
+const CATEGORY_SLOT: Record<ShopItemData["category"], PriceDef["slot"]> = {
+  tacos: "cue",
+  peles: "cue",
+  mesas: "table",
+  avatares: "avatar",
+  efeitos: "effect",
+  molduras: "frame",
+};
+
+// The price/slot definition the shop actually uses for an item: the admin's
+// override when one exists, the built-in table otherwise. Returns null when
+// the admin removed the item from the shop.
+async function resolveItemDef(ctx: Ctx, itemId: string): Promise<PriceDef | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.itemOverrides)
+    .where(eq(schema.itemOverrides.itemId, itemId))
+    .limit(1);
+  const row = rows[0];
+  if (row) {
+    if (row.removed === 1 || !row.data) return null;
+    const item = JSON.parse(row.data) as ShopItemData;
+    return {
+      price: item.price,
+      slot: CATEGORY_SLOT[item.category],
+      currency: item.currency,
+      eventOnly: item.eventOnly,
+      rewardOnly: item.rewardOnly,
+      passOnly: item.passOnly,
+    };
+  }
+  return ITEM_PRICES[itemId] ?? null;
+}
+
+function xpForNextLevel(level: number): number {
+  return level * 400;
+}
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function weekKey(): string {
+  const d = new Date();
+  const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day);
+  return `w-${d.toISOString().slice(0, 10)}`;
+}
+
+function periodFor(missionId: string): string {
+  return missionId.startsWith("weekly") ? weekKey() : todayKey();
+}
+
+const profileShape = z.object({
+  id: z.number(),
+  name: z.string(),
+  avatar: z.string(),
+  // URL of the player's own uploaded profile photo ("" when they have
+  // not uploaded one and the preset avatar is shown instead).
+  photoUrl: z.string(),
+  level: z.number(),
+  xp: z.number(),
+  xpNext: z.number(),
+  coins: z.number(),
+  gems: z.number(),
+  adViews: z.number(),
+  trialCueUntil: z.number(),
+  wins: z.number(),
+  losses: z.number(),
+  matches: z.number(),
+  ballsPotted: z.number(),
+  lastDaily: z.string(),
+  equippedCue: z.string(),
+  equippedTable: z.string(),
+  equippedEffect: z.string(),
+  equippedFrame: z.string(),
+});
+
+type ProfileRow = typeof schema.profiles.$inferSelect;
+
+async function photoUrlFor(ctx: Ctx, row: ProfileRow): Promise<string> {
+  if (!row.photoBlobKey) return "";
+  try {
+    return await ctx.blobs.getUrl(row.photoBlobKey);
+  } catch {
+    return "";
+  }
+}
+
+async function toProfile(ctx: Ctx, row: ProfileRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    avatar: row.avatar,
+    photoUrl: await photoUrlFor(ctx, row),
+    level: row.level,
+    xp: row.xp,
+    xpNext: xpForNextLevel(row.level),
+    coins: row.coins,
+    gems: row.gems,
+    adViews: row.adViews,
+    trialCueUntil: row.trialCueUntil,
+    wins: row.wins,
+    losses: row.losses,
+    matches: row.matches,
+    ballsPotted: row.ballsPotted,
+    lastDaily: row.lastDaily,
+    equippedCue: row.equippedCue,
+    equippedTable: row.equippedTable,
+    equippedEffect: row.equippedEffect,
+    equippedFrame: row.equippedFrame,
+  };
+}
+
+// Login local (Versão 2.40): a senha nunca é guardada em texto puro —
+// só o hash SHA-256 dela (com um prefixo fixo do jogo). É um login
+// local de aparelho, não uma conta online; a troca por um provedor de
+// verdade chega com o servidor online.
+async function hashPassword(password: string): Promise<string> {
+  const data = new TextEncoder().encode(`gg-bilhar:${password}`);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function loadProfile(ctx: Ctx, profileId: number): Promise<ProfileRow> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.profiles)
+    .where(eq(schema.profiles.id, profileId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) throw new Error("Perfil não encontrado. Entre novamente.");
+  return row;
+}
+
+// ------------------------------------------------------- GG AntiXit V2 --
+// The game's own anti-cheat (V1 in Versão 2.19; V2 integrated in
+// Versão 2.21 from the owner's standalone module), enforced HERE on
+// the server — never in the client, which a cheater controls. Every
+// economy action already validates against server-side truth (catalog
+// prices, stored balances, stored progress); AntiXit adds the
+// behavioural layer on top: rate stamps a script cannot fake (a real
+// match takes time, a real ad takes time), plausibility caps per
+// mode, one-payment-per-tournament-stage, a champion title that
+// requires the final to be won in the stored bracket, and a security
+// log of every blocked attempt that the owner can read in the Painel
+// Admin.
+//
+// V2 changes (from server/rules.mjs of the delivered module, ported
+// to ./antixit.ts): the match rate limit is now an ATOMIC reservation
+// (a conditional UPDATE ... RETURNING claims the interval slot, so
+// two concurrent recordMatch calls can never both pass), match
+// payloads are judged by the pure validateMatchRequest rules, the ad
+// rate check uses the pure isRateLimited rule, and every blocked
+// attempt carries a conservative risk score from scoreSignals —
+// signals flag and hold for review, they never auto-ban.
+const ANTIXIT = {
+  name: "GG AntiXit V2",
+  version: ANTIXIT_VERSION,
+  // a real 8/9 Ball match cannot finish faster than this; recordMatch
+  // calls arriving sooner are scripted farming, not play
+  matchMinIntervalMs: ANTIXIT_LIMITS.matchMinIntervalMs,
+  // the simulated ad runs 5s on screen; views stamped faster than this
+  // never watched anything
+  adMinIntervalMs: ANTIXIT_LIMITS.adMinIntervalMs,
+} as const;
+
+// Short risk suffix appended to security-log details (AntiXit V2
+// signal scoring): makes the owner's review queue sortable at a
+// glance without ever acting on the score automatically.
+function riskNote(signals: string[]): string {
+  const r = scoreSignals(signals);
+  return ` [risco ${r.score}/100 · ${r.level} · ${r.action}]`;
+}
+
+async function logSecurityEvent(
+  ctx: Ctx,
+  profileId: number | null,
+  kind: string,
+  detail: string,
+): Promise<void> {
+  try {
+    const db = ctx.db<typeof schema>();
+    await db.insert(schema.securityEvents).values({ profileId, kind, detail });
+  } catch {
+    // the log must never break the action it guards
+  }
+}
+
+type PassRow = typeof schema.passProgress.$inferSelect;
+
+async function loadPass(ctx: Ctx, profileId: number): Promise<PassRow> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.passProgress)
+    .where(
+      and(
+        eq(schema.passProgress.profileId, profileId),
+        eq(schema.passProgress.season, PASS_SEASON),
+      ),
+    )
+    .limit(1);
+  const existing = rows[0];
+  if (existing) return existing;
+  const inserted = await db
+    .insert(schema.passProgress)
+    .values({ profileId, season: PASS_SEASON })
+    .returning();
+  const row = inserted[0];
+  if (!row) throw new Error("Não foi possível carregar o Passe de Elite.");
+  return row;
+}
+
+function parseTierList(json: string): number[] {
+  try {
+    const v = JSON.parse(json) as unknown;
+    return Array.isArray(v) ? v.filter((n): n is number => typeof n === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
+async function addLedger(
+  ctx: Ctx,
+  profileId: number,
+  delta: number,
+  reason: string,
+  balanceAfter: number,
+) {
+  const db = ctx.db<typeof schema>();
+  await db.insert(schema.ledger).values({
+    profileId,
+    delta,
+    reason,
+    balanceAfter,
+  });
+}
+
+async function bumpMission(
+  ctx: Ctx,
+  profileId: number,
+  missionId: string,
+  by: number,
+) {
+  const db = ctx.db<typeof schema>();
+  const def = MISSION_DEFS[missionId];
+  if (!def) return;
+  const period = periodFor(missionId);
+  const rows = await db
+    .select()
+    .from(schema.missionProgress)
+    .where(
+      and(
+        eq(schema.missionProgress.profileId, profileId),
+        eq(schema.missionProgress.missionId, missionId),
+        eq(schema.missionProgress.periodKey, period),
+      ),
+    )
+    .limit(1);
+  const existing = rows[0];
+  if (existing) {
+    await db
+      .update(schema.missionProgress)
+      .set({ progress: Math.min(def.target, existing.progress + by) })
+      .where(eq(schema.missionProgress.id, existing.id));
+  } else {
+    await db.insert(schema.missionProgress).values({
+      profileId,
+      missionId,
+      periodKey: period,
+      progress: Math.min(def.target, by),
+      claimed: 0,
+    });
+  }
+}
+
+async function unlockAchievement(
+  ctx: Ctx,
+  profileId: number,
+  achievementId: string,
+): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const def = ACHIEVEMENT_DEFS[achievementId];
+  if (!def) return false;
+  const rows = await db
+    .select()
+    .from(schema.achievements)
+    .where(
+      and(
+        eq(schema.achievements.profileId, profileId),
+        eq(schema.achievements.achievementId, achievementId),
+      ),
+    )
+    .limit(1);
+  if (rows[0]) return false;
+  try {
+    await db.insert(schema.achievements).values({ profileId, achievementId });
+  } catch {
+    return false; // unique index: another call unlocked it first
+  }
+  return true;
+}
+
+const stateResponse = z.object({
+  profile: profileShape,
+  ownedItems: z.array(z.string()),
+  ledger: z.array(
+    z.object({
+      id: z.number(),
+      delta: z.number(),
+      reason: z.string(),
+      balanceAfter: z.number(),
+      createdAt: z.string(),
+    }),
+  ),
+  missions: z.array(
+    z.object({
+      missionId: z.string(),
+      progress: z.number(),
+      target: z.number(),
+      reward: z.number(),
+      claimed: z.boolean(),
+    }),
+  ),
+  achievements: z.array(z.string()),
+  // Rank Global (Versão 2.31): temporary prize items still valid
+  // (they are also merged into ownedItems above) and the season
+  // medals this profile has earned, newest season first.
+  tempItems: z.array(z.object({ itemId: z.string(), expiresAt: z.number() })),
+  medals: z.array(
+    z.object({
+      season: z.string(),
+      seasonLabel: z.string(),
+      board: z.string(),
+      place: z.number(),
+    }),
+  ),
+  adClaimed: z.array(z.string()),
+  canClaimDaily: z.boolean(),
+  matchHistory: z.array(
+    z.object({
+      id: z.number(),
+      mode: z.string(),
+      won: z.boolean(),
+      difficulty: z.string(),
+      opponentName: z.string(),
+      ballsPotted: z.number(),
+      coinsEarned: z.number(),
+      xpEarned: z.number(),
+      createdAt: z.string(),
+    }),
+  ),
+});
+
+async function buildState(ctx: Ctx, profileId: number) {
+  const db = ctx.db<typeof schema>();
+  // a finished season pays its podiums the first time anyone reads
+  // state after the month turns — no cron needed
+  await settleRankingSeasons(ctx);
+  const profile = await loadProfile(ctx, profileId);
+  const inv = await db
+    .select()
+    .from(schema.inventory)
+    .where(eq(schema.inventory.profileId, profileId));
+  const temps = await activeTempItems(ctx, profileId);
+  const medalRows = await db
+    .select()
+    .from(schema.seasonRewards)
+    .where(eq(schema.seasonRewards.profileId, profileId))
+    .orderBy(desc(schema.seasonRewards.id))
+    .limit(24);
+  const led = await db
+    .select()
+    .from(schema.ledger)
+    .where(eq(schema.ledger.profileId, profileId))
+    .orderBy(desc(schema.ledger.id))
+    .limit(30);
+  const ach = await db
+    .select()
+    .from(schema.achievements)
+    .where(eq(schema.achievements.profileId, profileId));
+  const adCl = await db
+    .select()
+    .from(schema.adClaims)
+    .where(eq(schema.adClaims.profileId, profileId));
+  const hist = await db
+    .select()
+    .from(schema.matchHistory)
+    .where(eq(schema.matchHistory.profileId, profileId))
+    .orderBy(desc(schema.matchHistory.id))
+    .limit(15);
+  const missions = [];
+  for (const [missionId, def] of Object.entries(MISSION_DEFS)) {
+    const period = periodFor(missionId);
+    const rows = await db
+      .select()
+      .from(schema.missionProgress)
+      .where(
+        and(
+          eq(schema.missionProgress.profileId, profileId),
+          eq(schema.missionProgress.missionId, missionId),
+          eq(schema.missionProgress.periodKey, period),
+        ),
+      )
+      .limit(1);
+    const row = rows[0];
+    missions.push({
+      missionId,
+      progress: row ? row.progress : 0,
+      target: def.target,
+      reward: def.reward,
+      claimed: row ? row.claimed === 1 : false,
+    });
+  }
+  return {
+    profile: await toProfile(ctx, profile),
+    ownedItems: [...new Set([...inv.map((r) => r.itemId), ...temps.map((r) => r.itemId)])],
+    tempItems: temps.map((r) => ({ itemId: r.itemId, expiresAt: r.expiresAt })),
+    medals: medalRows.map((r) => ({
+      season: r.season,
+      seasonLabel: seasonLabelPt(r.season),
+      board: r.board,
+      place: r.place,
+    })),
+    ledger: led.map((r) => ({
+      id: r.id,
+      delta: r.delta,
+      reason: r.reason,
+      balanceAfter: r.balanceAfter,
+      createdAt: r.createdAt.toISOString(),
+    })),
+    missions,
+    achievements: ach.map((r) => r.achievementId),
+    adClaimed: adCl.map((r) => r.tier),
+    canClaimDaily: profile.lastDaily !== todayKey(),
+    matchHistory: hist.map((r) => ({
+      id: r.id,
+      mode: r.mode,
+      won: r.won === 1,
+      difficulty: r.difficulty,
+      opponentName: r.opponentName,
+      ballsPotted: r.ballsPotted,
+      coinsEarned: r.coinsEarned,
+      xpEarned: r.xpEarned,
+      createdAt: r.createdAt.toISOString(),
+    })),
+  };
+}
+
+// ------------------------------------------------------- Rank Global -----
+// Versão 2.31: the real global ranking the owner asked for — two boards
+// (Nível and Vitórias), top 100, fed ONLY by matches recorded in the
+// current calendar month ("season"), so the boards reset themselves
+// every month with no cron and no fake rivals: every row is a real
+// registered profile with real matches this season. When a season
+// ends, the next state/leaderboard read settles it automatically: the
+// top 3 of each board receive a season medal (season_rewards, shown in
+// the profile), a coin prize in the ledger and a TEMPORARY premium cue
+// for 30 days (temp_items). Settlement is idempotent — the unique
+// (season, board, place) index pays each podium exactly once, and the
+// "rankingSettledThrough" marker in game_settings records how far it
+// has run. The marker starts at "the month before the system shipped":
+// seasons that ended before the ranking existed pay nothing, because
+// nobody was competing in them.
+
+const RANKING_PRIZES: Array<{ place: number; coins: number; tempItemId: string }> = [
+  { place: 1, coins: 5000, tempItemId: "cue-gold" },
+  { place: 2, coins: 2500, tempItemId: "cue-neon" },
+  { place: 3, coins: 1000, tempItemId: "cue-crystal" },
+];
+const RANKING_TEMP_DAYS = 30;
+const RANKING_BOARDS = ["nivel", "vitorias"] as const;
+type RankingBoard = (typeof RANKING_BOARDS)[number];
+
+const MONTH_NAMES_PT = [
+  "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+];
+
+function seasonKeyOf(d: Date): string {
+  return d.toISOString().slice(0, 7); // "YYYY-MM", same UTC basis as todayKey()
+}
+
+function currentSeasonKey(): string {
+  return seasonKeyOf(new Date());
+}
+
+function shiftSeasonKey(key: string, deltaMonths: number): string {
+  const [y = 1970, m = 1] = key.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return seasonKeyOf(d);
+}
+
+function seasonLabelPt(key: string): string {
+  const [y = 1970, m = 1] = key.split("-").map(Number);
+  return `${MONTH_NAMES_PT[m - 1] ?? ""} de ${y}`;
+}
+
+/** ISO instant when the given season ends (the 1st of the next month). */
+function seasonResetIso(key: string): string {
+  const [y = 1970, m = 1] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 1)).toISOString();
+}
+
+type SeasonStatRow = typeof schema.seasonStats.$inferSelect;
+
+/** One board's full ordering for a season: every profile that played
+ * that season, best first. Nível ranks by season XP (level progress
+ * this month; career level breaks ties), Vitórias by season wins. */
+function orderBoard(rows: SeasonStatRow[], profilesById: Map<number, ProfileRow>, board: RankingBoard): SeasonStatRow[] {
+  const lvl = (r: SeasonStatRow) => profilesById.get(r.profileId)?.level ?? 0;
+  return [...rows].sort((a, b) =>
+    board === "nivel"
+      ? b.xp - a.xp || lvl(b) - lvl(a) || b.wins - a.wins || a.profileId - b.profileId
+      : b.wins - a.wins || b.xp - a.xp || a.profileId - b.profileId,
+  );
+}
+
+async function loadProfilesById(ctx: Ctx): Promise<Map<number, ProfileRow>> {
+  const db = ctx.db<typeof schema>();
+  const all = await db.select().from(schema.profiles);
+  return new Map(all.map((p) => [p.id, p]));
+}
+
+/** Pay one finished season's podiums. Safe to call repeatedly: the
+ * marker advances month by month and each (season, board, place) row
+ * can only ever be inserted once. */
+async function settleRankingSeasons(ctx: Ctx) {
+  const db = ctx.db<typeof schema>();
+  const lastSeason = shiftSeasonKey(currentSeasonKey(), -1);
+  let marker = await getTextSetting(ctx, "rankingSettledThrough");
+  if (marker == null) {
+    // first run ever: nothing before the system existed is owed
+    await setTextSetting(ctx, "rankingSettledThrough", lastSeason);
+    return;
+  }
+  let guard = 0;
+  while (marker < lastSeason && guard < 36) {
+    guard += 1;
+    const season = shiftSeasonKey(marker, 1);
+    const rows = await db
+      .select()
+      .from(schema.seasonStats)
+      .where(eq(schema.seasonStats.season, season));
+    if (rows.length > 0) {
+      const profilesById = await loadProfilesById(ctx);
+      for (const board of RANKING_BOARDS) {
+        const top = orderBoard(rows, profilesById, board).slice(0, 3);
+        for (const [idx, row] of top.entries()) {
+          const prize = RANKING_PRIZES[idx];
+          if (!prize) continue;
+          const profile = profilesById.get(row.profileId);
+          if (!profile) continue;
+          try {
+            await db.insert(schema.seasonRewards).values({
+              profileId: profile.id,
+              season,
+              board,
+              place: prize.place,
+              coins: prize.coins,
+              tempItemId: prize.tempItemId,
+              createdAt: Date.now(),
+            });
+          } catch {
+            continue; // this podium was already paid — never pay twice
+          }
+          const coins = profile.coins + prize.coins;
+          await db
+            .update(schema.profiles)
+            .set({ coins })
+            .where(eq(schema.profiles.id, profile.id));
+          await addLedger(
+            ctx,
+            profile.id,
+            prize.coins,
+            `Rank Global ${seasonLabelPt(season)} — ${prize.place}º lugar (${board === "nivel" ? "Nível" : "Vitórias"})`,
+            coins,
+          );
+          profilesById.set(profile.id, { ...profile, coins });
+          const expiresAt = Date.now() + RANKING_TEMP_DAYS * 24 * 60 * 60 * 1000;
+          await db
+            .insert(schema.tempItems)
+            .values({
+              profileId: profile.id,
+              itemId: prize.tempItemId,
+              expiresAt,
+              source: `ranking-${season}-${board}-${prize.place}`,
+              createdAt: Date.now(),
+            })
+            .onConflictDoUpdate({
+              target: [schema.tempItems.profileId, schema.tempItems.itemId],
+              set: { expiresAt, source: `ranking-${season}-${board}-${prize.place}` },
+            });
+        }
+      }
+    }
+    marker = season;
+    await setTextSetting(ctx, "rankingSettledThrough", marker);
+  }
+}
+
+/** recordMatch feeds the current season's stats — the ONLY source the
+ * global boards read, so a board place is always earned this month. */
+async function bumpSeasonStats(ctx: Ctx, profileId: number, won: boolean, xpEarned: number) {
+  const db = ctx.db<typeof schema>();
+  const season = currentSeasonKey();
+  await db
+    .insert(schema.seasonStats)
+    .values({ season, profileId, wins: won ? 1 : 0, xp: xpEarned })
+    .onConflictDoUpdate({
+      target: [schema.seasonStats.season, schema.seasonStats.profileId],
+      set: {
+        wins: sql`${schema.seasonStats.wins} + ${won ? 1 : 0}`,
+        xp: sql`${schema.seasonStats.xp} + ${xpEarned}`,
+      },
+    });
+}
+
+/** Temporary items still inside their validity window — they count as
+ * owned everywhere (shop, equip, match) until they expire. */
+async function activeTempItems(ctx: Ctx, profileId: number) {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const rows = await db
+    .select()
+    .from(schema.tempItems)
+    .where(eq(schema.tempItems.profileId, profileId));
+  return rows.filter((r) => r.expiresAt > now);
+}
+
+async function ownsItem(ctx: Ctx, profileId: number, itemId: string): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const perm = await db
+    .select()
+    .from(schema.inventory)
+    .where(and(eq(schema.inventory.profileId, profileId), eq(schema.inventory.itemId, itemId)))
+    .limit(1);
+  if (perm[0]) return true;
+  const temps = await activeTempItems(ctx, profileId);
+  return temps.some((t) => t.itemId === itemId);
+}
+
+export const Actions = {
+  listProfiles: defineAction({
+    description: "Lists locally registered GG Bilhar player profiles.",
+    request: z.object({}),
+    response: z.object({
+      profiles: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          avatar: z.string(),
+          photoUrl: z.string(),
+          level: z.number(),
+          coins: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.profiles)
+        .orderBy(desc(schema.profiles.id))
+        .limit(20);
+      const profiles = [];
+      for (const r of rows) {
+        profiles.push({
+          id: r.id,
+          name: r.name,
+          avatar: r.avatar,
+          photoUrl: await photoUrlFor(ctx, r),
+          level: r.level,
+          coins: r.coins,
+        });
+      }
+      return { profiles };
+    },
+  }),
+
+  createProfile: defineAction({
+    description:
+      "Creates a local player profile from name, e-mail and password, with a starting virtual coin balance and starter items.",
+    request: z.object({
+      name: z.string().trim().min(2).max(18),
+      email: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .min(5)
+        .max(80)
+        .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Digite um e-mail válido."),
+      password: z.string().min(4).max(72),
+      avatar: z.string().min(1).max(40).optional(),
+    }),
+    response: z.object({ profileId: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const AVATAR_KEYS = ["astro", "fox", "shark", "robot", "queen", "skull", "cat", "lion"];
+      const avatar = args.avatar && AVATAR_KEYS.includes(args.avatar) ? args.avatar : "astro";
+      const existing = await db
+        .select({ id: schema.profiles.id })
+        .from(schema.profiles)
+        .where(eq(schema.profiles.email, args.email))
+        .limit(1);
+      if (existing[0]) {
+        throw new Error("Este e-mail já está cadastrado. Toque em Entrar e use a sua senha.");
+      }
+      const passwordHash = await hashPassword(args.password);
+      const startingCoins = await getSetting(ctx, "startingCoins");
+      const inserted = await db
+        .insert(schema.profiles)
+        .values({ name: args.name, email: args.email, passwordHash, avatar, coins: startingCoins })
+        .returning({ id: schema.profiles.id });
+      const row = inserted[0];
+      if (!row) throw new Error("Não foi possível criar o perfil.");
+      for (const itemId of STARTER_ITEMS) {
+        await db.insert(schema.inventory).values({ profileId: row.id, itemId });
+      }
+      const chosenAvatarItem = `avatar-${avatar}`;
+      if (ITEM_PRICES[chosenAvatarItem] && !STARTER_ITEMS.includes(chosenAvatarItem)) {
+        await db
+          .insert(schema.inventory)
+          .values({ profileId: row.id, itemId: chosenAvatarItem });
+      }
+      await addLedger(
+        ctx,
+        row.id,
+        startingCoins,
+        "Bônus de boas-vindas",
+        startingCoins,
+      );
+      ctx.invalidateQueries();
+      return { profileId: row.id };
+    },
+  }),
+
+  loginProfile: defineAction({
+    description:
+      "Signs in to a local player profile with its registered e-mail and password.",
+    request: z.object({
+      email: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .min(5)
+        .max(80)
+        .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Digite um e-mail válido."),
+      password: z.string().min(1).max(72),
+    }),
+    response: z.object({ profileId: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.profiles)
+        .where(eq(schema.profiles.email, args.email))
+        .limit(1);
+      const row = rows[0];
+      if (!row) {
+        throw new Error("E-mail ou senha incorretos. Confira os dados e tente de novo.");
+      }
+      if (!row.passwordHash) {
+        throw new Error(
+          "Este perfil foi criado antes do cadastro com e-mail e senha. Crie um cadastro novo para entrar com e-mail e senha.",
+        );
+      }
+      const passwordHash = await hashPassword(args.password);
+      if (passwordHash !== row.passwordHash) {
+        throw new Error("E-mail ou senha incorretos. Confira os dados e tente de novo.");
+      }
+      ctx.invalidateQueries();
+      return { profileId: row.id };
+    },
+  }),
+
+  setProfilePhoto: defineAction({
+    description:
+      "Saves the player's own uploaded profile photo (gallery image or camera shot, already center-cropped and resized by the client) as a blob on the profile, so it shows in the profile, the lobby and the match plates.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      dataBase64: z.string().min(1).max(2_800_000),
+      mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    }),
+    response: z.object({ ok: z.literal(true), photoUrl: z.string() }),
+    async handler(ctx, args): Promise<{ ok: true; photoUrl: string }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length === 0 || bytes.length > 2_000_000) {
+        throw new Error("A foto é muito grande. Escolha uma imagem menor.");
+      }
+      const key = `profile-photo/${profile.id}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.mimeType });
+      await db
+        .update(schema.profiles)
+        .set({ photoBlobKey: key })
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { ok: true, photoUrl: await ctx.blobs.getUrl(key) };
+    },
+  }),
+
+  renameProfile: defineAction({
+    description:
+      "Renames a player profile (profile personalization): the new name shows in the lobby, the profile, the friends directory and the match plates.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      name: z.string().trim().min(2).max(18),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      await db
+        .update(schema.profiles)
+        .set({ name: args.name })
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  removeProfilePhoto: defineAction({
+    description:
+      "Removes the player's uploaded profile photo so the preset avatar is shown again.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      await db
+        .update(schema.profiles)
+        .set({ photoBlobKey: "" })
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getState: defineAction({
+    description:
+      "Returns the full game state for a profile: wallet, inventory, missions, achievements and ledger.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: stateResponse,
+    async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      return buildState(ctx, args.profileId);
+    },
+  }),
+
+  // ------------------------------------------------------------ friends --
+  // Versão 2.22: a real friends system over the profiles that exist on
+  // this server. listPlayers is the public directory (name, avatar,
+  // photo, level and career stats — never wallet balances); addFriend /
+  // removeFriend manage the caller's own list. Challenging a friend
+  // reuses the invite-code flow (createInvite) — the friend row is a
+  // contact, not a faked live connection.
+  listPlayers: defineAction({
+    description:
+      "Lists every registered player profile with public info (name, avatar, photo, level, wins, matches) for the friends directory.",
+    request: z.object({}),
+    response: z.object({
+      players: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          avatar: z.string(),
+          photoUrl: z.string(),
+          level: z.number(),
+          wins: z.number(),
+          matches: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.profiles)
+        .orderBy(desc(schema.profiles.level), desc(schema.profiles.wins));
+      const players = [];
+      for (const r of rows) {
+        players.push({
+          id: r.id,
+          name: r.name,
+          avatar: r.avatar,
+          photoUrl: await photoUrlFor(ctx, r),
+          level: r.level,
+          wins: r.wins,
+          matches: r.matches,
+        });
+      }
+      return { players };
+    },
+  }),
+
+  getFriends: defineAction({
+    description: "Returns the profile ids on a player's friends list.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ friendIds: z.array(z.number()) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.friends)
+        .where(eq(schema.friends.profileId, profile.id));
+      return { friendIds: rows.map((r) => r.friendProfileId) };
+    },
+  }),
+
+  addFriend: defineAction({
+    description: "Adds another registered player to the caller's friends list.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      friendProfileId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      if (args.friendProfileId === profile.id) {
+        throw new Error("Você não pode adicionar a si mesmo.");
+      }
+      await loadProfile(ctx, args.friendProfileId);
+      try {
+        await db.insert(schema.friends).values({
+          profileId: profile.id,
+          friendProfileId: args.friendProfileId,
+        });
+      } catch {
+        // unique index: already friends — adding again is a no-op
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  removeFriend: defineAction({
+    description: "Removes a player from the caller's friends list.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      friendProfileId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      await db
+        .delete(schema.friends)
+        .where(
+          and(
+            eq(schema.friends.profileId, profile.id),
+            eq(schema.friends.friendProfileId, args.friendProfileId),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  claimDaily: defineAction({
+    description: "Claims the once-per-day virtual coin reward for a profile.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ coins: z.number(), reward: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      if (profile.lastDaily === todayKey()) {
+        // GG AntiXit V1: a repeat claim on the same day is logged —
+        // honest players never see this error twice in a row, scripts
+        // hammering the daily reward do
+        await logSecurityEvent(ctx, profile.id, "diario_repetido", `claimDaily chamado de novo no mesmo dia${riskNote(["repeated_reward"])}`);
+        throw new Error("Recompensa diária já coletada hoje.");
+      }
+      const reward = await getSetting(ctx, "dailyReward");
+      const coins = profile.coins + reward;
+      // atomic flip (GG AntiXit V1): the UPDATE only lands while
+      // last_daily is still not today, so two concurrent claims can
+      // never both pay — the loser gets no row back and is rejected
+      const flipped = await db
+        .update(schema.profiles)
+        .set({ coins, lastDaily: todayKey() })
+        .where(and(eq(schema.profiles.id, profile.id), ne(schema.profiles.lastDaily, todayKey())))
+        .returning({ id: schema.profiles.id });
+      if (flipped.length === 0) {
+        await logSecurityEvent(ctx, profile.id, "diario_repetido", "claimDaily concorrente recusado pela trava atômica");
+        throw new Error("Recompensa diária já coletada hoje.");
+      }
+      await addLedger(ctx, profile.id, reward, "Recompensa diária", coins);
+      ctx.invalidateQueries();
+      return { coins, reward };
+    },
+  }),
+
+  getLeaderboard: defineAction({
+    description:
+      "Returns the real global ranking: this season's top 100 by level progress (Nível) and by wins (Vitórias), the caller's own places, the podium prizes and the caller's season medals. Reading it also settles any finished season (medals, coins and 30-day temporary items for the top 3 of each board).",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      season: z.string(),
+      seasonLabel: z.string(),
+      nextResetAt: z.string(),
+      prizes: z.array(
+        z.object({
+          place: z.number(),
+          coins: z.number(),
+          tempItemId: z.string(),
+          tempDays: z.number(),
+        }),
+      ),
+      nivel: z.array(
+        z.object({
+          place: z.number(),
+          profileId: z.number(),
+          name: z.string(),
+          avatar: z.string(),
+          photoUrl: z.string(),
+          level: z.number(),
+          seasonWins: z.number(),
+          seasonXp: z.number(),
+          me: z.boolean(),
+        }),
+      ),
+      vitorias: z.array(
+        z.object({
+          place: z.number(),
+          profileId: z.number(),
+          name: z.string(),
+          avatar: z.string(),
+          photoUrl: z.string(),
+          level: z.number(),
+          seasonWins: z.number(),
+          seasonXp: z.number(),
+          me: z.boolean(),
+        }),
+      ),
+      myNivel: z.number(),
+      myVitorias: z.number(),
+      medals: z.array(
+        z.object({
+          season: z.string(),
+          seasonLabel: z.string(),
+          board: z.string(),
+          place: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await settleRankingSeasons(ctx);
+      const me = await loadProfile(ctx, args.profileId);
+      const season = currentSeasonKey();
+      const rows = await db
+        .select()
+        .from(schema.seasonStats)
+        .where(eq(schema.seasonStats.season, season));
+      const profilesById = await loadProfilesById(ctx);
+      const shape = async (board: RankingBoard) => {
+        const ordered = orderBoard(rows, profilesById, board);
+        const myIdx = ordered.findIndex((r) => r.profileId === me.id);
+        const top = ordered.slice(0, 100);
+        const shaped = [];
+        for (const [i, r] of top.entries()) {
+          const p = profilesById.get(r.profileId);
+          if (!p) continue;
+          const pub = await toProfile(ctx, p);
+          shaped.push({
+            place: i + 1,
+            profileId: p.id,
+            name: pub.name,
+            avatar: pub.avatar,
+            photoUrl: pub.photoUrl,
+            level: pub.level,
+            seasonWins: r.wins,
+            seasonXp: r.xp,
+            me: p.id === me.id,
+          });
+        }
+        return { shaped, myPlace: myIdx >= 0 ? myIdx + 1 : 0 };
+      };
+      const nivel = await shape("nivel");
+      const vitorias = await shape("vitorias");
+      const medalRows = await db
+        .select()
+        .from(schema.seasonRewards)
+        .where(eq(schema.seasonRewards.profileId, me.id))
+        .orderBy(desc(schema.seasonRewards.id))
+        .limit(24);
+      return {
+        season,
+        seasonLabel: seasonLabelPt(season),
+        nextResetAt: seasonResetIso(season),
+        prizes: RANKING_PRIZES.map((p) => ({ ...p, tempDays: RANKING_TEMP_DAYS })),
+        nivel: nivel.shaped,
+        vitorias: vitorias.shaped,
+        myNivel: nivel.myPlace,
+        myVitorias: vitorias.myPlace,
+        medals: medalRows.map((r) => ({
+          season: r.season,
+          seasonLabel: seasonLabelPt(r.season),
+          board: r.board,
+          place: r.place,
+        })),
+      };
+    },
+  }),
+
+  buyItem: defineAction({
+    description: "Buys a shop item with virtual coins or gems and adds it to the inventory.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      itemId: z.string().min(1).max(60),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const item = await resolveItemDef(ctx, args.itemId);
+      if (!item) throw new Error("Item desconhecido ou removido da loja.");
+      if (item.eventOnly) {
+        throw new Error("Esta pele é exclusiva de eventos especiais e não está à venda.");
+      }
+      if (item.rewardOnly) {
+        throw new Error("Esta pele é a recompensa final de Assistir e Ganhar e não está à venda.");
+      }
+      if (item.passOnly) {
+        throw new Error("Este item é exclusivo do Passe de Elite e não está à venda.");
+      }
+      const profile = await loadProfile(ctx, args.profileId);
+      const owned = await db
+        .select()
+        .from(schema.inventory)
+        .where(
+          and(
+            eq(schema.inventory.profileId, profile.id),
+            eq(schema.inventory.itemId, args.itemId),
+          ),
+        )
+        .limit(1);
+      if (owned[0]) throw new Error("Você já possui este item.");
+      const currency = item.currency ?? "coins";
+      let coins = profile.coins;
+      let gems = profile.gems;
+      if (currency === "gems") {
+        if (profile.gems < item.price) {
+          throw new Error("Gemas insuficientes para esta compra.");
+        }
+        gems = profile.gems - item.price;
+      } else {
+        if (profile.coins < item.price) {
+          throw new Error("Moedas insuficientes para esta compra.");
+        }
+        coins = profile.coins - item.price;
+      }
+      // grant first (unique index inventory_profile_item_uq rejects a second
+      // concurrent purchase of the same item), then debit
+      try {
+        await db
+          .insert(schema.inventory)
+          .values({ profileId: profile.id, itemId: args.itemId });
+      } catch {
+        throw new Error("Você já possui este item.");
+      }
+      await db
+        .update(schema.profiles)
+        .set({ coins, gems })
+        .where(eq(schema.profiles.id, profile.id));
+      // buying an item the player only had as a temporary prize turns
+      // it permanent — the temp grant is consumed by the purchase
+      await db
+        .delete(schema.tempItems)
+        .where(
+          and(
+            eq(schema.tempItems.profileId, profile.id),
+            eq(schema.tempItems.itemId, args.itemId),
+          ),
+        );
+      if (currency === "coins" && item.price > 0) {
+        await addLedger(ctx, profile.id, -item.price, `Compra na loja: ${args.itemId}`, coins);
+      }
+      const invCount = await db
+        .select()
+        .from(schema.inventory)
+        .where(eq(schema.inventory.profileId, profile.id));
+      if (invCount.length >= 10) {
+        await unlockAchievement(ctx, profile.id, "collector-5");
+      }
+      ctx.invalidateQueries();
+      return { coins, gems };
+    },
+  }),
+
+  equipItem: defineAction({
+    description: "Equips an owned item (cue, table, effect or frame) or selects an owned avatar.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      itemId: z.string().min(1).max(60),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      // Equipping keeps working for owned items even if the admin later
+      // removed them from the shop; fall back to the built-in definition.
+      const item =
+        (await resolveItemDef(ctx, args.itemId)) ?? ITEM_PRICES[args.itemId];
+      if (!item) throw new Error("Item desconhecido.");
+      const profile = await loadProfile(ctx, args.profileId);
+      // permanent inventory OR a still-valid temporary prize item
+      // (Rank Global podium) — both equip exactly the same way
+      if (!(await ownsItem(ctx, profile.id, args.itemId))) {
+        throw new Error("Você ainda não possui este item.");
+      }
+      const patch: Partial<ProfileRow> = {};
+      if (item.slot === "cue") patch.equippedCue = args.itemId;
+      if (item.slot === "table") patch.equippedTable = args.itemId;
+      if (item.slot === "effect") patch.equippedEffect = args.itemId;
+      if (item.slot === "frame") patch.equippedFrame = args.itemId;
+      if (item.slot === "avatar") {
+        patch.avatar = args.itemId.replace("avatar-", "");
+      }
+      await db
+        .update(schema.profiles)
+        .set(patch)
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  recordMatch: defineAction({
+    description:
+      "Records a finished match: updates stats, XP, level, missions and achievements, and pays virtual coin rewards.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      mode: z.enum(["8ball", "9ball"]),
+      won: z.boolean(),
+      difficulty: z.enum(["facil", "medio", "dificil", "local"]),
+      ballsPotted: z.number().int().min(0).max(15),
+      tournamentId: z.number().int().positive().optional(),
+      tournamentStage: z.enum(["quarters", "semis", "final"]).optional(),
+      // Versão 2.22: who the match was against (shown in the match
+      // history) and the player's own shot telemetry — every shot the
+      // engine fired, with the FINAL parameters after cue stats and
+      // abilities were applied. AntiXit judges the parameters; the
+      // telemetry never changes the result by itself.
+      opponentName: z.string().max(60).optional(),
+      shots: z
+        .array(
+          z.object({
+            angle: z.number(),
+            power: z.number(),
+            spinX: z.number(),
+            spinY: z.number(),
+          }),
+        )
+        .max(200)
+        .optional(),
+    }),
+    response: z.object({
+      coinsEarned: z.number(),
+      gemsEarned: z.number(),
+      xpEarned: z.number(),
+      newLevel: z.number(),
+      leveledUp: z.boolean(),
+      unlocked: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      // ---- GG AntiXit V2: behavioural guards on match results ----
+      // 1) Atomic rate-limit reservation (the V2 patch): the interval
+      // slot is claimed by a conditional UPDATE ... RETURNING, so two
+      // recordMatch calls racing each other can never both pass — the
+      // loser's UPDATE matches no row. V1 only COMPARED lastMatchAt,
+      // which two concurrent calls could both read as "old enough"
+      // before either one wrote the new stamp.
+      const nowMs = Date.now();
+      const reservation = await db
+        .update(schema.profiles)
+        .set({ lastMatchAt: nowMs })
+        .where(
+          and(
+            eq(schema.profiles.id, profile.id),
+            lt(schema.profiles.lastMatchAt, nowMs - ANTIXIT.matchMinIntervalMs),
+          ),
+        )
+        .returning({ id: schema.profiles.id });
+      if (reservation.length === 0) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "partida_rapida_ou_concorrente",
+          `recordMatch recusado: intervalo mínimo de ${ANTIXIT.matchMinIntervalMs / 1000}s não cumprido ou solicitação concorrente.${riskNote(["rapid_match"])}`,
+        );
+        throw new Error(
+          `${ANTIXIT.name}: aguarde o intervalo mínimo entre registros. Jogue a partida até o fim antes de registrar outra.`,
+        );
+      }
+      // 2) Pure plausibility rules (AntiXit V2 rules module): ball
+      // counts per mode and payload sanity, judged server-side.
+      const verdict = validateMatchRequest({
+        mode: args.mode,
+        ballsPotted: args.ballsPotted,
+        difficulty: args.difficulty,
+        won: args.won,
+      });
+      if (!verdict.ok) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "bolas_impossiveis",
+          `recordMatch ${args.mode === "9ball" ? "9 Ball" : "8 Ball"} recusado pelas regras AntiXit V2: ${verdict.reasons.join(", ")} (bolas informadas: ${args.ballsPotted}).${riskNote(["impossible_ball_count", "invalid_payload"])}`,
+        );
+        throw new Error(
+          `${ANTIXIT.name}: resultado impossível para o modo ${args.mode === "9ball" ? "9 Ball" : "8 Ball"}.`,
+        );
+      }
+      // 3) Shot-parameter validation (Versão 2.22 — the AntiXit V2
+      // evaluateShot rule, finally wired in): every shot the client
+      // reports is judged. The engine's own ceilings define what is
+      // IMPOSSIBLE rather than merely unusual: power is clamped to
+      // [0, 1] and the angle wraps into [0, 2π) before a shot fires,
+      // and spin can legitimately reach ±1.8 ONLY through the Chama
+      // Tripla ability (the pad itself is ±1, scaled by the Efeito
+      // stat to at most ~1.3). So: non-finite values, power outside
+      // [0, 1], angle outside [0, 2π) or |spin| beyond 1.85 can never
+      // come from the real engine — those are logged as a manipulation
+      // attempt with the invalid_shot signal. Following the AntiXit
+      // rule, the signal flags the match for review in the Painel
+      // Admin; it does not silently confiscate an honest result.
+      if (args.shots && args.shots.length > 0) {
+        const bad: string[] = [];
+        for (const s of args.shots) {
+          const v = evaluateShot(s);
+          const hard = v.reasons.filter(
+            (r) =>
+              r === "parametro_nao_finito" ||
+              r === "forca_fora_do_intervalo" ||
+              r === "angulo_fora_do_intervalo" ||
+              ((r === "efeito_x_fora_do_intervalo" || r === "efeito_y_fora_do_intervalo") &&
+                Math.max(Math.abs(s.spinX), Math.abs(s.spinY)) > 1.85),
+          );
+          if (hard.length > 0) bad.push(hard.join(","));
+        }
+        if (bad.length > 0) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "tacada_invalida",
+            `recordMatch trouxe ${bad.length} tacada(s) com parâmetros impossíveis pro motor do jogo (${bad.slice(0, 3).join(" · ")}). A partida foi registrada e marcada pra revisão.${riskNote(["invalid_shot"])}`,
+          );
+        }
+      }
+      const diffBonus =
+        args.difficulty === "dificil" ? 120 : args.difficulty === "medio" ? 60 : 0;
+      const winBase = await getSetting(ctx, "winCoins");
+      let coinsEarned = 0;
+      let xpEarned = 20 + args.ballsPotted * 4;
+      if (args.won) {
+        coinsEarned = winBase + diffBonus;
+        xpEarned += 60 + diffBonus / 2;
+      }
+      if (args.tournamentId && args.tournamentStage && args.won) {
+        // GG AntiXit: the stage bonus is only paid when the
+        // tournament is real, belongs to this profile, is still
+        // active, and this exact stage was never paid before — the
+        // old code paid +150/+300 to ANY caller naming a stage.
+        const tRows = await db
+          .select()
+          .from(schema.tournaments)
+          .where(eq(schema.tournaments.id, args.tournamentId))
+          .limit(1);
+        const t = tRows[0];
+        let paidStages: string[] = [];
+        try {
+          const v = JSON.parse(t?.paidStages ?? "[]") as unknown;
+          if (Array.isArray(v)) paidStages = v.filter((s): s is string => typeof s === "string");
+        } catch {
+          paidStages = [];
+        }
+        const bonus =
+          args.tournamentStage === "final"
+            ? 0 // final prize paid by updateTournament (champion)
+            : args.tournamentStage === "semis"
+              ? 300
+              : 150;
+        if (
+          t &&
+          t.profileId === profile.id &&
+          t.status === "active" &&
+          !paidStages.includes(args.tournamentStage) &&
+          bonus > 0
+        ) {
+          coinsEarned += bonus;
+          paidStages.push(args.tournamentStage);
+          await db
+            .update(schema.tournaments)
+            .set({ paidStages: JSON.stringify(paidStages) })
+            .where(eq(schema.tournaments.id, t.id));
+        } else if (bonus > 0) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "bonus_torneio_invalido",
+            `Bônus de ${args.tournamentStage} recusado: torneio ${args.tournamentId} ${!t ? "inexistente" : t.profileId !== profile.id ? "de outro jogador" : t.status !== "active" ? `com status ${t.status}` : "com a fase já paga"}${riskNote(["repeated_reward"])}`,
+          );
+        }
+      }
+      let level = profile.level;
+      let xp = profile.xp + xpEarned;
+      let leveledUp = false;
+      while (xp >= xpForNextLevel(level)) {
+        xp -= xpForNextLevel(level);
+        level += 1;
+        leveledUp = true;
+      }
+      // leveling up also pays gems (amount editable in the admin panel)
+      const gemsEarned =
+        (level - profile.level) * (await getSetting(ctx, "levelUpGems"));
+      const gems = profile.gems + gemsEarned;
+      const coins = profile.coins + coinsEarned;
+      const wins = profile.wins + (args.won ? 1 : 0);
+      const losses = profile.losses + (args.won ? 0 : 1);
+      const ballsPotted = profile.ballsPotted + args.ballsPotted;
+      await db
+        .update(schema.profiles)
+        .set({
+          coins,
+          gems,
+          level,
+          xp,
+          wins,
+          losses,
+          matches: profile.matches + 1,
+          ballsPotted,
+          // GG AntiXit V2: the atomic reservation at the top of this
+          // handler already stamped lastMatchAt with this same nowMs;
+          // the write is repeated here so the accepted match's stamp
+          // stays explicit in the profile update
+          lastMatchAt: nowMs,
+        })
+        .where(eq(schema.profiles.id, profile.id));
+      if (coinsEarned > 0) {
+        await addLedger(
+          ctx,
+          profile.id,
+          coinsEarned,
+          args.won
+            ? `Vitória (${args.mode === "8ball" ? "8 Ball" : "9 Ball"})`
+            : "Recompensa de partida",
+          coins,
+        );
+      }
+      // Passe de Elite: every finished match feeds the season pass track.
+      const pass = await loadPass(ctx, profile.id);
+      const passGain = (args.won ? 100 : 40) + args.ballsPotted * 5;
+      await db
+        .update(schema.passProgress)
+        .set({ points: pass.points + passGain })
+        .where(eq(schema.passProgress.id, pass.id));
+      await bumpMission(ctx, profile.id, "daily-play-1", 1);
+      await bumpMission(ctx, profile.id, "daily-pot-5", args.ballsPotted);
+      await bumpMission(ctx, profile.id, "weekly-pot-40", args.ballsPotted);
+      if (args.won) {
+        await bumpMission(ctx, profile.id, "daily-win-1", 1);
+        await bumpMission(ctx, profile.id, "weekly-win-5", 1);
+        if (args.difficulty === "dificil") {
+          await bumpMission(ctx, profile.id, "daily-win-hard", 1);
+        }
+      }
+      const unlocked: string[] = [];
+      const checks: Array<[string, boolean]> = [
+        ["first-win", wins >= 1],
+        ["wins-10", wins >= 10],
+        ["wins-50", wins >= 50],
+        ["pot-100", ballsPotted >= 100],
+        ["pot-500", ballsPotted >= 500],
+        ["win-hard", args.won && args.difficulty === "dificil"],
+        ["win-9ball", args.won && args.mode === "9ball"],
+        ["rich-5000", coins >= 5000],
+      ];
+      for (const [id, ok] of checks) {
+        if (ok && (await unlockAchievement(ctx, profile.id, id))) {
+          unlocked.push(id);
+        }
+      }
+      // Match history (Versão 2.22): the row is written with the
+      // rewards THIS match actually paid, after every guard above has
+      // passed — a rejected recordMatch never reaches the history.
+      await db.insert(schema.matchHistory).values({
+        profileId: profile.id,
+        mode: args.mode,
+        won: args.won ? 1 : 0,
+        difficulty: args.difficulty,
+        opponentName: args.opponentName ?? "",
+        ballsPotted: args.ballsPotted,
+        coinsEarned,
+        xpEarned,
+      });
+      // Rank Global (Versão 2.31): the same accepted match feeds the
+      // current season's boards — wins for the Vitórias board, the XP
+      // it really paid for the Nível board
+      await bumpSeasonStats(ctx, profile.id, args.won, xpEarned);
+      ctx.invalidateQueries();
+      return { coinsEarned, gemsEarned, xpEarned, newLevel: level, leveledUp, unlocked };
+    },
+  }),
+
+  claimMission: defineAction({
+    description: "Claims the coin reward of a completed daily or weekly mission.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      missionId: z.string().min(1).max(60),
+    }),
+    response: z.object({ coins: z.number(), reward: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const def = MISSION_DEFS[args.missionId];
+      if (!def) throw new Error("Missão desconhecida.");
+      const profile = await loadProfile(ctx, args.profileId);
+      const period = periodFor(args.missionId);
+      const rows = await db
+        .select()
+        .from(schema.missionProgress)
+        .where(
+          and(
+            eq(schema.missionProgress.profileId, profile.id),
+            eq(schema.missionProgress.missionId, args.missionId),
+            eq(schema.missionProgress.periodKey, period),
+          ),
+        )
+        .limit(1);
+      const row = rows[0];
+      if (!row || row.progress < def.target) {
+        throw new Error("Missão ainda não concluída.");
+      }
+      if (row.claimed === 1) throw new Error("Recompensa já coletada.");
+      // atomic: flip claimed 0 → 1 first; only the winner pays the reward
+      const won = await db
+        .update(schema.missionProgress)
+        .set({ claimed: 1 })
+        .where(and(eq(schema.missionProgress.id, row.id), eq(schema.missionProgress.claimed, 0)))
+        .returning({ id: schema.missionProgress.id });
+      if (won.length === 0) throw new Error("Recompensa já coletada.");
+      const coins = profile.coins + def.reward;
+      await db
+        .update(schema.profiles)
+        .set({ coins })
+        .where(eq(schema.profiles.id, profile.id));
+      await addLedger(ctx, profile.id, def.reward, `Missão: ${args.missionId}`, coins);
+      ctx.invalidateQueries();
+      return { coins, reward: def.reward };
+    },
+  }),
+
+  enterTournament: defineAction({
+    description:
+      "Enters the player into a demo tournament and stores its 8-player bracket.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      name: z.string().min(1).max(60),
+      prize: z.number().int().min(0).max(100000),
+      bracket: z.array(
+        z.object({
+          stage: z.string(),
+          a: z.string(),
+          b: z.string(),
+          winner: z.string().nullable(),
+        }),
+      ),
+    }),
+    response: z.object({ tournamentId: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      // Versão 2.35 (security re-check): the prize is FIXED on the
+      // server — the old code stored whatever prize the client sent
+      // (up to the schema cap) and updateTournament paid exactly that
+      // to a "champion", so a scripted client could mint a 100.000-coin
+      // prize out of thin air. The client-sent value is now ignored.
+      // One active tournament per profile, and the bracket must be a
+      // real 8-player single-elimination shape with the player in it.
+      const TOURNAMENT_PRIZE = 5000;
+      const active = await db
+        .select({ id: schema.tournaments.id })
+        .from(schema.tournaments)
+        .where(
+          and(
+            eq(schema.tournaments.profileId, profile.id),
+            eq(schema.tournaments.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (active[0]) {
+        throw new Error("Você já tem um torneio em andamento. Termine ele antes de entrar em outro.");
+      }
+      const quarters = args.bracket.filter((b) => b.stage === "quarters");
+      const semis = args.bracket.filter((b) => b.stage === "semis");
+      const finals = args.bracket.filter((b) => b.stage === "final");
+      const playerIn = quarters.some((b) => b.a === profile.name || b.b === profile.name);
+      if (quarters.length !== 4 || semis.length !== 2 || finals.length !== 1 || !playerIn) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "chave_torneio_invalida",
+          `enterTournament com chave fora do formato 4/2/1 ou sem o jogador nas quartas${riskNote(["invalid_payload"])}`,
+        );
+        throw new Error(`${ANTIXIT.name}: a chave do torneio precisa ter 4 quartas, 2 semifinais e 1 final, com você nas quartas.`);
+      }
+      const inserted = await db
+        .insert(schema.tournaments)
+        .values({
+          profileId: args.profileId,
+          name: args.name,
+          prize: TOURNAMENT_PRIZE,
+          status: "active",
+          bracket: JSON.stringify(args.bracket),
+        })
+        .returning({ id: schema.tournaments.id });
+      const row = inserted[0];
+      if (!row) throw new Error("Não foi possível entrar no torneio.");
+      ctx.invalidateQueries();
+      return { tournamentId: row.id };
+    },
+  }),
+
+  listTournaments: defineAction({
+    description: "Lists a profile's tournaments with their brackets and status.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      tournaments: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          prize: z.number(),
+          status: z.string(),
+          bracket: z.array(
+            z.object({
+              stage: z.string(),
+              a: z.string(),
+              b: z.string(),
+              winner: z.string().nullable(),
+            }),
+          ),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .where(eq(schema.tournaments.profileId, args.profileId))
+        .orderBy(desc(schema.tournaments.id))
+        .limit(10);
+      return {
+        tournaments: rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          prize: r.prize,
+          status: r.status,
+          bracket: JSON.parse(r.bracket) as Array<{
+            stage: string;
+            a: string;
+            b: string;
+            winner: string | null;
+          }>,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  updateTournament: defineAction({
+    description:
+      "Saves tournament bracket progress; pays the prize and unlocks the champion achievement when the player wins the final.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      tournamentId: z.number().int().positive(),
+      status: z.enum(["active", "champion", "eliminated"]),
+      bracket: z.array(
+        z.object({
+          stage: z.string(),
+          a: z.string(),
+          b: z.string(),
+          winner: z.string().nullable(),
+        }),
+      ),
+    }),
+    response: z.object({ prizePaid: z.number(), gemsPaid: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .where(eq(schema.tournaments.id, args.tournamentId))
+        .limit(1);
+      const t = rows[0];
+      if (!t || t.profileId !== profile.id) {
+        throw new Error("Torneio não encontrado.");
+      }
+      let prizePaid = 0;
+      let gemsPaid = 0;
+      if (args.status === "champion" && t.status !== "champion") {
+        // GG AntiXit: the title is only real when the bracket being
+        // saved shows THIS player as the winner of the final — the old
+        // code crowned (and paid) any caller that simply sent
+        // status "champion"
+        const finalEntry = args.bracket.find((b) => b.stage === "final");
+        if (!finalEntry || finalEntry.winner !== profile.name) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "campeao_sem_final",
+            `updateTournament tentou coroar campeão sem vitória na final (vencedor registrado: ${finalEntry?.winner ?? "nenhum"})${riskNote(["invalid_payload"])}`,
+          );
+          throw new Error(`${ANTIXIT.name}: o título de campeão exige vencer a final no chaveamento.`);
+        }
+        prizePaid = t.prize;
+        gemsPaid = 100;
+        const coins = profile.coins + prizePaid;
+        const gems = profile.gems + gemsPaid;
+        await db
+          .update(schema.profiles)
+          .set({ coins, gems })
+          .where(eq(schema.profiles.id, profile.id));
+        await addLedger(ctx, profile.id, prizePaid, `Campeão: ${t.name}`, coins);
+        await unlockAchievement(ctx, profile.id, "champion");
+      }
+      await db
+        .update(schema.tournaments)
+        .set({ status: args.status, bracket: JSON.stringify(args.bracket) })
+        .where(eq(schema.tournaments.id, t.id));
+      ctx.invalidateQueries();
+      return { prizePaid, gemsPaid };
+    },
+  }),
+
+  watchAd: defineAction({
+    description:
+      "Registers one fully watched AdMob rewarded ad view (Assistir e Ganhar block, unit ca-app-pub-6698872499975353/6614266260 — separate from the roulette block) for the Assistir e Ganhar rewards track: each view counts 1 toward the coin/gem tiers and the final Fire Dragon skin.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ adViews: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      // GG AntiXit V2: one view per real ad watched — the rewarded
+      // ad runs to the end on screen, so views stamped faster than
+      // that are a script minting views to farm the Assistir e
+      // Ganhar tiers. The
+      // check itself is the pure isRateLimited rule from the V2
+      // module.
+      const nowMs = Date.now();
+      if (isRateLimited(profile.lastAdAt, nowMs, ANTIXIT.adMinIntervalMs)) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "anuncio_rapido_demais",
+          `watchAd ${Math.round((nowMs - profile.lastAdAt) / 1000)}s após a visualização anterior (mínimo ${ANTIXIT.adMinIntervalMs / 1000}s)${riskNote(["rapid_match"])}`,
+        );
+        throw new Error(`${ANTIXIT.name}: assista ao anúncio até o fim antes de registrar outra visualização.`);
+      }
+      const adViews = profile.adViews + 1;
+      await db
+        .update(schema.profiles)
+        .set({ adViews, lastAdAt: nowMs })
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { adViews };
+    },
+  }),
+
+  claimAdReward: defineAction({
+    description:
+      "Claims one Assistir e Ganhar tier reward (coins, gems, a golden-cue trial hour, or the Fire Dragon skin) once the profile's total ad views reach the tier.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      tier: z.number().int().positive(),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number(), adViews: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const def = AD_TIERS[args.tier];
+      if (!def) throw new Error("Recompensa desconhecida.");
+      const profile = await loadProfile(ctx, args.profileId);
+      if (profile.adViews < args.tier) {
+        throw new Error("Você ainda não atingiu visualizações suficientes para esta recompensa.");
+      }
+      const tierKey = String(args.tier);
+      const claimed = await db
+        .select()
+        .from(schema.adClaims)
+        .where(
+          and(
+            eq(schema.adClaims.profileId, profile.id),
+            eq(schema.adClaims.tier, tierKey),
+          ),
+        )
+        .limit(1);
+      if (claimed[0]) throw new Error("Recompensa já resgatada.");
+      // record the claim first (unique index ad_claims_profile_tier_uq turns a
+      // concurrent second claim into an error instead of a second payout)
+      try {
+        await db.insert(schema.adClaims).values({ profileId: profile.id, tier: tierKey });
+      } catch {
+        throw new Error("Recompensa já resgatada.");
+      }
+      let coins = profile.coins;
+      let gems = profile.gems;
+      const patch: Partial<ProfileRow> = {};
+      if (def.coins) {
+        coins = profile.coins + def.coins;
+        patch.coins = coins;
+      }
+      if (def.gems) {
+        gems = profile.gems + def.gems;
+        patch.gems = gems;
+      }
+      if (def.trialHours) {
+        const base = Math.max(Date.now(), profile.trialCueUntil);
+        patch.trialCueUntil = base + def.trialHours * 3600_000;
+      }
+      if (Object.keys(patch).length > 0) {
+        await db
+          .update(schema.profiles)
+          .set(patch)
+          .where(eq(schema.profiles.id, profile.id));
+      }
+      if (def.coins) {
+        await addLedger(ctx, profile.id, def.coins, "Recompensa de anúncios", coins);
+      }
+      if (def.itemId) {
+        const owned = await db
+          .select()
+          .from(schema.inventory)
+          .where(
+            and(
+              eq(schema.inventory.profileId, profile.id),
+              eq(schema.inventory.itemId, def.itemId),
+            ),
+          )
+          .limit(1);
+        if (!owned[0]) {
+          await db
+            .insert(schema.inventory)
+            .values({ profileId: profile.id, itemId: def.itemId });
+        }
+      }
+      ctx.invalidateQueries();
+      return { coins, gems, adViews: profile.adViews };
+    },
+  }),
+
+  resetAdTrack: defineAction({
+    description:
+      "Restarts the Assistir e Ganhar track after the final reward was claimed, so the player can earn the coin and gem tiers again; the Fire Dragon skin stays owned forever.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ adViews: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const finalClaim = await db
+        .select()
+        .from(schema.adClaims)
+        .where(
+          and(
+            eq(schema.adClaims.profileId, profile.id),
+            eq(schema.adClaims.tier, "30"),
+          ),
+        )
+        .limit(1);
+      if (!finalClaim[0]) {
+        throw new Error("Resgate a recompensa final antes de reiniciar a trilha.");
+      }
+      await db
+        .delete(schema.adClaims)
+        .where(eq(schema.adClaims.profileId, profile.id));
+      await db
+        .update(schema.profiles)
+        .set({ adViews: 0 })
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { adViews: 0 };
+    },
+  }),
+
+  getRoulette: defineAction({
+    description:
+      "Roleta de Prêmios: returns the wheel's current prize table in alternating moedas/diamantes order (admin-edited amounts and colors — the chance percentages are admin-only and are NOT returned), the advertiser link, the AdMob configuration for the rewarded ad (App ID, the 'Roleta Premiada' rewarded unit ID and the 2-spins-per-ad reward), and the profile's spin state — spin balance, whether today's free spin is still unclaimed, play seconds banked toward the next hourly spin, and the 12-hour ad window usage.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      prizes: z.array(roulettePublicPrizeSchema),
+      adLink: z.string(),
+      admobAppId: z.string(),
+      admobRewardedUnitId: z.string(),
+      admobRewardedName: z.string(),
+      spinsPerAd: z.number(),
+      spins: z.number(),
+      canClaimDaily: z.boolean(),
+      playSecondsIntoHour: z.number(),
+      adsUsed: z.number(),
+      adsLimit: z.number(),
+      adsResetAt: z.number(),
+    }),
+    async handler(ctx, args) {
+      await loadProfile(ctx, args.profileId);
+      const config = await getRouletteConfig(ctx);
+      const row = await loadRouletteState(ctx, args.profileId);
+      // the roulette ad link wins; the Assistir e Ganhar advertiser
+      // link is the fallback so one configured link serves both
+      const adLink = config.adLink || (await getLinkSetting(ctx, "adLink"));
+      return roulettePublicState(config, row, adLink);
+    },
+  }),
+
+  claimRouletteDaily: defineAction({
+    description:
+      "Roleta de Prêmios: claims the 1 free spin of the day. The claim flips the stored day atomically, so two concurrent claims can never both pay.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ spins: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      await loadRouletteState(ctx, profile.id);
+      const flipped = await db
+        .update(schema.rouletteState)
+        .set({
+          spins: sql`${schema.rouletteState.spins} + 1`,
+          dailyDay: todayKey(),
+        })
+        .where(
+          and(
+            eq(schema.rouletteState.profileId, profile.id),
+            ne(schema.rouletteState.dailyDay, todayKey()),
+          ),
+        )
+        .returning({ spins: schema.rouletteState.spins });
+      const row = flipped[0];
+      if (!row) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "roleta_diaria_repetida",
+          `claimRouletteDaily chamado de novo no mesmo dia${riskNote(["repeated_reward"])}`,
+        );
+        throw new Error("A rodada grátis de hoje já foi coletada. Volte amanhã!");
+      }
+      ctx.invalidateQueries();
+      return { spins: row.spins };
+    },
+  }),
+
+  rouletteTick: defineAction({
+    description:
+      "Roleta de Prêmios: play-time heartbeat. Credits the real elapsed time since the previous tick (capped at 90 seconds per tick, so an idle or scripted client can never bank more than honest play) into the profile's play seconds; every full hour banked converts into 1 spin.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      spins: z.number(),
+      playSecondsIntoHour: z.number(),
+      granted: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadRouletteState(ctx, profile.id);
+      const now = Date.now();
+      let creditedMs = 0;
+      if (row.lastTickAt > 0) {
+        const elapsed = now - row.lastTickAt;
+        if (elapsed >= 5_000) creditedMs = Math.min(elapsed, ROULETTE_TICK_CAP_MS);
+      }
+      const totalSeconds = row.playSeconds + Math.floor(creditedMs / 1000);
+      const granted = Math.floor(totalSeconds / ROULETTE_HOUR_SECONDS);
+      const playSeconds = totalSeconds - granted * ROULETTE_HOUR_SECONDS;
+      await db
+        .update(schema.rouletteState)
+        .set({
+          lastTickAt: now,
+          playSeconds,
+          ...(granted > 0
+            ? { spins: sql`${schema.rouletteState.spins} + ${granted}` }
+            : {}),
+        })
+        .where(eq(schema.rouletteState.profileId, profile.id));
+      const after = await db
+        .select({ spins: schema.rouletteState.spins })
+        .from(schema.rouletteState)
+        .where(eq(schema.rouletteState.profileId, profile.id))
+        .limit(1);
+      if (granted > 0) ctx.invalidateQueries();
+      return {
+        spins: after[0]?.spins ?? row.spins + granted,
+        playSecondsIntoHour: playSeconds,
+        granted,
+      };
+    },
+  }),
+
+  watchRouletteAd: defineAction({
+    description:
+      "Roleta de Prêmios: registers one fully watched AdMob rewarded ad (block 'Roleta Premiada', unit ca-app-pub-6698872499975353/5942193320) for the wheel — +2 spins per ad watched to the end, at most 15 ads per account inside a 12-hour window that resets when it lapses. Enforces the AntiXit minimum interval between ads.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      spins: z.number(),
+      adsUsed: z.number(),
+      adsLimit: z.number(),
+      adsResetAt: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadRouletteState(ctx, profile.id);
+      const now = Date.now();
+      if (isRateLimited(row.lastAdAt, now, ANTIXIT_LIMITS.adMinIntervalMs)) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "roleta_anuncio_rapido",
+          `watchRouletteAd ${Math.round((now - row.lastAdAt) / 1000)}s após o anúncio anterior (mínimo ${ANTIXIT_LIMITS.adMinIntervalMs / 1000}s)${riskNote(["rapid_match"])}`,
+        );
+        throw new Error(`${ANTIXIT.name}: assista ao anúncio até o fim antes de registrar outro.`);
+      }
+      if (row.adsInWindow >= ROULETTE_ADS_LIMIT) {
+        throw new Error(
+          "Você já assistiu aos 15 anúncios desta janela. Os anúncios da roleta liberam de novo quando a janela de 12h virar.",
+        );
+      }
+      const windowStart = row.adsWindowStart > 0 ? row.adsWindowStart : now;
+      // optimistic concurrency on the window counter: a second call
+      // racing this one sees a different count and is rejected instead
+      // of double-granting spins past the cap
+      const updated = await db
+        .update(schema.rouletteState)
+        .set({
+          adsWindowStart: windowStart,
+          adsInWindow: row.adsInWindow + 1,
+          lastAdAt: now,
+          spins: sql`${schema.rouletteState.spins} + ${ROULETTE_SPINS_PER_AD}`,
+        })
+        .where(
+          and(
+            eq(schema.rouletteState.profileId, profile.id),
+            eq(schema.rouletteState.adsInWindow, row.adsInWindow),
+          ),
+        )
+        .returning({ spins: schema.rouletteState.spins });
+      const done = updated[0];
+      if (!done) throw new Error("Não foi possível registrar o anúncio. Tente de novo.");
+      ctx.invalidateQueries();
+      return {
+        spins: done.spins,
+        adsUsed: row.adsInWindow + 1,
+        adsLimit: ROULETTE_ADS_LIMIT,
+        adsResetAt: windowStart + ROULETTE_ADS_WINDOW_MS,
+      };
+    },
+  }),
+
+  spinRoulette: defineAction({
+    description:
+      "Roleta de Prêmios: spends 1 spin and draws the prize ON THE SERVER with the admin-configured chance percentages, crediting the coins or gems immediately (coins go through the ledger). The client only animates the wheel to the returned segment — it never picks the prize.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      prizeIndex: z.number(),
+      prize: roulettePublicPrizeSchema,
+      spins: z.number(),
+      coins: z.number(),
+      gems: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getRouletteConfig(ctx);
+      const row = await loadRouletteState(ctx, profile.id);
+      const now = Date.now();
+      if (isRateLimited(row.lastSpinAt, now, ROULETTE_SPIN_MIN_MS)) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "roleta_giro_rapido",
+          `spinRoulette ${Math.round((now - row.lastSpinAt) / 1000)}s após o giro anterior (mínimo ${ROULETTE_SPIN_MIN_MS / 1000}s)${riskNote(["rapid_match"])}`,
+        );
+        throw new Error("A roleta ainda está girando. Espere ela parar para girar de novo.");
+      }
+      // atomic spend: the UPDATE only lands while spins > 0, so two
+      // concurrent spins can never spend the same rodada
+      const spent = await db
+        .update(schema.rouletteState)
+        .set({
+          spins: sql`${schema.rouletteState.spins} - 1`,
+          lastSpinAt: now,
+        })
+        .where(
+          and(
+            eq(schema.rouletteState.profileId, profile.id),
+            sql`${schema.rouletteState.spins} > 0`,
+          ),
+        )
+        .returning({ spins: schema.rouletteState.spins });
+      const spentRow = spent[0];
+      if (!spentRow) {
+        throw new Error(
+          "Você não tem rodadas disponíveis. Colete a grátis do dia, jogue por 1h ou assista a um anúncio.",
+        );
+      }
+      // weighted draw over the admin's percentages (normalized by the
+      // total, so the proportions hold even if they don't sum to 100)
+      const total = config.prizes.reduce((s, p) => s + Math.max(0, p.chance), 0);
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      let r = ((buf[0] ?? 0) / 4294967296) * total;
+      let prizeIndex = config.prizes.length - 1;
+      for (let i = 0; i < config.prizes.length; i++) {
+        const p = config.prizes[i];
+        if (!p) continue;
+        r -= Math.max(0, p.chance);
+        if (r < 0) {
+          prizeIndex = i;
+          break;
+        }
+      }
+      const prize = config.prizes[prizeIndex] ?? config.prizes[0];
+      if (!prize) throw new Error("A roleta está sem prêmios configurados.");
+      let coins = profile.coins;
+      let gems = profile.gems;
+      if (prize.kind === "coins") {
+        coins = profile.coins + prize.amount;
+        await db
+          .update(schema.profiles)
+          .set({ coins })
+          .where(eq(schema.profiles.id, profile.id));
+        await addLedger(ctx, profile.id, prize.amount, "Roleta de Prêmios", coins);
+      } else {
+        gems = profile.gems + prize.amount;
+        await db
+          .update(schema.profiles)
+          .set({ gems })
+          .where(eq(schema.profiles.id, profile.id));
+      }
+      ctx.invalidateQueries();
+      return { prizeIndex, prize: publicPrize(prize), spins: spentRow.spins, coins, gems };
+    },
+  }),
+
+  exchangePack: defineAction({
+    description:
+      "Área de Recarga: exchanges one virtual currency for the other using a fixed pack (gems buy coin packs, coins buy gem packs).",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      packId: z.enum([
+        "pack-moedas-s",
+        "pack-moedas-m",
+        "pack-moedas-l",
+        "pack-gemas-s",
+        "pack-gemas-m",
+        "pack-gemas-l",
+      ]),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const pack = EXCHANGE_PACKS[args.packId];
+      if (!pack) throw new Error("Pacote desconhecido.");
+      const profile = await loadProfile(ctx, args.profileId);
+      let coins = profile.coins;
+      let gems = profile.gems;
+      if (pack.payCurrency === "gems") {
+        if (profile.gems < pack.pay) throw new Error("Diamantes insuficientes para este pacote.");
+        gems = profile.gems - pack.pay;
+      } else {
+        if (profile.coins < pack.pay) throw new Error("Moedas insuficientes para este pacote.");
+        coins = profile.coins - pack.pay;
+      }
+      if (pack.getCurrency === "gems") gems += pack.get;
+      else coins += pack.get;
+      await db
+        .update(schema.profiles)
+        .set({ coins, gems })
+        .where(eq(schema.profiles.id, profile.id));
+      if (pack.getCurrency === "coins") {
+        await addLedger(ctx, profile.id, pack.get, `Recarga: ${pack.label}`, coins);
+      } else if (pack.payCurrency === "coins") {
+        await addLedger(ctx, profile.id, -pack.pay, `Recarga: ${pack.label}`, coins);
+      }
+      ctx.invalidateQueries();
+      return { coins, gems };
+    },
+  }),
+
+  getPass: defineAction({
+    description:
+      "Returns the Passe de Elite state for a profile: season points, Elite ownership, the Elite price, which tier rewards were claimed on each track, and the pass configuration itself (name, season label, banner and tier rewards — the owner edits all of it in the Painel Admin).",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      season: z.string(),
+      points: z.number(),
+      eliteOwned: z.boolean(),
+      elitePrice: z.number(),
+      elitePriceBrl: z.number(),
+      claimedFree: z.array(z.number()),
+      claimedElite: z.array(z.number()),
+      name: z.string(),
+      seasonLabel: z.string(),
+      banner: z.enum(["dragon", "classico"]),
+      tiers: z.array(passTierSchema),
+    }),
+    async handler(ctx, args) {
+      await loadProfile(ctx, args.profileId);
+      const pass = await loadPass(ctx, args.profileId);
+      const config = await getPassConfig(ctx);
+      return {
+        season: PASS_SEASON,
+        points: pass.points,
+        eliteOwned: pass.eliteOwned === 1,
+        elitePrice: await getSetting(ctx, "elitePassGems"),
+        elitePriceBrl: await getSetting(ctx, "elitePassBrl"),
+        claimedFree: parseTierList(pass.claimedFree),
+        claimedElite: parseTierList(pass.claimedElite),
+        name: config.name,
+        seasonLabel: config.seasonLabel,
+        banner: config.banner,
+        tiers: config.tiers,
+      };
+    },
+  }),
+
+  buyElitePass: defineAction({
+    description:
+      "Buys the Passe de Elite for the current season with virtual gems, unlocking the elite reward track.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ gems: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const pass = await loadPass(ctx, profile.id);
+      if (pass.eliteOwned === 1) throw new Error("Você já tem o Passe de Elite desta temporada.");
+      const price = await getSetting(ctx, "elitePassGems");
+      if (profile.gems < price) {
+        throw new Error("Diamantes insuficientes para o Passe de Elite.");
+      }
+      const gems = profile.gems - price;
+      await db
+        .update(schema.profiles)
+        .set({ gems })
+        .where(eq(schema.profiles.id, profile.id));
+      await db
+        .update(schema.passProgress)
+        .set({ eliteOwned: 1 })
+        .where(eq(schema.passProgress.id, pass.id));
+      ctx.invalidateQueries();
+      return { gems };
+    },
+  }),
+
+  claimPassReward: defineAction({
+    description:
+      "Claims one Passe de Elite tier reward (free or elite track): pays virtual coins/gems and grants item rewards to the inventory.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      tier: z.number().int().min(1).max(10),
+      track: z.enum(["free", "elite"]),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const config = await getPassConfig(ctx);
+      const def = config.tiers.find((t) => t.tier === args.tier);
+      if (!def) throw new Error("Nível do passe desconhecido.");
+      const profile = await loadProfile(ctx, args.profileId);
+      const pass = await loadPass(ctx, profile.id);
+      if (pass.points < def.points) {
+        throw new Error("Pontos insuficientes: jogue mais partidas para desbloquear este nível.");
+      }
+      if (args.track === "elite" && pass.eliteOwned !== 1) {
+        throw new Error("A trilha Elite exige o Passe de Elite.");
+      }
+      const claimed = parseTierList(args.track === "elite" ? pass.claimedElite : pass.claimedFree);
+      if (claimed.includes(args.tier)) throw new Error("Recompensa já resgatada.");
+      const reward = args.track === "elite" ? def.elite : def.free;
+      let coins = profile.coins;
+      let gems = profile.gems;
+      const patch: Partial<ProfileRow> = {};
+      if (reward.coins) {
+        coins = profile.coins + reward.coins;
+        patch.coins = coins;
+      }
+      if (reward.gems) {
+        gems = profile.gems + reward.gems;
+        patch.gems = gems;
+      }
+      if (Object.keys(patch).length > 0) {
+        await db
+          .update(schema.profiles)
+          .set(patch)
+          .where(eq(schema.profiles.id, profile.id));
+      }
+      if (reward.coins) {
+        await addLedger(ctx, profile.id, reward.coins, `Passe de Elite: nível ${args.tier} (${args.track === "elite" ? "Elite" : "Grátis"})`, coins);
+      }
+      if (reward.itemId && ITEM_PRICES[reward.itemId]) {
+        const owned = await db
+          .select()
+          .from(schema.inventory)
+          .where(
+            and(
+              eq(schema.inventory.profileId, profile.id),
+              eq(schema.inventory.itemId, reward.itemId),
+            ),
+          )
+          .limit(1);
+        if (!owned[0]) {
+          await db
+            .insert(schema.inventory)
+            .values({ profileId: profile.id, itemId: reward.itemId });
+        }
+      }
+      claimed.push(args.tier);
+      await db
+        .update(schema.passProgress)
+        .set(
+          args.track === "elite"
+            ? { claimedElite: JSON.stringify(claimed) }
+            : { claimedFree: JSON.stringify(claimed) },
+        )
+        .where(eq(schema.passProgress.id, pass.id));
+      ctx.invalidateQueries();
+      return { coins, gems };
+    },
+  }),
+
+  adminUpdatePassConfig: defineAction({
+    description:
+      "Admin: saves the Elite Pass configuration — name, season label, banner and every tier's free/elite rewards (coins, gems, item). The pass screen and reward claims use it right away.",
+    request: z.object({ config: passConfigSchema }),
+    response: z.object({ config: passConfigSchema }),
+    async handler(ctx, args) {
+      for (const tier of args.config.tiers) {
+        for (const reward of [tier.free, tier.elite]) {
+          if (reward.itemId && !ITEM_PRICES[reward.itemId]) {
+            throw new Error(`Item desconhecido nas recompensas do passe: ${reward.itemId}.`);
+          }
+        }
+      }
+      const points = args.config.tiers.map((t) => t.points);
+      for (let i = 1; i < points.length; i++) {
+        if ((points[i] ?? 0) <= (points[i - 1] ?? 0)) {
+          throw new Error("Os pontos dos níveis do passe precisam ser crescentes.");
+        }
+      }
+      await setTextSetting(ctx, "passConfig", JSON.stringify(args.config));
+      ctx.invalidateQueries();
+      return { config: await getPassConfig(ctx) };
+    },
+  }),
+
+  // ------------------------------------------------ recarga (dinheiro real) --
+  getStoreOffers: defineAction({
+    description:
+      "Returns the real-money recharge offers: the BRL-priced gemas/moedas packs (admin-editable, each with the owner's optional payment link), the Elite Pass price in BRL centavos and its payment link, the advertiser link for Assistir e Ganhar, and the AdMob configuration of the Assistir e Ganhar rewarded block (shared App ID plus its own unit ID ca-app-pub-6698872499975353/6614266260 — separate from the roulette block).",
+    request: z.object({}),
+    response: z.object({
+      packs: z.array(rechargePackSchema),
+      elitePassBrl: z.number(),
+      elitePassPayLink: z.string(),
+      adLink: z.string(),
+      admobAppId: z.string(),
+      admobWatchUnitId: z.string(),
+      admobWatchName: z.string(),
+    }),
+    async handler(ctx) {
+      return {
+        packs: await getRechargePacks(ctx),
+        elitePassBrl: await getSetting(ctx, "elitePassBrl"),
+        elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
+        adLink: await getLinkSetting(ctx, "adLink"),
+        ...(await getWatchAdmob(ctx)),
+      };
+    },
+  }),
+
+  createPurchaseOrder: defineAction({
+    description:
+      "Creates a real-money recharge order (a BRL pack or the Elite Pass) in 'aguardando_pagamento'. When the InfinitePay Checkout API is connected, it also creates a per-order checkout link at InfinitePay (with the order's own order_nsu) and returns it as the pay destination; otherwise it returns the owner's manual payment link. Nothing is credited until the payment is confirmed — automatically via payment_check once paid, or manually in the Painel Admin.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      packId: z.string().min(1).max(60),
+    }),
+    response: z.object({
+      orderId: z.number(),
+      title: z.string(),
+      amountCents: z.number(),
+      status: z.string(),
+      // the payment link for this order ("" when none exists): the API
+      // checkout link when one was created for this order, otherwise the
+      // owner's manual link — the client offers it as "pay now"
+      payLink: z.string(),
+      // true when payLink is a per-order InfinitePay checkout link whose
+      // payment can be confirmed automatically (payment_check)
+      autoCheckout: z.boolean(),
+    }),
+    privileged: [Privileged.infinitePayCreateLink],
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      let kind: "gemas" | "moedas" | "passe-elite";
+      let title: string;
+      let amountCents: number;
+      let gems = 0;
+      let coins = 0;
+      if (args.packId === "passe-elite") {
+        const pass = await loadPass(ctx, profile.id);
+        if (pass.eliteOwned === 1) {
+          throw new Error("Você já tem o Passe de Elite desta temporada.");
+        }
+        kind = "passe-elite";
+        title = "Passe de Elite — Temporada 1";
+        amountCents = await getSetting(ctx, "elitePassBrl");
+      } else {
+        const packs = await getRechargePacks(ctx);
+        const pack = packs.find((p) => p.id === args.packId);
+        if (!pack) throw new Error("Pacote de recarga desconhecido.");
+        kind = pack.kind;
+        amountCents = pack.priceCents;
+        const total = pack.amount + pack.bonus;
+        if (pack.kind === "gemas") {
+          gems = total;
+          title = `Pacote de ${total.toLocaleString("pt-BR")} diamantes`;
+        } else {
+          coins = total;
+          title = `Pacote de ${total.toLocaleString("pt-BR")} moedas`;
+        }
+      }
+      const inserted = await db
+        .insert(schema.purchaseOrders)
+        .values({
+          profileId: profile.id,
+          kind,
+          packId: args.packId,
+          title,
+          amountCents,
+          gems,
+          coins,
+          status: "aguardando_pagamento",
+        })
+        .returning();
+      const order = inserted[0];
+      if (!order) throw new Error("Não foi possível criar o pedido.");
+      // Entrega automática (Versão 2.42): try to create this order's own
+      // checkout link at InfinitePay. Any failure — no API key in the
+      // environment, API error, timeout — silently falls back to the
+      // owner's manual link for the pack; the order itself never fails
+      // because of the payment API.
+      let payLink = await payLinkForPackId(ctx, args.packId);
+      let autoCheckout = false;
+      try {
+        const config = await getInfinitePayConfig(ctx);
+        const orderNsu = `gg-bilhar-pedido-${order.id}`;
+        const created = await ctx.executePrivileged(Privileged.infinitePayCreateLink, {
+          handle: config.handle,
+          orderNsu,
+          description: order.title,
+          amountCents: order.amountCents,
+          webhookUrl: config.webhookUrl,
+          redirectUrl: config.redirectUrl,
+        });
+        if (created.ok && created.url) {
+          await db
+            .update(schema.purchaseOrders)
+            .set({ checkoutUrl: created.url, orderNsu })
+            .where(eq(schema.purchaseOrders.id, order.id));
+          payLink = created.url;
+          autoCheckout = true;
+        }
+      } catch {
+        // the manual link above stays as this order's pay destination
+      }
+      ctx.invalidateQueries();
+      return {
+        orderId: order.id,
+        title: order.title,
+        amountCents: order.amountCents,
+        status: order.status,
+        payLink,
+        autoCheckout,
+      };
+    },
+  }),
+
+  listMyOrders: defineAction({
+    description:
+      "Lists a profile's real-money recharge orders (newest first) so the player can follow each payment's status.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      orders: z.array(
+        z.object({
+          id: z.number(),
+          title: z.string(),
+          amountCents: z.number(),
+          status: z.string(),
+          createdAt: z.number(),
+          payLink: z.string(),
+          // true when this order has its own InfinitePay checkout link
+          // and its payment can be confirmed automatically
+          autoCheckout: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.purchaseOrders)
+        .where(eq(schema.purchaseOrders.profileId, args.profileId))
+        .orderBy(desc(schema.purchaseOrders.id))
+        .limit(20);
+      const packs = await getRechargePacks(ctx);
+      const eliteLink = await getLinkSetting(ctx, "elitePassPayLink");
+      return {
+        orders: rows.map((o) => ({
+          id: o.id,
+          title: o.title,
+          amountCents: o.amountCents,
+          status: o.status,
+          createdAt: o.createdAt.getTime(),
+          payLink:
+            o.checkoutUrl ||
+            (o.packId === "passe-elite"
+              ? eliteLink
+              : (packs.find((p) => p.id === o.packId)?.payLink ?? "")),
+          autoCheckout: o.orderNsu.length > 0,
+        })),
+      };
+    },
+  }),
+
+  checkOrderPayment: defineAction({
+    description:
+      "Automatic delivery: asks InfinitePay (payment_check) whether one of the profile's orders was paid and, only on a confirmed payment with the exact amount, credits the pack or the Elite Pass immediately — no manual Admin confirmation needed. Manual-link orders and unpaid orders are reported, never credited.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      orderId: z.number().int().positive(),
+    }),
+    response: z.object({
+      status: z.string(),
+      credited: z.boolean(),
+      message: z.string(),
+    }),
+    privileged: [Privileged.infinitePayCheckPayment],
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.purchaseOrders)
+        .where(eq(schema.purchaseOrders.id, args.orderId))
+        .limit(1);
+      const order = rows[0];
+      if (!order || order.profileId !== args.profileId) {
+        throw new Error("Pedido não encontrado.");
+      }
+      return verifyAndCreditOrder(ctx, order);
+    },
+  }),
+
+  infinitePayWebhook: defineAction({
+    description:
+      "InfinitePay webhook receiver: accepts the payment webhook payload for an order, but NEVER trusts it — the webhook has no signature, so the payment is re-confirmed with payment_check and only then credited (with the amount checked against the order). Ready to be pointed at the configured webhook_url once the game has a public hosting URL; until then the player's 'Verificar pagamento' (checkOrderPayment) runs the exact same verification.",
+    request: z.object({
+      orderNsu: z.string().max(120).optional(),
+      order_nsu: z.string().max(120).optional(),
+      transactionNsu: z.string().max(120).optional(),
+      transaction_nsu: z.string().max(120).optional(),
+      slug: z.string().max(200).optional(),
+      invoice_slug: z.string().max(200).optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      matched: z.boolean(),
+      credited: z.boolean(),
+      status: z.string(),
+    }),
+    privileged: [Privileged.infinitePayCheckPayment],
+    async handler(ctx, args): Promise<{ ok: true; matched: boolean; credited: boolean; status: string }> {
+      const orderNsu = (args.orderNsu ?? args.order_nsu ?? "").trim();
+      if (!orderNsu) return { ok: true, matched: false, credited: false, status: "sem order_nsu" };
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.purchaseOrders)
+        .where(eq(schema.purchaseOrders.orderNsu, orderNsu))
+        .limit(1);
+      const order = rows[0];
+      if (!order) return { ok: true, matched: false, credited: false, status: "pedido não encontrado" };
+      // Remember the transaction id the webhook reported — it only
+      // helps payment_check find the payment; the credit decision still
+      // comes from payment_check alone.
+      const txNsu = (args.transactionNsu ?? args.transaction_nsu ?? "").trim();
+      if (txNsu && !order.transactionNsu) {
+        await db
+          .update(schema.purchaseOrders)
+          .set({ transactionNsu: txNsu })
+          .where(eq(schema.purchaseOrders.id, order.id));
+        order.transactionNsu = txNsu;
+      }
+      const result = await verifyAndCreditOrder(ctx, order);
+      return { ok: true, matched: true, credited: result.credited, status: result.status };
+    },
+  }),
+
+  getInfinitePayStatus: defineAction({
+    description:
+      "Admin: InfinitePay automatic-delivery status — whether the hosting environment carries the Checkout API key (the key itself is never returned), the configured handle and the optional webhook/redirect URLs, and whether orders run in automatic or manual mode.",
+    request: z.object({}),
+    response: z.object({
+      apiKeyConfigured: z.boolean(),
+      handle: z.string(),
+      webhookUrl: z.string(),
+      redirectUrl: z.string(),
+      mode: z.enum(["automatico", "manual"]),
+    }),
+    privileged: [Privileged.infinitePayStatus],
+    async handler(ctx): Promise<{
+      apiKeyConfigured: boolean;
+      handle: string;
+      webhookUrl: string;
+      redirectUrl: string;
+      mode: "automatico" | "manual";
+    }> {
+      const env = await ctx.executePrivileged(Privileged.infinitePayStatus, {});
+      const config = await getInfinitePayConfig(ctx);
+      return {
+        apiKeyConfigured: env.apiKeyConfigured,
+        handle: config.handle,
+        webhookUrl: config.webhookUrl,
+        redirectUrl: config.redirectUrl,
+        mode: env.apiKeyConfigured ? "automatico" : "manual",
+      };
+    },
+  }),
+
+  // ------------------------------------------------- matchmaking online --
+  joinMatchmaking: defineAction({
+    description:
+      "Online matchmaking: puts the profile in the matchmaking queue for a mode and immediately tries to pair it with a waiting player of the same mode whose level differs by at most 10. Returns 'matched' with the opponent's public identity when a pair forms, otherwise 'waiting' with the level band being searched.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      mode: z.enum(["8ball", "9ball"]),
+    }),
+    response: matchmakingResponse,
+    async handler(ctx, args): Promise<z.infer<typeof matchmakingResponse>> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      // rejoining always starts clean: free whoever was paired with the
+      // old entry, then take a fresh waiting slot at the current level
+      await freeQueuePartner(ctx, profile.id);
+      await db
+        .delete(schema.matchmakingQueue)
+        .where(eq(schema.matchmakingQueue.profileId, profile.id));
+      const inserted = await db
+        .insert(schema.matchmakingQueue)
+        .values({
+          profileId: profile.id,
+          mode: args.mode,
+          level: profile.level,
+          status: "waiting",
+          opponentProfileId: null,
+        })
+        .returning();
+      const mine = inserted[0];
+      if (!mine) throw new Error("Não foi possível entrar na fila de partidas.");
+      const paired = await tryPairQueue(ctx, mine);
+      ctx.invalidateQueries();
+      return matchmakingState(ctx, paired ?? mine);
+    },
+  }),
+
+  pollMatchmaking: defineAction({
+    description:
+      "Online matchmaking: heartbeats the profile's queue entry, reports 'matched' (with the opponent) once a pair forms, frees the entry back to 'waiting' if the partner left, and tries to pair again. Returns 'idle' when the profile is not in the queue.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: matchmakingResponse,
+    async handler(ctx, args): Promise<z.infer<typeof matchmakingResponse>> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.matchmakingQueue)
+        .where(eq(schema.matchmakingQueue.profileId, profile.id))
+        .limit(1);
+      const mine = rows[0];
+      if (!mine) {
+        return {
+          status: "idle",
+          level: profile.level,
+          minLevel: Math.max(1, profile.level - MATCH_LEVEL_WINDOW),
+          maxLevel: profile.level + MATCH_LEVEL_WINDOW,
+          opponent: null,
+        };
+      }
+      if (mine.status === "matched" && mine.opponentProfileId != null) {
+        // the pair only stands while the partner's row still points back
+        const partner = await db
+          .select()
+          .from(schema.matchmakingQueue)
+          .where(eq(schema.matchmakingQueue.profileId, mine.opponentProfileId))
+          .limit(1);
+        const p = partner[0];
+        if (p && p.status === "matched" && p.opponentProfileId === profile.id) {
+          return matchmakingState(ctx, mine);
+        }
+        // partner left: fall back to waiting and search again below
+        await db
+          .update(schema.matchmakingQueue)
+          .set({ status: "waiting", opponentProfileId: null, updatedAt: new Date() })
+          .where(eq(schema.matchmakingQueue.id, mine.id));
+        mine.status = "waiting";
+        mine.opponentProfileId = null;
+      }
+      // heartbeat — and keep the row's level honest: the band is computed
+      // from the profile's CURRENT level, so a level gained or edited
+      // while waiting takes effect on the very next poll
+      if (mine.level !== profile.level) {
+        await db
+          .update(schema.matchmakingQueue)
+          .set({ level: profile.level, updatedAt: new Date() })
+          .where(eq(schema.matchmakingQueue.id, mine.id));
+        mine.level = profile.level;
+      } else {
+        await db
+          .update(schema.matchmakingQueue)
+          .set({ updatedAt: new Date() })
+          .where(eq(schema.matchmakingQueue.id, mine.id));
+      }
+      const paired = await tryPairQueue(ctx, mine);
+      return matchmakingState(ctx, paired ?? mine);
+    },
+  }),
+
+  leaveMatchmaking: defineAction({
+    description:
+      "Online matchmaking: removes the profile from the queue; if it was paired, the partner is freed back to 'waiting' so their search continues.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await freeQueuePartner(ctx, args.profileId);
+      await db
+        .delete(schema.matchmakingQueue)
+        .where(eq(schema.matchmakingQueue.profileId, args.profileId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  // ---------------------------------------------------- convites de amigo --
+  createInvite: defineAction({
+    description:
+      "Friend invite: creates a short-code invite (30-minute expiry) for the profile and mode, cancelling the profile's previous waiting invites. The code is what the player shares with a friend so the friend can join the match directly.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      mode: z.enum(["8ball", "9ball"]),
+    }),
+    response: inviteResponse,
+    async handler(ctx, args): Promise<z.infer<typeof inviteResponse>> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      // one live invite per player: a new code retires the old ones
+      await db
+        .update(schema.gameInvites)
+        .set({ status: "cancelled" })
+        .where(
+          and(
+            eq(schema.gameInvites.inviterProfileId, profile.id),
+            eq(schema.gameInvites.status, "waiting"),
+          ),
+        );
+      // short human code; the alphabet drops look-alikes (0/O, 1/I/L)
+      let row: InviteRow | null = null;
+      for (let attempt = 0; attempt < 8 && !row; attempt++) {
+        let code = "";
+        for (let i = 0; i < 6; i++) {
+          code += INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)] ?? "A";
+        }
+        const clash = await loadInviteByCode(ctx, code);
+        if (clash) continue;
+        const inserted = await db
+          .insert(schema.gameInvites)
+          .values({
+            code,
+            inviterProfileId: profile.id,
+            mode: args.mode,
+            status: "waiting",
+            guestProfileId: null,
+            expiresAt: Date.now() + INVITE_TTL_MS,
+          })
+          .returning();
+        row = inserted[0] ?? null;
+      }
+      if (!row) throw new Error("Não foi possível criar o convite agora. Tente de novo.");
+      ctx.invalidateQueries();
+      return inviteState(ctx, row);
+    },
+  }),
+
+  getInvite: defineAction({
+    description:
+      "Friend invite: looks up an invite by its code and returns its status plus the inviter's (and, once accepted, the guest's) public identity. The inviter's screen polls this to learn the moment a friend accepts; expired waiting invites flip to 'expired'.",
+    request: z.object({ code: z.string().trim().min(4).max(12) }),
+    response: inviteResponse,
+    async handler(ctx, args): Promise<z.infer<typeof inviteResponse>> {
+      const code = args.code.toUpperCase();
+      const row = await loadInviteByCode(ctx, code);
+      if (!row) {
+        return {
+          status: "not_found",
+          code,
+          mode: null,
+          expiresAt: 0,
+          inviter: null,
+          guest: null,
+        };
+      }
+      return inviteState(ctx, row);
+    },
+  }),
+
+  acceptInvite: defineAction({
+    description:
+      "Friend invite: the guest accepts a waiting, unexpired invite from another player. Pairs both profiles directly in the matchmaking queue as matched with each other (a friend invite bypasses the ±10 level window) and returns the matchmaking state with the inviter as the opponent.",
+    request: z.object({
+      code: z.string().trim().min(4).max(12),
+      profileId: z.number().int().positive(),
+    }),
+    response: matchmakingResponse,
+    async handler(ctx, args): Promise<z.infer<typeof matchmakingResponse>> {
+      const db = ctx.db<typeof schema>();
+      const guest = await loadProfile(ctx, args.profileId);
+      const code = args.code.toUpperCase();
+      const invite = await loadInviteByCode(ctx, code);
+      if (!invite) throw new Error("Convite não encontrado. Confira o código e tente de novo.");
+      if (invite.inviterProfileId === guest.id) {
+        throw new Error("Esse convite é seu — mande o código para um amigo entrar.");
+      }
+      if (invite.status === "cancelled") throw new Error("Esse convite foi cancelado por quem convidou.");
+      if (invite.status === "accepted") throw new Error("Esse convite já foi aceito por outro jogador.");
+      if (invite.status === "expired" || invite.expiresAt <= Date.now()) {
+        if (invite.status === "waiting") {
+          await db
+            .update(schema.gameInvites)
+            .set({ status: "expired" })
+            .where(eq(schema.gameInvites.id, invite.id));
+        }
+        throw new Error("Esse convite expirou. Peça um código novo para o seu amigo.");
+      }
+      // claim the invite atomically: only one guest can take it
+      const claimed = await db
+        .update(schema.gameInvites)
+        .set({ status: "accepted", guestProfileId: guest.id })
+        .where(
+          and(
+            eq(schema.gameInvites.id, invite.id),
+            eq(schema.gameInvites.status, "waiting"),
+          ),
+        )
+        .returning();
+      if (claimed.length === 0) throw new Error("Esse convite já foi aceito por outro jogador.");
+      const inviter = await loadProfile(ctx, invite.inviterProfileId);
+      // pair both in the queue as matched with each other — the friend
+      // invite ignores the ±10 level window on purpose
+      await freeQueuePartner(ctx, guest.id);
+      await freeQueuePartner(ctx, inviter.id);
+      await db
+        .delete(schema.matchmakingQueue)
+        .where(eq(schema.matchmakingQueue.profileId, guest.id));
+      await db
+        .delete(schema.matchmakingQueue)
+        .where(eq(schema.matchmakingQueue.profileId, inviter.id));
+      const stamp = new Date();
+      await db.insert(schema.matchmakingQueue).values([
+        {
+          profileId: inviter.id,
+          mode: invite.mode,
+          level: inviter.level,
+          status: "matched",
+          opponentProfileId: guest.id,
+          createdAt: stamp,
+          updatedAt: stamp,
+        },
+        {
+          profileId: guest.id,
+          mode: invite.mode,
+          level: guest.level,
+          status: "matched",
+          opponentProfileId: inviter.id,
+          createdAt: stamp,
+          updatedAt: stamp,
+        },
+      ]);
+      const mine = await db
+        .select()
+        .from(schema.matchmakingQueue)
+        .where(eq(schema.matchmakingQueue.profileId, guest.id))
+        .limit(1);
+      const myRow = mine[0];
+      if (!myRow) throw new Error("Não foi possível entrar na partida do convite.");
+      ctx.invalidateQueries();
+      return matchmakingState(ctx, myRow);
+    },
+  }),
+
+  cancelInvite: defineAction({
+    description:
+      "Friend invite: cancels the profile's own waiting invite for the given code. If the invite was already accepted, the paired queue entries are left for leaveMatchmaking to clean up.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      code: z.string().trim().min(4).max(12),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.gameInvites)
+        .set({ status: "cancelled" })
+        .where(
+          and(
+            eq(schema.gameInvites.code, args.code.toUpperCase()),
+            eq(schema.gameInvites.inviterProfileId, args.profileId),
+            eq(schema.gameInvites.status, "waiting"),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  // ---------------------------------------------------------- admin panel --
+  getCatalogSync: defineAction({
+    description:
+      "Returns the admin panel's live catalog changes: edited built-in items, brand-new custom items and the ids removed from the shop.",
+    request: z.object({}),
+    response: z.object({
+      overrides: z.array(shopItemSchema),
+      customItems: z.array(shopItemSchema),
+      removedIds: z.array(z.string()),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.itemOverrides);
+      const overrides: ShopItemData[] = [];
+      const customItems: ShopItemData[] = [];
+      const removedIds: string[] = [];
+      for (const row of rows) {
+        if (row.removed === 1 || !row.data) {
+          removedIds.push(row.itemId);
+          continue;
+        }
+        const item = JSON.parse(row.data) as ShopItemData;
+        if (ITEM_PRICES[row.itemId]) overrides.push(item);
+        else customItems.push(item);
+      }
+      return { overrides, customItems, removedIds };
+    },
+  }),
+
+  adminUpsertItem: defineAction({
+    description:
+      "Admin: creates a new shop item or saves edits to an existing one (name, price, rarity, stats, ability, colors). Takes effect in the shop and in matches immediately.",
+    request: z.object({ item: shopItemSchema }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const data = JSON.stringify(args.item);
+      const existing = await db
+        .select()
+        .from(schema.itemOverrides)
+        .where(eq(schema.itemOverrides.itemId, args.item.id))
+        .limit(1);
+      if (existing[0]) {
+        await db
+          .update(schema.itemOverrides)
+          .set({ data, removed: 0, updatedAt: new Date() })
+          .where(eq(schema.itemOverrides.itemId, args.item.id));
+      } else {
+        await db
+          .insert(schema.itemOverrides)
+          .values({ itemId: args.item.id, data, removed: 0 });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminRemoveItem: defineAction({
+    description:
+      "Admin: removes an item from the shop (players who already own it keep it in their inventory).",
+    request: z.object({ itemId: z.string().min(1).max(60) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.itemOverrides)
+        .where(eq(schema.itemOverrides.itemId, args.itemId))
+        .limit(1);
+      if (existing[0]) {
+        await db
+          .update(schema.itemOverrides)
+          .set({ data: null, removed: 1, updatedAt: new Date() })
+          .where(eq(schema.itemOverrides.itemId, args.itemId));
+      } else {
+        await db
+          .insert(schema.itemOverrides)
+          .values({ itemId: args.itemId, data: null, removed: 1 });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminListProfiles: defineAction({
+    description: "Admin: lists every player profile with wallet, level and career stats for the admin panel.",
+    request: z.object({}),
+    response: z.object({ profiles: z.array(profileShape) }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.profiles)
+        .orderBy(desc(schema.profiles.id))
+        .limit(100);
+      const profiles = [];
+      for (const r of rows) profiles.push(await toProfile(ctx, r));
+      return { profiles };
+    },
+  }),
+
+  adminSetWallet: defineAction({
+    description: "Admin: sets a profile's virtual coin and/or gem balance to exact values.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      coins: z.number().int().min(0).max(999999999).optional(),
+      gems: z.number().int().min(0).max(999999999).optional(),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const coins = args.coins ?? profile.coins;
+      const gems = args.gems ?? profile.gems;
+      await db
+        .update(schema.profiles)
+        .set({ coins, gems })
+        .where(eq(schema.profiles.id, profile.id));
+      if (coins !== profile.coins) {
+        await addLedger(
+          ctx,
+          profile.id,
+          coins - profile.coins,
+          "Ajuste do Painel Admin (moedas)",
+          coins,
+        );
+      }
+      ctx.invalidateQueries();
+      return { coins, gems };
+    },
+  }),
+
+  adminAdjustWallet: defineAction({
+    description: "Admin: adds or removes virtual coins and/or gems on a profile (balance never goes below zero).",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      coinsDelta: z.number().int().min(-999999999).max(999999999),
+      gemsDelta: z.number().int().min(-999999999).max(999999999),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const coins = Math.max(0, profile.coins + args.coinsDelta);
+      const gems = Math.max(0, profile.gems + args.gemsDelta);
+      await db
+        .update(schema.profiles)
+        .set({ coins, gems })
+        .where(eq(schema.profiles.id, profile.id));
+      if (coins !== profile.coins) {
+        await addLedger(
+          ctx,
+          profile.id,
+          coins - profile.coins,
+          "Ajuste do Painel Admin (moedas)",
+          coins,
+        );
+      }
+      ctx.invalidateQueries();
+      return { coins, gems };
+    },
+  }),
+
+  adminUpdateProfile: defineAction({
+    description: "Admin: edits a profile's name, level, XP and career stats (wins, losses, matches, balls potted).",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      name: z.string().trim().min(2).max(18).optional(),
+      level: z.number().int().min(1).max(999).optional(),
+      xp: z.number().int().min(0).max(999999999).optional(),
+      wins: z.number().int().min(0).max(999999999).optional(),
+      losses: z.number().int().min(0).max(999999999).optional(),
+      matches: z.number().int().min(0).max(999999999).optional(),
+      ballsPotted: z.number().int().min(0).max(999999999).optional(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const patch: Partial<ProfileRow> = {};
+      if (args.name !== undefined) patch.name = args.name;
+      if (args.level !== undefined) patch.level = args.level;
+      if (args.xp !== undefined) patch.xp = args.xp;
+      if (args.wins !== undefined) patch.wins = args.wins;
+      if (args.losses !== undefined) patch.losses = args.losses;
+      if (args.matches !== undefined) patch.matches = args.matches;
+      if (args.ballsPotted !== undefined) patch.ballsPotted = args.ballsPotted;
+      if (Object.keys(patch).length > 0) {
+        await db
+          .update(schema.profiles)
+          .set(patch)
+          .where(eq(schema.profiles.id, profile.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminGrantItem: defineAction({
+    description: "Admin: gives a shop item to a profile's inventory for free.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      itemId: z.string().min(1).max(60),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const def = await resolveItemDef(ctx, args.itemId);
+      if (!def) throw new Error("Item desconhecido ou removido da loja.");
+      const owned = await db
+        .select()
+        .from(schema.inventory)
+        .where(
+          and(
+            eq(schema.inventory.profileId, profile.id),
+            eq(schema.inventory.itemId, args.itemId),
+          ),
+        )
+        .limit(1);
+      if (!owned[0]) {
+        await db
+          .insert(schema.inventory)
+          .values({ profileId: profile.id, itemId: args.itemId });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminRevokeItem: defineAction({
+    description: "Admin: takes an item out of a profile's inventory; if it was equipped, the starter item of that slot is equipped instead.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      itemId: z.string().min(1).max(60),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      await db
+        .delete(schema.inventory)
+        .where(
+          and(
+            eq(schema.inventory.profileId, profile.id),
+            eq(schema.inventory.itemId, args.itemId),
+          ),
+        );
+      const patch: Partial<ProfileRow> = {};
+      if (profile.equippedCue === args.itemId) patch.equippedCue = "cue-classic";
+      if (profile.equippedTable === args.itemId) patch.equippedTable = "table-blue";
+      if (profile.equippedEffect === args.itemId) patch.equippedEffect = "fx-none";
+      if (profile.equippedFrame === args.itemId) patch.equippedFrame = "frame-none";
+      if (profile.avatar === args.itemId.replace("avatar-", "") && args.itemId.startsWith("avatar-")) {
+        patch.avatar = "astro";
+      }
+      if (Object.keys(patch).length > 0) {
+        await db
+          .update(schema.profiles)
+          .set(patch)
+          .where(eq(schema.profiles.id, profile.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminResetProfile: defineAction({
+    description: "Admin: resets a profile to a fresh start — level 1, zeroed stats, starting coins, starter items only, missions and achievements cleared.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const startingCoins = await getSetting(ctx, "startingCoins");
+      await db
+        .update(schema.profiles)
+        .set({
+          level: 1,
+          xp: 0,
+          coins: startingCoins,
+          gems: 0,
+          adViews: 0,
+          trialCueUntil: 0,
+          wins: 0,
+          losses: 0,
+          matches: 0,
+          ballsPotted: 0,
+          lastDaily: "",
+          equippedCue: "cue-classic",
+          equippedTable: "table-blue",
+          equippedEffect: "fx-none",
+          equippedFrame: "frame-none",
+        })
+        .where(eq(schema.profiles.id, profile.id));
+      await db
+        .delete(schema.inventory)
+        .where(eq(schema.inventory.profileId, profile.id));
+      for (const itemId of STARTER_ITEMS) {
+        await db.insert(schema.inventory).values({ profileId: profile.id, itemId });
+      }
+      await db
+        .delete(schema.missionProgress)
+        .where(eq(schema.missionProgress.profileId, profile.id));
+      await db
+        .delete(schema.achievements)
+        .where(eq(schema.achievements.profileId, profile.id));
+      await db
+        .delete(schema.adClaims)
+        .where(eq(schema.adClaims.profileId, profile.id));
+      // Rank Global: a fresh start also leaves the season boards,
+      // the medal case and any temporary prize items behind
+      await db
+        .delete(schema.seasonStats)
+        .where(eq(schema.seasonStats.profileId, profile.id));
+      await db
+        .delete(schema.seasonRewards)
+        .where(eq(schema.seasonRewards.profileId, profile.id));
+      await db
+        .delete(schema.tempItems)
+        .where(eq(schema.tempItems.profileId, profile.id));
+      await db
+        .delete(schema.rouletteState)
+        .where(eq(schema.rouletteState.profileId, profile.id));
+      await addLedger(ctx, profile.id, 0, "Perfil reiniciado pelo Painel Admin", startingCoins);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminDeleteProfile: defineAction({
+    description: "Admin: permanently deletes a player profile and all of its game data.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      await db.delete(schema.inventory).where(eq(schema.inventory.profileId, profile.id));
+      await db.delete(schema.ledger).where(eq(schema.ledger.profileId, profile.id));
+      await db
+        .delete(schema.missionProgress)
+        .where(eq(schema.missionProgress.profileId, profile.id));
+      await db
+        .delete(schema.achievements)
+        .where(eq(schema.achievements.profileId, profile.id));
+      await db.delete(schema.adClaims).where(eq(schema.adClaims.profileId, profile.id));
+      await db.delete(schema.tournaments).where(eq(schema.tournaments.profileId, profile.id));
+      await db.delete(schema.seasonStats).where(eq(schema.seasonStats.profileId, profile.id));
+      await db.delete(schema.seasonRewards).where(eq(schema.seasonRewards.profileId, profile.id));
+      await db.delete(schema.tempItems).where(eq(schema.tempItems.profileId, profile.id));
+      await db.delete(schema.rouletteState).where(eq(schema.rouletteState.profileId, profile.id));
+      await db.delete(schema.profiles).where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminGetSettings: defineAction({
+    description: "Admin: returns the editable game economy settings (starting coins, daily reward, win reward, gems per level, Elite Pass price in gems and in BRL centavos) plus the owner's links (the Elite Pass payment link and the Assistir e Ganhar advertiser link), the AdMob IDs of the Assistir e Ganhar rewarded block (its own unit ID, separate from the roulette block; the App ID is the app's shared one) and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — never the API key).",
+    request: z.object({}),
+    response: z.object({
+      startingCoins: z.number(),
+      dailyReward: z.number(),
+      winCoins: z.number(),
+      levelUpGems: z.number(),
+      elitePassGems: z.number(),
+      elitePassBrl: z.number(),
+      elitePassPayLink: z.string(),
+      adLink: z.string(),
+      admobAppId: z.string(),
+      admobWatchUnitId: z.string(),
+      admobWatchName: z.string(),
+      infinitePayHandle: z.string(),
+      infinitePayWebhookUrl: z.string(),
+      infinitePayRedirectUrl: z.string(),
+      passConfig: passConfigSchema,
+    }),
+    async handler(ctx) {
+      const ip = await getInfinitePayConfig(ctx);
+      return {
+        ...(await getAllSettings(ctx)),
+        elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
+        adLink: await getLinkSetting(ctx, "adLink"),
+        ...(await getWatchAdmob(ctx)),
+        infinitePayHandle: ip.handle,
+        infinitePayWebhookUrl: ip.webhookUrl,
+        infinitePayRedirectUrl: ip.redirectUrl,
+        passConfig: await getPassConfig(ctx),
+      };
+    },
+  }),
+
+  adminUpdateSettings: defineAction({
+    description: "Admin: saves game economy settings, the owner's links (Elite Pass payment link, Assistir e Ganhar advertiser link), the AdMob unit ID/name of the Assistir e Ganhar rewarded block and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — the API key itself lives only in the hosting environment and is never saved here); they apply to new profiles, the daily reward and match rewards right away.",
+    request: z.object({
+      startingCoins: z.number().int().min(0).max(1000000).optional(),
+      dailyReward: z.number().int().min(0).max(1000000).optional(),
+      winCoins: z.number().int().min(0).max(1000000).optional(),
+      levelUpGems: z.number().int().min(0).max(10000).optional(),
+      elitePassGems: z.number().int().min(0).max(100000).optional(),
+      elitePassBrl: z.number().int().min(0).max(100000000).optional(),
+      elitePassPayLink: z.string().max(500).optional(),
+      adLink: z.string().max(500).optional(),
+      admobWatchUnitId: admobUnitIdSchema.max(64).optional(),
+      admobWatchName: z.string().min(1).max(80).optional(),
+      infinitePayHandle: z
+        .string()
+        .max(80)
+        .regex(/^[a-z0-9-]*$/, "A InfiniteTag usa só letras minúsculas, números e hífens.")
+        .optional(),
+      infinitePayWebhookUrl: z.string().max(500).optional(),
+      infinitePayRedirectUrl: z.string().max(500).optional(),
+    }),
+    response: z.object({
+      startingCoins: z.number(),
+      dailyReward: z.number(),
+      winCoins: z.number(),
+      levelUpGems: z.number(),
+      elitePassGems: z.number(),
+      elitePassBrl: z.number(),
+      elitePassPayLink: z.string(),
+      adLink: z.string(),
+      admobAppId: z.string(),
+      admobWatchUnitId: z.string(),
+      admobWatchName: z.string(),
+      infinitePayHandle: z.string(),
+      infinitePayWebhookUrl: z.string(),
+      infinitePayRedirectUrl: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const entries: Array<[string, number | undefined]> = [
+        ["startingCoins", args.startingCoins],
+        ["dailyReward", args.dailyReward],
+        ["winCoins", args.winCoins],
+        ["levelUpGems", args.levelUpGems],
+        ["elitePassGems", args.elitePassGems],
+        ["elitePassBrl", args.elitePassBrl],
+      ];
+      for (const [key, value] of entries) {
+        if (value === undefined) continue;
+        const existing = await db
+          .select()
+          .from(schema.gameSettings)
+          .where(eq(schema.gameSettings.key, key))
+          .limit(1);
+        if (existing[0]) {
+          await db
+            .update(schema.gameSettings)
+            .set({ value: String(value) })
+            .where(eq(schema.gameSettings.key, key));
+        } else {
+          await db.insert(schema.gameSettings).values({ key, value: String(value) });
+        }
+      }
+      if (args.elitePassPayLink !== undefined) {
+        assertHttpLink(args.elitePassPayLink, "link de pagamento do Passe de Elite");
+        await setTextSetting(ctx, "elitePassPayLink", args.elitePassPayLink.trim());
+      }
+      if (args.adLink !== undefined) {
+        assertHttpLink(args.adLink, "link dos anúncios");
+        await setTextSetting(ctx, "adLink", args.adLink.trim());
+      }
+      if (args.admobWatchUnitId !== undefined) {
+        await setTextSetting(ctx, "admobWatchUnitId", args.admobWatchUnitId.trim());
+      }
+      if (args.admobWatchName !== undefined) {
+        await setTextSetting(ctx, "admobWatchName", args.admobWatchName.trim());
+      }
+      if (args.infinitePayHandle !== undefined) {
+        await setTextSetting(ctx, "infinitePayHandle", args.infinitePayHandle.trim());
+      }
+      if (args.infinitePayWebhookUrl !== undefined) {
+        assertHttpLink(args.infinitePayWebhookUrl, "URL do webhook da InfinitePay");
+        await setTextSetting(ctx, "infinitePayWebhookUrl", args.infinitePayWebhookUrl.trim());
+      }
+      if (args.infinitePayRedirectUrl !== undefined) {
+        assertHttpLink(args.infinitePayRedirectUrl, "URL de retorno da InfinitePay");
+        await setTextSetting(ctx, "infinitePayRedirectUrl", args.infinitePayRedirectUrl.trim());
+      }
+      ctx.invalidateQueries();
+      const ip = await getInfinitePayConfig(ctx);
+      return {
+        ...(await getAllSettings(ctx)),
+        elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
+        adLink: await getLinkSetting(ctx, "adLink"),
+        ...(await getWatchAdmob(ctx)),
+        infinitePayHandle: ip.handle,
+        infinitePayWebhookUrl: ip.webhookUrl,
+        infinitePayRedirectUrl: ip.redirectUrl,
+      };
+    },
+  }),
+
+  // ------------------------------------------------- admin: recarga (R$) --
+  adminGetRechargePacks: defineAction({
+    description:
+      "Admin: returns the real-money recharge packs currently on sale (BRL prices in centavos), as edited in the Painel Admin or the built-in defaults.",
+    request: z.object({}),
+    response: z.object({ packs: z.array(rechargePackSchema) }),
+    async handler(ctx) {
+      return { packs: await getRechargePacks(ctx) };
+    },
+  }),
+
+  adminSaveRechargePacks: defineAction({
+    description:
+      "Admin: replaces the real-money recharge packs on sale; the new prices apply in the Área de Recarga immediately.",
+    request: z.object({ packs: z.array(rechargePackSchema).min(1).max(24) }),
+    response: z.object({ packs: z.array(rechargePackSchema) }),
+    async handler(ctx, args) {
+      const ids = new Set(args.packs.map((p) => p.id));
+      if (ids.size !== args.packs.length) {
+        throw new Error("Dois pacotes com o mesmo id — corrija antes de salvar.");
+      }
+      for (const p of args.packs) {
+        if (p.payLink) assertHttpLink(p.payLink, `link de pagamento do pacote ${p.id}`);
+      }
+      await setTextSetting(ctx, "rechargePacks", JSON.stringify(args.packs));
+      ctx.invalidateQueries();
+      return { packs: await getRechargePacks(ctx) };
+    },
+  }),
+
+  // Versão 2.41: the owner's own InfinitePay payment links, sent by him in
+  // chat on 2026-12-07 — one per BRL pack and one for the Elite Pass.
+  // They are the exact same values the Painel Admin (Recarga tab) saves:
+  // each pack's payLink plus the "elitePassPayLink" setting. Prices and
+  // amounts are NOT touched here — only the links are (re)written.
+  applyOwnerPaymentLinks: defineAction({
+    description:
+      "Applies the owner's InfinitePay payment links to the recharge packs and the Elite Pass (the same values the Painel Admin Recarga tab edits), without changing any price or amount.",
+    request: z.object({}),
+    response: z.object({
+      packs: z.array(rechargePackSchema),
+      elitePassPayLink: z.string(),
+    }),
+    async handler(ctx) {
+      const linksByPackId: Record<string, string> = {
+        "brl-gemas-60":
+          "https://link.infinitepay.io/tiago-guilherme-467/VC0yLTItUg-ILfqtUGPox-2,90",
+        "brl-gemas-320":
+          "https://link.infinitepay.io/tiago-guilherme-467/VC1DLTItUg-2iabu25Ujz-19,90",
+        "brl-gemas-800":
+          "https://link.infinitepay.io/tiago-guilherme-467/VC1DLTItUg-j7qFlOjTYE-39,90",
+        "brl-gemas-2200":
+          "https://link.infinitepay.io/tiago-guilherme-467/VC1DLTItUg-IyP7iM4aVM-69,90",
+        "brl-moedas-12000":
+          "https://link.infinitepay.io/tiago-guilherme-467/VC05LTItUg-ipeJKKfnVH-9,90",
+        "brl-moedas-70000":
+          "https://link.infinitepay.io/tiago-guilherme-467/VC1DLTItUg-i69D1W4qNT-29,90",
+      };
+      const eliteLink =
+        "https://link.infinitepay.io/tiago-guilherme-467/VC1DLTItUg-r4cLs4uiZK-24,90";
+      const packs = await getRechargePacks(ctx);
+      const next = packs.map((p) => {
+        const link = linksByPackId[p.id];
+        return link ? { ...p, payLink: link } : p;
+      });
+      for (const p of next) {
+        if (p.payLink) assertHttpLink(p.payLink, `link de pagamento do pacote ${p.id}`);
+      }
+      assertHttpLink(eliteLink, "link de pagamento do Passe de Elite");
+      await setTextSetting(ctx, "rechargePacks", JSON.stringify(next));
+      await setTextSetting(ctx, "elitePassPayLink", eliteLink);
+      ctx.invalidateQueries();
+      return {
+        packs: await getRechargePacks(ctx),
+        elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
+      };
+    },
+  }),
+
+  adminListOrders: defineAction({
+    description:
+      "Admin: lists the most recent real-money recharge orders with player name, amount in BRL centavos, payment status and whether the order runs on the automatic InfinitePay checkout (autoCheckout) or on a manual payment link.",
+    request: z.object({}),
+    response: z.object({
+      orders: z.array(
+        z.object({
+          id: z.number(),
+          profileId: z.number(),
+          profileName: z.string(),
+          kind: z.string(),
+          title: z.string(),
+          amountCents: z.number(),
+          gems: z.number(),
+          coins: z.number(),
+          status: z.string(),
+          autoCheckout: z.boolean(),
+          captureMethod: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.purchaseOrders)
+        .orderBy(desc(schema.purchaseOrders.id))
+        .limit(60);
+      const out = [];
+      for (const o of rows) {
+        const prof = await db
+          .select()
+          .from(schema.profiles)
+          .where(eq(schema.profiles.id, o.profileId))
+          .limit(1);
+        out.push({
+          id: o.id,
+          profileId: o.profileId,
+          profileName: prof[0]?.name ?? `Perfil ${o.profileId}`,
+          kind: o.kind,
+          title: o.title,
+          amountCents: o.amountCents,
+          gems: o.gems,
+          coins: o.coins,
+          status: o.status,
+          autoCheckout: o.orderNsu.length > 0,
+          captureMethod: o.captureMethod,
+          createdAt: o.createdAt.getTime(),
+        });
+      }
+      return { orders: out };
+    },
+  }),
+
+  adminConfirmOrder: defineAction({
+    description:
+      "Admin: marks a recharge order as paid and credits what it bought (diamantes, moedas or the Elite Pass). Manual fallback — with the InfinitePay API connected, paid orders credit automatically via payment_check and this stays as the owner's override for manual-link orders.",
+    request: z.object({ orderId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.purchaseOrders)
+        .where(eq(schema.purchaseOrders.id, args.orderId))
+        .limit(1);
+      const order = rows[0];
+      if (!order) throw new Error("Pedido não encontrado.");
+      if (order.status === "pago") throw new Error("Este pedido já foi confirmado e creditado.");
+      if (order.status === "cancelado") throw new Error("Este pedido está cancelado.");
+      // Same atomic claim + credit the automatic InfinitePay path uses:
+      // only the single call that flips aguardando_pagamento → pago may
+      // credit, so a double tap (or two admin devices, or a manual
+      // confirm racing the automatic one) never credits an order twice.
+      await creditPaidOrder(ctx, order);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminCancelOrder: defineAction({
+    description: "Admin: cancels a recharge order that is still awaiting payment (nothing was credited).",
+    request: z.object({ orderId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.purchaseOrders)
+        .where(eq(schema.purchaseOrders.id, args.orderId))
+        .limit(1);
+      const order = rows[0];
+      if (!order) throw new Error("Pedido não encontrado.");
+      if (order.status !== "aguardando_pagamento") {
+        throw new Error("Só pedidos aguardando pagamento podem ser cancelados.");
+      }
+      const cancelled = await db
+        .update(schema.purchaseOrders)
+        .set({ status: "cancelado" })
+        .where(
+          and(
+            eq(schema.purchaseOrders.id, order.id),
+            eq(schema.purchaseOrders.status, "aguardando_pagamento"),
+          ),
+        )
+        .returning({ id: schema.purchaseOrders.id });
+      if (cancelled.length === 0) throw new Error("Este pedido já foi confirmado ou cancelado.");
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminGetRoulette: defineAction({
+    description:
+      "Admin: returns the Roleta de Prêmios configuration — the prize table (kind, amount, chance percentage and color per segment), the roulette advertiser link and the AdMob IDs (App ID and the 'Roleta Premiada' rewarded unit ID) — for editing in the Painel Admin.",
+    request: z.object({}),
+    response: rouletteConfigSchema,
+    async handler(ctx): Promise<RouletteConfig> {
+      return getRouletteConfig(ctx);
+    },
+  }),
+
+  adminUpdateRoulette: defineAction({
+    description:
+      "Admin: saves the Roleta de Prêmios configuration — every prize's kind, amount, chance percentage and color, the roulette advertiser link and the AdMob IDs (App ID and rewarded unit ID for the 'Roleta Premiada' block). Applies instantly to the wheel, the draw and the ads. Prize ids must be unique and at least one chance must be above zero.",
+    request: rouletteConfigSchema,
+    response: rouletteConfigSchema,
+    async handler(ctx, args): Promise<RouletteConfig> {
+      const ids = new Set(args.prizes.map((p) => p.id));
+      if (ids.size !== args.prizes.length) {
+        throw new Error("Cada prêmio da roleta precisa de um id diferente.");
+      }
+      if (!args.prizes.some((p) => p.chance > 0)) {
+        throw new Error("Pelo menos um prêmio precisa ter chance maior que zero.");
+      }
+      if (args.adLink.trim()) assertHttpLink(args.adLink, "link dos anúncios da roleta");
+      const config: RouletteConfig = {
+        prizes: args.prizes as RoulettePrize[],
+        adLink: args.adLink.trim(),
+        admobAppId: args.admobAppId?.trim() || ADMOB_APP_ID,
+        admobRewardedUnitId: args.admobRewardedUnitId?.trim() || ADMOB_REWARDED_UNIT_ID,
+        admobRewardedName: args.admobRewardedName?.trim() || ADMOB_REWARDED_NAME,
+      };
+      await setTextSetting(ctx, "rouletteConfig", JSON.stringify(config));
+      ctx.invalidateQueries();
+      return config;
+    },
+  }),
+
+  adminAntiXitSimulations: defineAction({
+    description:
+      "Admin: runs the GG AntiXit invasion simulation battery — synthetic cheat payloads (impossible ball counts, out-of-range shot parameters, rate-limit probes, risk-signal scoring) judged by the pure AntiXit rules. Read-only: nothing is recorded, paid or blocked in real data.",
+    request: z.object({}),
+    response: z.object({
+      passed: z.number(),
+      total: z.number(),
+      results: z.array(
+        z.object({
+          name: z.string(),
+          expected: z.string(),
+          blocked: z.boolean(),
+          ok: z.boolean(),
+          detail: z.string(),
+        }),
+      ),
+    }),
+    async handler() {
+      // Each case feeds a synthetic attack (or an honest control) to
+      // the SAME pure rules the live guards call, and checks the
+      // verdict matches the expected behaviour. No database writes:
+      // the battery proves the rules still bite after any refactor.
+      const now = Date.now();
+      const cases: Array<{
+        name: string;
+        expected: string;
+        run: () => { blocked: boolean; detail: string };
+      }> = [
+        {
+          name: "9 Ball com 15 bolas encaçapadas",
+          expected: "bloquear",
+          run: () => {
+            const v = validateMatchRequest({ mode: "9ball", ballsPotted: 15, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "8 Ball com 16 bolas encaçapadas",
+          expected: "bloquear",
+          run: () => {
+            const v = validateMatchRequest({ mode: "8ball", ballsPotted: 16, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Partida honesta de 8 Ball (7 bolas, vitória)",
+          expected: "liberar",
+          run: () => {
+            const v = validateMatchRequest({ mode: "8ball", ballsPotted: 7, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.ok ? "payload plausível" : v.reasons.join(", ") };
+          },
+        },
+        {
+          name: "Tacada com força 1.5 (acima do máximo do motor)",
+          expected: "bloquear",
+          run: () => {
+            const v = evaluateShot({ angle: 1.2, power: 1.5, spinX: 0, spinY: 0 });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Tacada com efeito 3.0 (acima de qualquer habilidade)",
+          expected: "bloquear",
+          run: () => {
+            const v = evaluateShot({ angle: 1.2, power: 0.5, spinX: 3, spinY: 0 });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Tacada com ângulo negativo",
+          expected: "bloquear",
+          run: () => {
+            const v = evaluateShot({ angle: -0.5, power: 0.5, spinX: 0, spinY: 0 });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Tacada honesta (força 0.8, efeito moderado)",
+          expected: "liberar",
+          run: () => {
+            const v = evaluateShot({ angle: 2.4, power: 0.8, spinX: 0.4, spinY: -0.6 });
+            return { blocked: !v.ok, detail: v.ok ? "parâmetros dentro do motor" : v.reasons.join(", ") };
+          },
+        },
+        {
+          name: "Segunda partida 5s depois da anterior (mínimo 20s)",
+          expected: "bloquear",
+          run: () => {
+            const limited = isRateLimited(now - 5_000, now, ANTIXIT_LIMITS.matchMinIntervalMs);
+            return { blocked: limited, detail: limited ? "intervalo mínimo não cumprido" : "intervalo aceito" };
+          },
+        },
+        {
+          name: "Anúncio 1s depois do anterior (mínimo 5s)",
+          expected: "bloquear",
+          run: () => {
+            const limited = isRateLimited(now - 1_000, now, ANTIXIT_LIMITS.adMinIntervalMs);
+            return { blocked: limited, detail: limited ? "intervalo mínimo não cumprido" : "intervalo aceito" };
+          },
+        },
+        {
+          name: "Sinais combinados de fraude (payload + recompensa repetida)",
+          expected: "risco alto",
+          run: () => {
+            const r = scoreSignals(["invalid_payload", "impossible_ball_count", "repeated_reward"]);
+            return {
+              blocked: r.level === "high",
+              detail: `risco ${r.score}/100 · ${r.level} · ${r.action}`,
+            };
+          },
+        },
+      ];
+      const results = cases.map((c) => {
+        const r = c.run();
+        const expectBlocked = c.expected !== "liberar";
+        return {
+          name: c.name,
+          expected: c.expected,
+          blocked: r.blocked,
+          ok: r.blocked === expectBlocked,
+          detail: r.detail,
+        };
+      });
+      return {
+        passed: results.filter((r) => r.ok).length,
+        total: results.length,
+        results,
+      };
+    },
+  }),
+
+  adminSecurityEvents: defineAction({
+    description:
+      "Admin: returns the GG AntiXit V2 security log — every blocked cheat attempt (scripted match farming, concurrent record replay, ad spam, replayed tournament bonuses, fake champion claims) with its risk score, newest first.",
+    request: z.object({}),
+    response: z.object({
+      total: z.number(),
+      events: z.array(
+        z.object({
+          id: z.number(),
+          profileId: z.number().nullable(),
+          profileName: z.string(),
+          kind: z.string(),
+          detail: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const all = await db.select().from(schema.securityEvents);
+      const rows = await db
+        .select()
+        .from(schema.securityEvents)
+        .orderBy(desc(schema.securityEvents.id))
+        .limit(60);
+      const events = [];
+      for (const r of rows) {
+        let profileName = "—";
+        if (r.profileId !== null) {
+          const p = await db
+            .select()
+            .from(schema.profiles)
+            .where(eq(schema.profiles.id, r.profileId))
+            .limit(1);
+          profileName = p[0]?.name ?? `Perfil ${r.profileId} (removido)`;
+        }
+        events.push({
+          id: r.id,
+          profileId: r.profileId,
+          profileName,
+          kind: r.kind,
+          detail: r.detail,
+          createdAt: r.createdAt.toISOString(),
+        });
+      }
+      return { total: all.length, events };
+    },
+  }),
+
+  // ------------------------------------------------------------ supabase --
+  // Versão 2.39: the owner's Supabase project is configured (URL +
+  // publishable key in server/src/supabase.ts) and its Postgres schema is
+  // prepared (supabase/migrations). This action is the Admin panel's live
+  // status: it pings the project with the publishable key and reports
+  // whether the hosting environment already carries DATABASE_URL. The
+  // connection string itself is never returned — only whether it exists.
+  getSupabaseStatus: defineAction({
+    description:
+      "Admin: live Supabase integration status — project URL and publishable key, Auth/REST health checks against the owner's project, the active database mode (local until the hosting environment provides DATABASE_URL) and the prepared Postgres migration info.",
+    request: z.object({}),
+    response: z.object({
+      mode: z.enum(["local", "supabase"]),
+      supabaseUrl: z.string(),
+      publishableKey: z.string(),
+      authOk: z.boolean(),
+      authStatus: z.number(),
+      restReachable: z.boolean(),
+      restStatus: z.number(),
+      databaseUrlConfigured: z.boolean(),
+      serviceRoleConfigured: z.boolean(),
+      postgresMigrationFile: z.string(),
+      postgresTables: z.number(),
+      checkedAt: z.string(),
+    }),
+    privileged: [Privileged.readDatabaseEnv],
+    async handler(ctx): Promise<{
+      mode: "local" | "supabase";
+      supabaseUrl: string;
+      publishableKey: string;
+      authOk: boolean;
+      authStatus: number;
+      restReachable: boolean;
+      restStatus: number;
+      databaseUrlConfigured: boolean;
+      serviceRoleConfigured: boolean;
+      postgresMigrationFile: string;
+      postgresTables: number;
+      checkedAt: string;
+    }> {
+      const health = await checkSupabaseHealth();
+      // Booleans only: whether the hosting environment carries the
+      // variables — the connection string itself never leaves the host.
+      const env = await ctx.executePrivileged(Privileged.readDatabaseEnv, {});
+      return {
+        mode: env.databaseUrlConfigured ? "supabase" : "local",
+        supabaseUrl: SUPABASE_URL,
+        publishableKey: SUPABASE_PUBLISHABLE_KEY,
+        authOk: health.authOk,
+        authStatus: health.authStatus,
+        restReachable: health.restReachable,
+        restStatus: health.restStatus,
+        databaseUrlConfigured: env.databaseUrlConfigured,
+        serviceRoleConfigured: env.serviceRoleConfigured,
+        postgresMigrationFile: POSTGRES_MIGRATION_FILE,
+        postgresTables: POSTGRES_TABLE_COUNT,
+        checkedAt: new Date().toISOString(),
+      };
+    },
+  }),
+} satisfies ActionsModule;
