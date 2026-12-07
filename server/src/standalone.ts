@@ -145,7 +145,7 @@ if (databaseUrlConfigured) {
     await applyPgMigrations(pg.pool, ROOT);
     const tables = await countPgGameTables(pg.pool);
     console.log(
-      `[gg-bilhar] Postgres ligado via ${pg.via === "pooler" ? "Session Pooler (Supavisor)" : "conexão direta (IPv4)"}: ${tables}/21 tabelas do jogo no banco`,
+      `[gg-bilhar] Postgres ligado via ${pg.via === "pooler" ? `Session Pooler (Supavisor) em ${pg.viaHost ?? "?"}` : "conexão direta (IPv4)"}: ${tables}/21 tabelas do jogo no banco`,
     );
     if (tables < 21) {
       throw new Error(

@@ -40,9 +40,18 @@ services:
         sync: false
       # Host do Session Pooler do Supabase (Supavisor), usado como
       # fallback automático se a conexão direta (DATABASE_URL) falhar
-      # no Render — ver server/src/pg.ts (buildPoolerUrl). Opcional:
-      # o padrão já é o da região do projeto (us-west-2). Não é secreto.
+      # no Render — ver server/src/pg.ts (buildPoolerCandidates). Opcional:
+      # sem ele o servidor tenta sozinho os hosts candidatos (aws-0 e
+      # aws-1 × regiões candidatas). Só fixe aqui se souber o host
+      # exato (Connect → Session pooler no painel do Supabase). Não é
+      # secreto.
       - key: SUPABASE_POOLER_HOST
+        sync: false
+      # String COMPLETA do Session Pooler do Supabase (Connect →
+      # Session pooler no painel, com a senha do banco). SECRETA.
+      # Opcional: só preencha se nenhum candidato automático conectar
+      # — com ela o servidor usa essa string direto como fallback.
+      - key: SUPABASE_POOLER_URL
         sync: false
       # Chave da API de Checkout da InfinitePay (começa com inchk_).
       # SECRETA, só do servidor. Sem ela a Recarga usa os links manuais
