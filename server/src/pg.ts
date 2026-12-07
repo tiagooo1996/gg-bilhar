@@ -11,6 +11,17 @@
 //   rejectUnauthorized: false — o mesmo que a maioria dos clientes
 //   Node faz com o Supabase. Só desliga o SSL quando a própria URL
 //   traz sslmode=disable (banco local de teste, sem TLS).
+// - Fallback automático para o Session Pooler (Supavisor): se a
+//   conexão direta falhar (o Render recusou o IPv6 em 2026-12-07 e
+//   o deploy da correção IPv4 também falhou), o servidor tenta o
+//   pooler — host aws-0-us-west-2.pooler.supabase.com, porta 6543,
+//   usuário postgres.<ref> — com a MESMA senha da DATABASE_URL, sem
+//   o dono precisar mexer em nada no Supabase/Render. O ref é
+//   derivado do host direto (db.<ref>.supabase.co); a região padrão
+//   é us-west-2 (a do projeto dele) e o host do pooler pode ser
+//   trocado por SUPABASE_POOLER_HOST. O log de boot diz qual caminho
+//   funcionou e, se ambos falharem, o código exato de cada tentativa
+//   (ECONNREFUSED, 28P01, timeout...) — sem senha nem string.
 // - IPv4 forçado (resolveDatabaseUrlToIPv4): o DNS do Render devolve
 //   o host db.<ref>.supabase.co com endereço IPv6 primeiro e o `pg`
 //   conecta nesse único endereço — que o Supabase recusa
@@ -18,8 +29,8 @@
 //   Por isso o host da string é resolvido para IPv4 (family 4) e a
 //   string é reescrita com o IP literal antes de abrir o pool. O
 //   hostname original vai como SNI (ssl.servername) para o TLS
-//   continuar identificando o servidor certo — importante se a string
-//   for a do pooler (Supavisor) no futuro. Se a resolução IPv4
+//   continuar identificando o servidor certo — importante também
+//   para a string do pooler (Supavisor), cujo host vira SNI. Se a resolução IPv4
 //   falhar, a string original é usada como antes (o comportamento
 //   antigo é o fallback, nunca um erro novo).
 // - Pool pequeno (máx. 5 conexões): o plano free do Render tem 512 MB
@@ -63,6 +74,84 @@ const PG_MIGRATION_FILES = [
 export interface PgConnection {
   pool: Pool;
   db: PgDb;
+  /** Qual caminho de conexão funcionou: direta (IPv4) ou pooler. */
+  via: "direto-ipv4" | "pooler";
+}
+
+/** Código de erro curto de um erro do `pg`/rede (ex.:
+ * ECONNREFUSED, 28P01, ETIMEDOUT, ENOTFOUND). Vai para o log e para
+ * a mensagem final — nunca inclui a string de conexão nem a senha. */
+function errorCode(e: unknown): string {
+  if (e && typeof e === "object" && "code" in e) {
+    const code = (e as { code: unknown }).code;
+    if (typeof code === "string" && code.length > 0) return code;
+  }
+  // Erros de TLS/rede do `pg` às vezes não trazem `.code`: procura o
+  // token conhecido na mensagem (ex.: ECONNREFUSED aparece no texto
+  // do erro de conexão). Sem token, fica "sem-codigo" — honesto.
+  const msg = e instanceof Error ? e.message : String(e);
+  const found = /(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|28P01|3D000|42P01)/.exec(msg);
+  if (found?.[1]) return found[1];
+  return "sem-codigo";
+}
+
+/** Primeira linha da mensagem de erro, sem quebras de linha. */
+function errorLine(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  return msg.split("\n")[0]?.trim() || "erro desconhecido";
+}
+
+/** Tira a senha da DATABASE_URL de um texto (log/mensagem), para
+ * nenhuma senha vazar nem por acidente numa mensagem de erro do
+ * driver. A senha é extraída da própria URL e nunca é logada. */
+function redactPassword(databaseUrl: string, text: string): string {
+  let password = "";
+  try {
+    password = new URL(databaseUrl).password;
+  } catch {
+    return text;
+  }
+  if (!password) return text;
+  let decoded = password;
+  try {
+    decoded = decodeURIComponent(password);
+  } catch {
+    // fica com a forma codificada
+  }
+  let out = text;
+  for (const secret of [password, decoded]) {
+    if (secret) out = out.split(secret).join("***");
+  }
+  return out;
+}
+
+/** Host padrão do Session Pooler (Supavisor) do projeto do Tiago.
+ * Região us-west-2, vista nas configurações do projeto no Supabase
+ * (print de 2026-12-07). Pode ser trocado por SUPABASE_POOLER_HOST. */
+const DEFAULT_POOLER_HOST = "aws-0-us-west-2.pooler.supabase.com";
+
+/** Deriva a URL do Session Pooler a partir da string direta do
+ * Supabase: mesmo ref, mesma senha, mesmo banco; só mudam host
+ * (pooler), porta (6543) e usuário (postgres.<ref>). Devolve null se
+ * a string não for a direta do Supabase (banco local de teste, por
+ * exemplo) — nesse caso não há pooler para tentar. */
+export function buildPoolerUrl(
+  databaseUrl: string,
+): { url: string; ref: string; host: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(databaseUrl);
+  } catch {
+    return null;
+  }
+  const match = /^db\.([a-z0-9]+)\.supabase\.co$/i.exec(parsed.hostname);
+  if (!match?.[1]) return null;
+  const ref = match[1];
+  const host = (process.env.SUPABASE_POOLER_HOST ?? "").trim() || DEFAULT_POOLER_HOST;
+  parsed.hostname = host;
+  parsed.port = "6543";
+  parsed.username = `postgres.${ref}`;
+  return { url: parsed.toString(), ref, host };
 }
 
 /** Resolve o host da DATABASE_URL para IPv4 (family 4) e reescreve a
@@ -116,11 +205,10 @@ export async function resolveDatabaseUrlToIPv4(
   }
 }
 
-/** Abre o pool do Postgres a partir da connection string. Resolve o
- * host para IPv4 antes (ver resolveDatabaseUrlToIPv4) e só depois
- * abre o pool — a primeira query é que prova a conexão (e é o
- * applyPgMigrations que faz isso, na subida). */
-export async function createPgConnection(databaseUrl: string): Promise<PgConnection> {
+/** Abre um pool para uma connection string e prova a conexão com
+ * `select 1`. Se a prova falhar, o pool é fechado e o erro é
+ * relançado — o chamador decide se tenta outro caminho. */
+async function openPool(databaseUrl: string): Promise<{ pool: Pool; db: PgDb }> {
   const sslDisabled = /sslmode=disable/i.test(databaseUrl);
   const { url, originalHost } = await resolveDatabaseUrlToIPv4(databaseUrl);
   const pool = new Pool({
@@ -135,10 +223,77 @@ export async function createPgConnection(databaseUrl: string): Promise<PgConnect
         : { rejectUnauthorized: false },
   });
   pool.on("error", (err) => {
-    console.error("[gg-bilhar] erro no pool do Postgres:", err.message);
+    console.error(
+      "[gg-bilhar] erro no pool do Postgres:",
+      redactPassword(databaseUrl, err.message),
+    );
   });
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query("select 1");
+    } finally {
+      client.release();
+    }
+  } catch (e) {
+    await pool.end().catch(() => {});
+    throw e;
+  }
   const db = drizzle(pool, { schema: pgSchema });
   return { pool, db };
+}
+
+/** Abre o pool do Postgres a partir da connection string, com
+ * fallback automático para o Session Pooler do Supabase:
+ *
+ * 1) Conexão direta (host resolvido para IPv4 antes, ver
+ *    resolveDatabaseUrlToIPv4) — o caminho de sempre.
+ * 2) Se a direta falhar, Session Pooler (Supavisor, porta 6543,
+ *    usuário postgres.<ref>) com a MESMA senha da DATABASE_URL —
+ *    derivado por buildPoolerUrl; só existe quando a string é a
+ *    direta do Supabase. O Render recusou a direta em IPv6 e o
+ *    deploy da correção IPv4 também falhou, então o pooler é a
+ *    segunda chance sem o dono precisar mexer em nada.
+ *
+ * Cada tentativa loga o código exato do erro (sem senha nem string).
+ * Se nada conectar, lança um erro com o motivo de cada tentativa e
+ * o servidor morre no boot (fail-fast, em standalone.ts) em vez de
+ * subir fingindo que o banco está ligado. */
+export async function createPgConnection(databaseUrl: string): Promise<PgConnection> {
+  try {
+    const conn = await openPool(databaseUrl);
+    console.log("[gg-bilhar] Postgres ligado via conexão direta (IPv4 resolvido)");
+    return { ...conn, via: "direto-ipv4" };
+  } catch (e) {
+    const code = errorCode(e);
+    const line = redactPassword(databaseUrl, errorLine(e));
+    console.error(
+      `[gg-bilhar] conexão direta com o Postgres falhou (${code}): ${line} — tentando o Session Pooler do Supabase`,
+    );
+    const pooler = buildPoolerUrl(databaseUrl);
+    if (!pooler) {
+      throw new Error(
+        `não consegui ligar no Postgres: a conexão direta falhou (${code}: ${line}) e a string não é a direta do Supabase, então não há pooler para tentar`,
+      );
+    }
+    try {
+      const conn = await openPool(pooler.url);
+      console.log(
+        `[gg-bilhar] Postgres ligado via Session Pooler (Supavisor) em ${pooler.host} — a conexão direta falhou (${code})`,
+      );
+      return { ...conn, via: "pooler" };
+    } catch (e2) {
+      const code2 = errorCode(e2);
+      const line2 = redactPassword(databaseUrl, errorLine(e2));
+      const senhaErrada = code === "28P01" || code2 === "28P01";
+      throw new Error(
+        `não consegui ligar no Postgres por nenhum caminho — direta falhou (${code}: ${line}); pooler falhou (${code2}: ${line2}). ` +
+          (senhaErrada
+            ? "28P01 é senha errada: gere uma senha nova no Supabase (Settings → Database → Reset database password) e atualize a DATABASE_URL no Render."
+            : "Confira a DATABASE_URL no painel do Render e o status do projeto no Supabase."),
+      );
+    }
+  }
 }
 
 /** Aplica as migrations do Supabase (0001–0004) com um cliente do

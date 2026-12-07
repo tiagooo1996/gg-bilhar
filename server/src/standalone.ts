@@ -42,6 +42,11 @@
 //   os dados vivem no Postgres e sobrevivem a tudo. O host da string
 //   é resolvido para IPv4 antes de conectar (pg.ts), porque o DNS do
 //   Render devolve o host do Supabase em IPv6 e a conexão é recusada.
+//   Se a direta falhar, o servidor tenta sozinho o Session Pooler do
+//   Supabase (Supavisor, porta 6543) com a mesma senha — ver pg.ts
+//   (buildPoolerUrl). O log de boot diz qual dos dois caminhos
+//   funcionou; se nenhum funcionar, o servidor morre com o motivo
+//   exato de cada tentativa em vez de fingir que o banco está ligado.
 //   A string nunca é logada nem devolvida a nenhuma ação: só booleanos
 //   (configurada ou não), no painel Admin e no /healthz.
 // - INFINITE_PAY_API_KEY: chave do Checkout da InfinitePay (v2.42) —
@@ -139,7 +144,9 @@ if (databaseUrlConfigured) {
   try {
     await applyPgMigrations(pg.pool, ROOT);
     const tables = await countPgGameTables(pg.pool);
-    console.log(`[gg-bilhar] Postgres ligado: ${tables}/21 tabelas do jogo no banco`);
+    console.log(
+      `[gg-bilhar] Postgres ligado via ${pg.via === "pooler" ? "Session Pooler (Supavisor)" : "conexão direta (IPv4)"}: ${tables}/21 tabelas do jogo no banco`,
+    );
     if (tables < 21) {
       throw new Error(
         `só ${tables}/21 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0004 no SQL Editor do Supabase`,

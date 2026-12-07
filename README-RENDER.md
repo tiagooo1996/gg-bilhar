@@ -133,6 +133,18 @@ estão aqui: elas só entram como variáveis de ambiente no Render.
      o Postgres. **Atenção:** perfis criados no modo local (SQLite)
      **não** migram sozinhos para o Postgres — o banco novo começa
      vazio e todo mundo se cadastra de novo.
+   - **Fallback automático para o Session Pooler:** se a conexão
+     direta falhar no Render (aconteceu em 2026-12-07: o host direto
+     resolveu para IPv6 e a conexão foi recusada), o servidor tenta
+     sozinho o Session Pooler do Supabase (Supavisor, porta 6543,
+     usuário `postgres.<ref>`) com a mesma senha da `DATABASE_URL` —
+     sem precisar trocar a string no Render. O log de boot diz qual
+     caminho funcionou (`conexão direta (IPv4)` ou `Session Pooler`);
+     se os dois falharem, o log traz o código exato de cada tentativa
+     (ex.: `ECONNREFUSED`, `28P01` = senha errada). O host do pooler
+     pode ser trocado pela variável opcional `SUPABASE_POOLER_HOST`
+     (padrão: `aws-0-us-west-2.pooler.supabase.com`, a região do
+     projeto).
 8. **Coloque a URL no site:** abra o `index.html` desta pasta e troque
    `SUA-URL-PUBLICA-AQUI` pela URL do passo 6, no botão
    "Jogar no navegador".
