@@ -17,6 +17,7 @@
     "@types/three": "^0.187.0",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.88.0",
+    "pg": "^8.13.1",
     "react": "19.2.5",
     "react-dom": "19.2.5",
     "recharts": "2.15.3",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.4.2",
+    "@types/pg": "^8.11.0",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "tailwindcss": "4.1.13",

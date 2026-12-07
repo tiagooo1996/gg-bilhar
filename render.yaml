@@ -30,11 +30,12 @@ services:
     envVars:
       # String de conexão do Postgres do Supabase (Settings → Database →
       # Connection string → URI, com a senha do banco). SECRETA.
-      # ATENÇÃO (v2.42): o servidor standalone DETECTA esta variável e
-      # o Admin mostra o modo "supabase" quando ela existe, mas os
-      # dados continuam no SQLite local — o modo Postgres ainda não
-      # está ligado (ver README-RENDER.md, seção 5). Preencher no
-      # painel do Render; sem ela o jogo roda no modo local.
+      # COM ela, o servidor usa o Postgres de verdade (schema pg-core em
+      # server/src/schema-pg.ts, migrations supabase/migrations/0001–
+      # 0003 aplicadas na subida) e os dados sobrevivem a redeploys.
+      # SEM ela, o jogo roda no SQLite local, que no plano free se
+      # perde a cada redeploy. Preencher no painel do Render; sem ela
+      # o jogo roda no modo local.
       - key: DATABASE_URL
         sync: false
       # Chave da API de Checkout da InfinitePay (começa com inchk_).

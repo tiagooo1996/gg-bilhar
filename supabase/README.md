@@ -51,7 +51,11 @@ O arquivo é idempotente (`IF NOT EXISTS`): rodar de novo não apaga nem
 duplica nada. No fim dele, o **RLS fica ligado em todas as tabelas, sem
 policies** — o servidor (que conecta como dono via `DATABASE_URL`)
 trabalha normalmente, e a chave publicável sozinha não lê nem escreve
-nessas tabelas pela Data API.
+nessas tabelas pela Data API. Depois da `0001`, rode a `0002` e a `0003`
+da mesma pasta, do mesmo jeito. **Atalho:** o servidor standalone
+também aplica as três migrations sozinho na subida quando a
+`DATABASE_URL` está configurada — o passo manual é recomendado para
+deixar o banco pronto antes, mas não é obrigatório.
 
 ## Variáveis de ambiente (resumo)
 
@@ -71,10 +75,16 @@ verdade fica salva no repositório.
 - Projeto Supabase: **criado e no ar**, chave publicável válida (auth 200).
 - Cliente Supabase: **configurado** no app e no servidor (URL + chave
   publicável).
-- Migration Postgres: **pronta** neste diretório, aguardando ser rodada
-  no projeto (SQL Editor ou `psql`).
+- Migration Postgres: **pronta** neste diretório (`0001–0003`), aguardando
+  ser rodada no projeto (SQL Editor ou `psql`) — ou aplicada sozinha
+  pelo servidor na primeira subida com `DATABASE_URL`.
 - `DATABASE_URL`: **aguardando** ser preenchida na hospedagem.
-- Jogo: segue no **modo local/de teste** até os dois passos acima —
-  perfis, loja, partidas e roleta continuam funcionando como hoje.
-- Nenhum outro banco foi conectado, e nenhum domínio ou URL pública foi
+- Servidor standalone: **modo Postgres ligado** (schema pg-core +
+  pool + migrations na subida, testado contra Postgres 16 local).
+  O jogo no Render (https://gg-bilhar.onrender.com/) ainda roda no
+  **modo local** até a `DATABASE_URL` entrar no painel do Render —
+  quando entrar, o Render redeploya e o banco passa a ser o Postgres.
+  Atenção: perfis criados no modo local não migram sozinhos; o banco
+  novo começa vazio.
+- Nenhum outro banco foi conectado, e nenhum domínio próprio foi
   criado nesta etapa.

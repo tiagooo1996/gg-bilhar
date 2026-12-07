@@ -11,19 +11,16 @@
 //   com o MESMO formato de Ctx que o runtime do Muse entrega
 //   (database, storage/blobs, privileged handlers) — nenhuma ação foi
 //   reescrita ou adaptada para este servidor;
-// - o banco é o SQLite local (libsql + drizzle), com as migrations de
-//   drizzle/ aplicadas na subida, exatamente como o jogo roda hoje;
+// - o banco é escolhido pela variável DATABASE_URL (ver schema.ts):
+//   com ela, o Postgres do Supabase (pg.ts + schema pg-core, com as
+//   migrations de supabase/ aplicadas na subida); sem ela, o SQLite
+//   local (libsql + drizzle), com as migrations de drizzle/ aplicadas
+//   na subida, exatamente como o jogo roda hoje;
 // - os handlers privilegiados (server/src/privileged.ts) rodam no mesmo
 //   processo e leem o ambiente do servidor — a chave da InfinitePay
 //   (INFINITE_PAY_API_KEY) nunca é logada nem devolvida a nenhuma ação.
 //
 // O que este servidor NÃO faz (limites honestos da v2.42):
-// - não usa o Postgres do Supabase: mesmo com DATABASE_URL configurada,
-//   os dados continuam no SQLite local. O Admin mostra "supabase" quando
-//   a variável existe (é o que o jogo faz hoje no Muse), mas o banco
-//   usado aqui ainda é o local — a troca para Postgres precisa do schema
-//   pg-core, que ainda não existe. No plano free do Render o disco é
-//   efêmero: os dados locais se perdem a cada redeploy/reinício.
 // - não tem agente, inferência nem ferramentas do Muse (ctx.agent,
 //   ctx.inference, ctx.tool): nenhuma ação do jogo usa isso hoje; se uma
 //   ação futura usar, ela falha com erro claro em vez de silencioso.
@@ -34,15 +31,23 @@
 // Variáveis de ambiente (nenhuma secreta vai para arquivo ou log):
 // - PORT: porta HTTP (o Render define; padrão 3000).
 // - GG_DATA_DIR: onde ficam app.db e os blobs (padrão ./data).
-// - DATABASE_URL: detectada e reportada, mas não usada (ver acima).
-// - INFINITE_PAY_API_KEY: lida só pelos handlers privilegiados.
+// - DATABASE_URL: string de conexão do Postgres do Supabase
+//   (Settings → Database → Connection string → URI, com a senha do
+//   banco). SEM ela, o jogo roda no SQLite local — que no plano free
+//   do Render é efêmero e se perde a cada redeploy/reinício. COM ela,
+//   os dados vivem no Postgres e sobrevivem a tudo. A string nunca é
+//   logada nem devolvida a nenhuma ação: só booleanos (configurada ou
+//   não), no painel Admin e no /healthz.
+// - INFINITE_PAY_API_KEY: chave do Checkout da InfinitePay (v2.42) —
+//   lida só pelos handlers privilegiados; nunca aparece em log,
+//   arquivo ou tela.
 
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import {
   createPrivilegedExecutor,
@@ -56,6 +61,12 @@ import {
 import { Actions } from "./actions";
 import { PrivilegedHandlers } from "./privileged";
 import * as schema from "./schema";
+import {
+  applyPgMigrations,
+  countPgGameTables,
+  createPgConnection,
+  type PgDb,
+} from "./pg";
 
 // ------------------------------------------------------------ caminhos -----
 
@@ -99,19 +110,52 @@ const databaseUrlConfigured = (process.env.DATABASE_URL ?? "").trim().length > 0
 const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().length > 0;
 
 // ------------------------------------------------------------------ db -----
+// Dois modos, escolhidos pela variável DATABASE_URL (ver schema.ts):
+// - COM DATABASE_URL: Postgres do Supabase (pg.ts + schema pg-core).
+//   As migrations supabase/migrations/0001–0003 são aplicadas na subida
+//   (idempotente — com o banco pronto, não muda nada). Se a conexão
+//   falhar ou faltar tabela, o servidor MORRE com erro claro no log em
+//   vez de subir fingindo que o banco está ligado.
+// - SEM DATABASE_URL: SQLite local em disco (libsql + drizzle), com as
+//   migrations drizzle/0001–0016 aplicadas na subida, como sempre.
 
 // Os diretórios são criados ANTES de abrir o banco: o cliente libsql
 // falha se a pasta ainda não existir.
 await mkdir(DATA_DIR, { recursive: true });
 await mkdir(BLOBS_DIR, { recursive: true });
 
-const libsql = createClient({ url: `file:${DB_PATH}` });
-const db = drizzle(libsql, { schema });
+let db: LibSQLDatabase<typeof schema> | PgDb;
+let pgPool: import("pg").Pool | null = null;
 
-// Aplica as migrations SQLite (drizzle/0001–0016) na subida. O migrador
-// do drizzle grava o que já foi aplicado e só roda o que falta —
-// subir de novo com o banco pronto não reaplica nada.
-await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+if (databaseUrlConfigured) {
+  const pg = createPgConnection(process.env.DATABASE_URL as string);
+  pgPool = pg.pool;
+  try {
+    await applyPgMigrations(pg.pool, ROOT);
+    const tables = await countPgGameTables(pg.pool);
+    console.log(`[gg-bilhar] Postgres ligado: ${tables}/20 tabelas do jogo no banco`);
+    if (tables < 20) {
+      throw new Error(
+        `só ${tables}/20 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0003 no SQL Editor do Supabase`,
+      );
+    }
+  } catch (e) {
+    console.error("[gg-bilhar] ERRO: não consegui ligar no Postgres (DATABASE_URL).", e);
+    console.error(
+      "[gg-bilhar] Confira a string de conexão no painel do Render e o status do projeto no Supabase. O servidor não subiu em modo local para não fingir que o banco está ligado.",
+    );
+    await pg.pool.end().catch(() => {});
+    process.exit(1);
+  }
+  db = pg.db;
+} else {
+  const libsql = createClient({ url: `file:${DB_PATH}` });
+  db = drizzle(libsql, { schema });
+  // Aplica as migrations SQLite (drizzle/0001–0016) na subida. O
+  // migrador do drizzle grava o que já foi aplicado e só roda o que
+  // falta — subir de novo com o banco pronto não reaplica nada.
+  await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+}
 
 // --------------------------------------------------------------- blobs -----
 // BlobClient em disco, com o mesmo contrato do runtime do Muse:
@@ -389,7 +433,7 @@ const server = Bun.serve({
       if (pathname === "/healthz" && req.method === "GET") {
         return json({
           ok: true,
-          mode: databaseUrlConfigured ? "supabase-configurada" : "local",
+          mode: databaseUrlConfigured ? "postgres" : "local",
           time: new Date().toISOString(),
         });
       }
@@ -408,18 +452,21 @@ const server = Bun.serve({
 });
 
 console.log(`[gg-bilhar] servidor standalone v2.42 no ar em http://0.0.0.0:${server.port}`);
-console.log(`[gg-bilhar] banco local SQLite em ${DB_PATH} (migrations de drizzle/ aplicadas)`);
+console.log(
+  databaseUrlConfigured
+    ? "[gg-bilhar] banco: Postgres do Supabase (DATABASE_URL configurada)"
+    : `[gg-bilhar] banco: SQLite local em ${DB_PATH} (migrations de drizzle/ aplicadas) — no plano free do Render o disco é efêmero, os dados se perdem a cada redeploy`,
+);
 console.log(`[gg-bilhar] blobs em ${BLOBS_DIR} · cliente em ${DIST_DIR}`);
 console.log(
   `[gg-bilhar] DATABASE_URL configurada: ${databaseUrlConfigured ? "sim" : "não"} · InfinitePay configurada: ${infinitePayConfigured ? "sim" : "não"}`,
 );
-if (databaseUrlConfigured) {
-  console.log(
-    "[gg-bilhar] AVISO: DATABASE_URL está configurada, mas o servidor standalone v2.42 ainda usa o banco local SQLite — o modo Postgres precisa do schema pg-core, ainda não ligado. Os dados continuam locais (e no plano free do Render o disco é efêmero).",
-  );
-}
 
 process.on("SIGTERM", () => {
   server.stop();
-  process.exit(0);
+  if (pgPool) {
+    pgPool.end().finally(() => process.exit(0));
+  } else {
+    process.exit(0);
+  }
 });

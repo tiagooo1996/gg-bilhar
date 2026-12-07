@@ -1,335 +1,51 @@
-// GG Bilhar — persistent local game data.
+// GG Bilhar — ponto único de entrada do schema do jogo.
 //
-// profiles: one row per locally registered player (name, avatar, level, XP,
-// coin balance and career stats). inventory: shop items the player owns and
-// which one is equipped per category. ledger: every coin credit/debit, so the
-// wallet history is auditable. mission_progress / achievements: per-player
-// progress rows. tournaments: demo tournament brackets the player entered.
+// O dialeto é escolhido na subida, pelo ambiente:
+// - com DATABASE_URL configurada: tabelas pg-core (schema-pg.ts) — o
+//   Postgres do Supabase, com os mesmos nomes de tabelas/colunas, os
+//   mesmos defaults e os mesmos índices únicos do banco local.
+// - sem DATABASE_URL: tabelas sqlite-core (schema-sqlite.ts) — o modo
+//   local de sempre, SQLite em disco.
+//
+// As duas definições produzem os mesmos tipos de modelo no TypeScript
+// (Date para os carimbos de tempo, number para o resto), então nenhuma
+// ação do jogo muda: o código continua importando `./schema` e usando
+// `ctx.db<typeof schema>()` do mesmo jeito nos dois modos. Por isso os
+// exports abaixo são anotados com o tipo do schema SQLite — o typecheck
+// continua idêntico ao de antes; em modo Postgres o objeto em runtime
+// é a tabela pg correspondente.
+//
+// A decisão é tomada no carregamento do módulo (top-level), antes de
+// qualquer ação rodar — e vale também para o build do cliente no
+// Render, que carrega este módulo pelo macro actionFields (só importa
+// o pg-core, sem abrir conexão nenhuma).
 
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import * as pgSchema from "./schema-pg";
+import * as sqliteSchema from "./schema-sqlite";
 
-export const profiles = sqliteTable("profiles", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  name: text("name").notNull(),
-  // Login local (Versão 2.40): o cadastro pede só nome, e-mail e senha.
-  // O e-mail é guardado em minúsculas e a senha NUNCA em texto puro —
-  // só o hash SHA-256 dela. Perfis criados antes da 2.40 ficam com os
-  // dois campos vazios e continuam entrando pelo perfil salvo no
-  // aparelho, como sempre.
-  email: text("email").notNull().default(""),
-  passwordHash: text("password_hash").notNull().default(""),
-  avatar: text("avatar").notNull().default("astro"),
-  // The player's own uploaded profile photo, stored as a blob
-  // (ctx.blobs); empty means "no photo — show the preset avatar".
-  photoBlobKey: text("photo_blob_key").notNull().default(""),
-  level: integer("level").notNull().default(1),
-  xp: integer("xp").notNull().default(0),
-  coins: integer("coins").notNull().default(0),
-  gems: integer("gems").notNull().default(0),
-  adViews: integer("ad_views").notNull().default(0),
-  trialCueUntil: integer("trial_cue_until").notNull().default(0),
-  wins: integer("wins").notNull().default(0),
-  losses: integer("losses").notNull().default(0),
-  matches: integer("matches").notNull().default(0),
-  ballsPotted: integer("balls_potted").notNull().default(0),
-  // GG AntiXit V1 (Versão 2.19): server-side rate stamps. lastMatchAt is
-  // the epoch-ms of the last accepted recordMatch, lastAdAt of the last
-  // accepted watchAd — the anti-cheat rejects economy calls that arrive
-  // faster than a human can possibly play/watch.
-  lastMatchAt: integer("last_match_at").notNull().default(0),
-  lastAdAt: integer("last_ad_at").notNull().default(0),
-  lastDaily: text("last_daily").notNull().default(""),
-  equippedCue: text("equipped_cue").notNull().default("cue-classic"),
-  equippedTable: text("equipped_table").notNull().default("table-blue"),
-  equippedEffect: text("equipped_effect").notNull().default("fx-none"),
-  equippedFrame: text("equipped_frame").notNull().default("frame-none"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
+/** Verdadeiro quando o servidor deve usar o Postgres do Supabase. */
+export const usePostgres: boolean =
+  (process.env.DATABASE_URL ?? "").trim().length > 0;
 
-export const inventory = sqliteTable("inventory", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  itemId: text("item_id").notNull(),
-  acquiredAt: integer("acquired_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-}, (t) => [uniqueIndex("inventory_profile_item_uq").on(t.profileId, t.itemId)]);
+const active = usePostgres ? pgSchema : sqliteSchema;
 
-export const ledger = sqliteTable("ledger", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  delta: integer("delta").notNull(),
-  reason: text("reason").notNull(),
-  balanceAfter: integer("balance_after").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
-export const missionProgress = sqliteTable("mission_progress", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  missionId: text("mission_id").notNull(),
-  periodKey: text("period_key").notNull(),
-  progress: integer("progress").notNull().default(0),
-  claimed: integer("claimed").notNull().default(0),
-});
-
-export const achievements = sqliteTable("achievements", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  achievementId: text("achievement_id").notNull(),
-  unlockedAt: integer("unlocked_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-}, (t) => [uniqueIndex("achievements_profile_ach_uq").on(t.profileId, t.achievementId)]);
-
-export const adClaims = sqliteTable("ad_claims", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  tier: text("tier").notNull(),
-  claimedAt: integer("claimed_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-}, (t) => [uniqueIndex("ad_claims_profile_tier_uq").on(t.profileId, t.tier)]);
-
-// Admin panel: item_overrides holds the owner's edits to the shop catalog —
-// a full ShopItem JSON in `data` for edited or brand-new items, or
-// removed = 1 (data null) for items taken out of the shop. game_settings
-// holds editable economy numbers (starting coins, daily reward, ...).
-export const itemOverrides = sqliteTable("item_overrides", {
-  itemId: text("item_id").primaryKey(),
-  data: text("data"),
-  removed: integer("removed").notNull().default(0),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
-export const gameSettings = sqliteTable("game_settings", {
-  key: text("key").primaryKey(),
-  value: text("value").notNull(),
-});
-
-// Passe de Elite: one row per profile and season. Points come from finished
-// matches; claimedFree / claimedElite are JSON arrays of tier numbers whose
-// rewards were already collected on each track.
-export const passProgress = sqliteTable("pass_progress", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  season: text("season").notNull().default("temporada-1"),
-  points: integer("points").notNull().default(0),
-  eliteOwned: integer("elite_owned").notNull().default(0),
-  claimedFree: text("claimed_free").notNull().default("[]"),
-  claimedElite: text("claimed_elite").notNull().default("[]"),
-});
-
-// Real-money recharge orders (Versão 2.2): created from the Área de
-// Recarga when a player taps "Comprar" on a BRL-priced pack or the Elite
-// Pass. An order starts as "aguardando_pagamento" and only credits its
-// moedas/diamantes when it flips to "pago" — which happens through the
-// payment provider's confirmation once the owner connects the payment
-// API keys (see adminConfirmOrder, the manual stand-in until then).
-export const purchaseOrders = sqliteTable("purchase_orders", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  kind: text("kind", { enum: ["gemas", "moedas", "passe-elite"] }).notNull(),
-  packId: text("pack_id").notNull().default(""),
-  title: text("title").notNull(),
-  amountCents: integer("amount_cents").notNull(),
-  gems: integer("gems").notNull().default(0),
-  coins: integer("coins").notNull().default(0),
-  status: text("status", {
-    enum: ["aguardando_pagamento", "pago", "cancelado"],
-  })
-    .notNull()
-    .default("aguardando_pagamento"),
-  // Entrega automática InfinitePay (Versão 2.42): when the Checkout API
-  // is connected (INFINITE_PAY_API_KEY in the hosting environment), the
-  // order is created at InfinitePay with our own order_nsu and the
-  // per-order checkout link the API returns is stored here — the player
-  // pays on THAT link instead of the owner's shared manual link, and the
-  // payment is later confirmed with payment_check by order_nsu before
-  // anything is credited. transaction_nsu / capture_method record what
-  // the confirmed payment_check answered. All four stay empty for
-  // manual-link orders, which keep working exactly as before.
-  checkoutUrl: text("checkout_url").notNull().default(""),
-  orderNsu: text("order_nsu").notNull().default(""),
-  transactionNsu: text("transaction_nsu").notNull().default(""),
-  captureMethod: text("capture_method").notNull().default(""),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
-// Online matchmaking (Versão 2.14): one row per player currently looking
-// for a match. A player joins with a mode; the server pairs two waiting
-// players of the same mode whose levels differ by at most 10 (the level
-// snapshot is taken from the profile at join time). updated_at is the
-// heartbeat — rows gone quiet are treated as gone. When a pair forms,
-// both rows flip to "matched" and name each other in opponent_profile_id
-// until one of them leaves (which frees the other back to "waiting").
-export const matchmakingQueue = sqliteTable("matchmaking_queue", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  mode: text("mode", { enum: ["8ball", "9ball"] }).notNull(),
-  level: integer("level").notNull(),
-  status: text("status", { enum: ["waiting", "matched"] })
-    .notNull()
-    .default("waiting"),
-  opponentProfileId: integer("opponent_profile_id"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-}, (t) => [uniqueIndex("matchmaking_queue_profile_uq").on(t.profileId)]);
-
-// Friend invites (Versão 2.15): a player creates an invite with a short
-// code (6 characters) for a mode and shares the code with a friend. The
-// invite waits until the friend accepts it with their own profile —
-// accepting pairs the two directly in the matchmaking queue as
-// "matched" with each other, bypassing the ±10 level window because it
-// is a direct friend invite, not a public search. Invites expire after
-// 30 minutes; expired rows flip to "expired" lazily when read.
-export const gameInvites = sqliteTable("game_invites", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  code: text("code").notNull(),
-  inviterProfileId: integer("inviter_profile_id").notNull(),
-  mode: text("mode", { enum: ["8ball", "9ball"] }).notNull(),
-  status: text("status", { enum: ["waiting", "accepted", "expired", "cancelled"] })
-    .notNull()
-    .default("waiting"),
-  guestProfileId: integer("guest_profile_id"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-  expiresAt: integer("expires_at").notNull(),
-}, (t) => [uniqueIndex("game_invites_code_uq").on(t.code)]);
-
-// GG AntiXit V1 (Versão 2.19): every blocked cheat attempt is written
-// here — scripted match farming, ad-view spam, replayed tournament
-// stage bonuses, fake champion claims, double daily claims. The owner
-// reads the log in the Painel Admin (AntiXit tab); nothing is silently
-// dropped, so an honest player hitting a guard by accident is visible.
-export const securityEvents = sqliteTable("security_events", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id"),
-  kind: text("kind").notNull(),
-  detail: text("detail").notNull().default(""),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
-// Match history (Versão 2.22): one row per finished, server-recorded
-// match — the profile screen's "Histórico de partidas". Written by
-// recordMatch only, with the rewards that match actually paid, so the
-// history can never disagree with the wallet.
-export const matchHistory = sqliteTable("match_history", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  mode: text("mode").notNull(),
-  won: integer("won").notNull().default(0),
-  difficulty: text("difficulty").notNull().default("medio"),
-  opponentName: text("opponent_name").notNull().default(""),
-  ballsPotted: integer("balls_potted").notNull().default(0),
-  coinsEarned: integer("coins_earned").notNull().default(0),
-  xpEarned: integer("xp_earned").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
-// Friends (Versão 2.22): a directed friendship row between two local
-// profiles (profile_id added friend_profile_id). The friends screen
-// lists them with their real stats; challenging a friend reuses the
-// existing invite-code flow — no fake multiplayer is implied, the row
-// is a contact list, not a live connection.
-export const friends = sqliteTable("friends", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  friendProfileId: integer("friend_profile_id").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-}, (t) => [uniqueIndex("friends_profile_friend_uq").on(t.profileId, t.friendProfileId)]);
-
-// Rank Global (Versão 2.31): per-season (calendar month, "YYYY-MM")
-// stats fed by recordMatch — season wins and season XP are what the two
-// global boards rank (top 100), so a new month really does start every
-// player from zero without touching career level/wins.
-export const seasonStats = sqliteTable("season_stats", {
-  season: text("season").notNull(),
-  profileId: integer("profile_id").notNull(),
-  wins: integer("wins").notNull().default(0),
-  xp: integer("xp").notNull().default(0),
-}, (t) => [primaryKey({ columns: [t.season, t.profileId] })]);
-
-// One row per paid-out podium place when a season settles: the medal
-// the player earned (shown in the profile's Medalhas e Troféus), the
-// coins it paid and the temporary item it granted. The unique index
-// makes settlement idempotent — a season's podium is paid exactly once.
-export const seasonRewards = sqliteTable("season_rewards", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  season: text("season").notNull(),
-  board: text("board").notNull(), // "nivel" | "vitorias"
-  place: integer("place").notNull(), // 1..3
-  coins: integer("coins").notNull().default(0),
-  tempItemId: text("temp_item_id").notNull().default(""),
-  createdAt: integer("created_at").notNull().default(0),
-}, (t) => [uniqueIndex("season_rewards_season_board_place_uq").on(t.season, t.board, t.place)]);
-
-// Temporary items: granted by the monthly ranking settlement (and
-// usable/equippable exactly like owned items) until expires_at
-// (epoch ms). Expired rows simply stop counting as owned.
-export const tempItems = sqliteTable("temp_items", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  itemId: text("item_id").notNull(),
-  expiresAt: integer("expires_at").notNull(),
-  source: text("source").notNull().default(""),
-  createdAt: integer("created_at").notNull().default(0),
-}, (t) => [uniqueIndex("temp_items_profile_item_uq").on(t.profileId, t.itemId)]);
-
-// Roleta de Prêmios (Versão 2.35): one row per profile with everything
-// the prize wheel needs — the spin balance, the day the daily free spin
-// was claimed, the play seconds banked toward the next hourly spin (and
-// the last heartbeat stamp they were measured from), the 12-hour ad
-// window (start + views inside it, max 15) and the AntiXit rate stamps
-// for roulette ads and spins. The prize table itself (amounts and
-// chance percentages) is owner-edited data in game_settings
-// ("rouletteConfig"), not a table.
-export const rouletteState = sqliteTable("roulette_state", {
-  profileId: integer("profile_id").primaryKey(),
-  spins: integer("spins").notNull().default(0),
-  dailyDay: text("daily_day").notNull().default(""),
-  playSeconds: integer("play_seconds").notNull().default(0),
-  lastTickAt: integer("last_tick_at").notNull().default(0),
-  adsWindowStart: integer("ads_window_start").notNull().default(0),
-  adsInWindow: integer("ads_in_window").notNull().default(0),
-  lastAdAt: integer("last_ad_at").notNull().default(0),
-  lastSpinAt: integer("last_spin_at").notNull().default(0),
-});
-
-export const tournaments = sqliteTable("tournaments", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  profileId: integer("profile_id").notNull(),
-  name: text("name").notNull(),
-  prize: integer("prize").notNull(),
-  status: text("status", { enum: ["active", "champion", "eliminated"] })
-    .notNull()
-    .default("active"),
-  bracket: text("bracket").notNull().default("[]"),
-  // GG AntiXit V1: JSON array of tournament stages whose recordMatch
-  // bonus was already paid ("quarters" / "semis") — a stage bonus can
-  // never be collected twice for the same tournament.
-  paidStages: text("paid_stages").notNull().default("[]"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
+export const profiles = active.profiles as typeof sqliteSchema.profiles;
+export const inventory = active.inventory as typeof sqliteSchema.inventory;
+export const ledger = active.ledger as typeof sqliteSchema.ledger;
+export const missionProgress = active.missionProgress as typeof sqliteSchema.missionProgress;
+export const achievements = active.achievements as typeof sqliteSchema.achievements;
+export const adClaims = active.adClaims as typeof sqliteSchema.adClaims;
+export const itemOverrides = active.itemOverrides as typeof sqliteSchema.itemOverrides;
+export const gameSettings = active.gameSettings as typeof sqliteSchema.gameSettings;
+export const passProgress = active.passProgress as typeof sqliteSchema.passProgress;
+export const purchaseOrders = active.purchaseOrders as typeof sqliteSchema.purchaseOrders;
+export const matchmakingQueue = active.matchmakingQueue as typeof sqliteSchema.matchmakingQueue;
+export const gameInvites = active.gameInvites as typeof sqliteSchema.gameInvites;
+export const securityEvents = active.securityEvents as typeof sqliteSchema.securityEvents;
+export const matchHistory = active.matchHistory as typeof sqliteSchema.matchHistory;
+export const friends = active.friends as typeof sqliteSchema.friends;
+export const seasonStats = active.seasonStats as typeof sqliteSchema.seasonStats;
+export const seasonRewards = active.seasonRewards as typeof sqliteSchema.seasonRewards;
+export const tempItems = active.tempItems as typeof sqliteSchema.tempItems;
+export const rouletteState = active.rouletteState as typeof sqliteSchema.rouletteState;
+export const tournaments = active.tournaments as typeof sqliteSchema.tournaments;

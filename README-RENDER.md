@@ -4,14 +4,14 @@ Pacote pronto para o Render, versão **2.42** do jogo (cadastro com nome,
 e-mail e senha; Supabase ligado; 7 links do InfinitePay colados na Recarga;
 entrega automática via API da InfinitePay).
 
-> **Servidor standalone pronto (2026-12-07).** Os 2 bloqueios que
-> travavam o deploy foram resolvidos nesta pasta: existe um servidor
-> standalone (`server/src/standalone.ts`, com script `start`) e o SDK
-> do Muse está vendado (`vendor/space-sdk.tgz`), então o `bun install`
-> funciona numa cópia limpa. O servidor foi testado localmente de
-> verdade (ver seção 5). **O deploy no Render em si ainda não foi
-> testado** — ninguém subiu este pacote no Render ainda — e o modo
-> Postgres continua desligado (seção 5). Leia a seção 5 antes de subir.
+> **Servidor standalone pronto (2026-12-07) e modo Postgres ligado
+> (2026-12-07).** Com `DATABASE_URL` configurada, o servidor usa o
+> Postgres do Supabase de verdade (schema pg-core em
+> `server/src/schema-pg.ts`, migrations aplicadas na subida) — os
+> dados sobrevivem a redeploys. Sem ela, o jogo roda no SQLite local,
+> que no plano free se perde a cada redeploy. O deploy no Render já
+> está no ar em https://gg-bilhar.onrender.com/ — leia a seção 5
+> antes de mexer nas variáveis.
 
 ## O que tem nesta pasta
 
@@ -40,7 +40,7 @@ onde o Render espera encontrá-los. Conteúdo:
 - `vendor/space-sdk.tgz` — o SDK do Muse (`@hatch/space-sdk` 0.19.1)
   vendado: o `package.json` aponta para ele com `file:./vendor/...`,
   então o `bun install` funciona sem nenhum caminho local.
-- `.bun-version` — versão do Bun pinada (1.3.10); o Render inclui o
+- `.bun-version` — versão do Bun pinada (1.4.4); o Render inclui o
   Bun no ambiente quando o repositório tem `bun.lock` na raiz.
 - `render.yaml` — na raiz do zip, pronto para o Render ler.
 - `drizzle/` — migrations do banco local (0001–0016).
@@ -103,16 +103,36 @@ estão aqui: elas só entram como variáveis de ambiente no Render.
    as dependências, compilar e subir o serviço. No fim, ele mostra a
    URL pública do jogo (algo como `https://gg-bilhar.onrender.com` —
    o endereço real só existe depois deste passo).
-7. **Banco de dados:** o jogo já sobe com o banco local (SQLite) e
-   as migrations aplicadas sozinhas na primeira subida. A migration
-   do Supabase (SQL Editor → cole o arquivo
-   `supabase/migrations/0001_gg_bilhar_schema.sql` inteiro → Run,
-   depois a `0002` e a `0003` da mesma pasta) continua valendo para
-   o futuro, mas **não muda o banco que o jogo usa hoje**: o servidor
-   standalone v2.42 ainda grava tudo no SQLite local, mesmo com a
-   `DATABASE_URL` configurada (ver seção 5). Rode as migrations do
-   Supabase mesmo assim para deixar o banco pronto para quando o
-   modo Postgres for ligado.
+7. **Banco de dados — Postgres do Supabase.** O jogo usa o banco
+   conforme a variável `DATABASE_URL`:
+   - **Com `DATABASE_URL` preenchida (o certo para valer):** na
+     primeira subida o servidor aplica sozinho as migrations
+     `supabase/migrations/0001`, `0002` e `0003` (são idempotentes —
+     rodar de novo não apaga nada) e grava tudo no Postgres. Os
+     perfis, moedas, pedidos e o resto sobrevivem a redeploys e
+     reinícios. O Admin mostra o modo "supabase" e o `/healthz`
+     responde `"mode":"postgres"`.
+   - **Sem `DATABASE_URL`:** o jogo sobe com o banco local (SQLite)
+     e as migrations `drizzle/` aplicadas sozinhas na primeira
+     subida — mas no plano free os dados se perdem a cada redeploy.
+   - **Passo manual recomendado (faça uma vez):** no Supabase, abra
+     o SQL Editor, cole o arquivo
+     `supabase/migrations/0001_gg_bilhar_schema.sql` inteiro e toque
+     em Run; repita com a `0002` e a `0003` da mesma pasta. Depois
+     confira com `select count(*) from information_schema.tables
+     where table_schema = 'public';` — tem que dar 20 tabelas. Se
+     você já rodou esses arquivos antes, não precisa rodar de novo:
+     o servidor aplica as mesmas migrations na subida e não duplica
+     nada.
+   - **Para pegar a `DATABASE_URL`:** Supabase → Settings →
+     Database → Connection string → URI, trocando
+     `[YOUR-PASSWORD]` pela senha do banco criada com o projeto.
+     Cole **só** no campo `DATABASE_URL` do painel do Render
+     (aba Environment) — nunca em chat, print ou arquivo. Depois
+     de salvar, o Render redeploya sozinho e o jogo passa a usar
+     o Postgres. **Atenção:** perfis criados no modo local (SQLite)
+     **não** migram sozinhos para o Postgres — o banco novo começa
+     vazio e todo mundo se cadastra de novo.
 8. **Coloque a URL no site:** abra o `index.html` desta pasta e troque
    `SUA-URL-PUBLICA-AQUI` pela URL do passo 6, no botão
    "Jogar no navegador".
@@ -136,9 +156,17 @@ estão aqui: elas só entram como variáveis de ambiente no Render.
   (a chave da InfinitePay só falta entrar como variável de ambiente).
 - **Servidor standalone** (`server/src/standalone.ts`, script `start`):
   escuta em `process.env.PORT`, serve o cliente e despacha as ações
-  do jogo com o mesmo `Ctx` do runtime do Muse (banco SQLite local
-  com migrations aplicadas na subida, blobs em disco, handlers
-  privilegiados no mesmo processo). Testado localmente (seção 5).
+  do jogo com o mesmo `Ctx` do runtime do Muse (banco escolhido pela
+  `DATABASE_URL` — Postgres do Supabase com migrations aplicadas na
+  subida, ou SQLite local com migrations aplicadas na subida; blobs
+  em disco, handlers privilegiados no mesmo processo). Testado
+  localmente nos dois modos (seção 5).
+- **Modo Postgres** (`server/src/schema-pg.ts` + `server/src/pg.ts`):
+  espelho pg-core do schema SQLite — mesmos nomes de tabelas e
+  colunas, mesmos defaults e índices únicos; carimbos de tempo
+  continuam sendo `Date` no código e `bigint` (epoch ms) no banco,
+  como a migration do Supabase já definia. Sem `DATABASE_URL`, o
+  jogo continua no SQLite exatamente como antes.
 - **SDK vendado** (`vendor/space-sdk.tgz`): `bun install` funciona
   numa cópia limpa, sem caminho local.
 - `render.yaml` com o serviço, o plano free e as variáveis, dentro
@@ -208,36 +236,49 @@ E conferido com curl, com o servidor no ar:
 
 ### O que ainda falta — com honestidade
 
-**a) O deploy no Render em si não foi testado.** Ninguém subiu
-este pacote no Render ainda. O que foi provado é que uma cópia
-limpa instala, compila e sobe localmente com os mesmos comandos
-do `render.yaml` (`bun install && bun run build` / `bun run
-start`). No Render pode aparecer diferença de versão do Bun (a
-`.bun-version` pina a 1.3.10) ou de rede — se o build falhar lá,
-o log do Render diz onde.
+**a) O deploy no Render já está no ar.** O primeiro deploy falhou
+no build (Bun 1.3.10 não entendia o `bun.lock` v2); a correção foi
+fixar a `.bun-version` em 1.4.4 (commit `8f3a430`) e o segundo deploy
+(auto-deploy, 39,5s) passou. O jogo está ao vivo em
+https://gg-bilhar.onrender.com/ (página inicial conferida). O plano
+é free: o serviço dorme após 15 minutos sem tráfego e demora ~50s
+para acordar na primeira visita.
 
-**b) O modo Postgres continua desligado.** Com `DATABASE_URL`
-configurada, o servidor standalone **detecta** a variável (e o
-Admin mostra o modo "supabase", como o jogo já faz hoje no Muse),
-mas **os dados continuam no SQLite local**. Por quê: o
-`server/src/schema.ts` é `drizzle-orm/sqlite-core` e as ações usam
-os campos de data como objetos `Date` (`createdAt.toISOString()`,
-`updatedAt.getTime()` em `actions.ts`) — mas a migration Postgres
-define esses campos como `bigint` (milissegundos), então um driver
-Postgres devolveria números e essas chamadas quebrariam. Ligar o
-Postgres exige um schema `pg-core` espelhado + ajustes nesses
-pontos + um Postgres para testar — ou seja, uma camada nova de
-banco, não um ajuste — e aqui não há Postgres para testar (nem
-senha do Supabase para este trabalho). Por isso o servidor avisa
-no log quando a variável existe e segue no modo local, em vez de
-fingir que usa o Postgres.
+**b) Modo Postgres — LIGADO em 2026-12-07.** O que foi feito:
+`server/src/schema-pg.ts` (espelho pg-core do schema SQLite, mesmos
+nomes/defaults/índices; carimbos de tempo como `Date` no código e
+`bigint` epoch ms no banco), `server/src/schema.ts` (escolhe o
+dialeto pela `DATABASE_URL`), `server/src/pg.ts` (pool `pg` com no
+máx. 5 conexões e SSL, aplica as migrations `supabase/migrations/
+0001–0003` na subida, de forma idempotente) e `standalone.ts`
+(sobe em modo Postgres quando a variável existe; se a conexão
+falhar ou faltar tabela, o servidor morre com erro claro no log em
+vez de subir fingindo que o banco está ligado). Sem a variável,
+continua no SQLite exatamente como antes.
 
-**c) Disco efêmero no plano free.** No Render free, o `data/`
-(banco local + fotos) vive no disco da instância e **se perde a
-cada redeploy ou reinício**. Perfis criados no site somem quando
-o serviço reinicia. Isso só se resolve com o modo Postgres (item
-b) ou um disco persistente pago. Não jogue valendo achando que os
-perfis do site vão durar para sempre enquanto for SQLite local.
+Testado de verdade contra um Postgres 16 local (não o Supabase do
+dono — a senha dele não foi usada aqui): subida com `DATABASE_URL`
+aplicou as 3 migrations (20/20 tabelas), `GET /healthz` respondeu
+`"mode":"postgres"`, e um teste ponta a ponta com 26 verificações
+passou — cadastro e login (senha errada rejeitada), saldo inicial
+de 1.000 moedas, partida registrada, giro diário e giro da roleta,
+pedido de recarga criado e confirmado pelo Admin (+60 diamantes),
+amigo adicionado, convite criado, passe e torneio. Os dados foram
+conferidos direto no Postgres (`created_at` bigint com epoch ms) e
+sobreviveram a um reinício do servidor; nenhum `app.db` local foi
+criado no modo Postgres. O modo local também foi retestado
+(`"mode":"local"`, SQLite independente). O que **não** foi testado:
+o Postgres real do Supabase do dono (falta ele rodar a migration
+e colar a `DATABASE_URL` no Render) e um pagamento real com a
+entrega automática.
+
+**c) Disco efêmero no plano free — só no modo local.** Sem
+`DATABASE_URL`, o `data/` (banco local + fotos) vive no disco da
+instância e **se perde a cada redeploy ou reinício**. Com o modo
+Postgres ligado, os dados do jogo vivem no Supabase e sobrevivem;
+só as fotos de perfil (blobs em disco) continuam efêmeras no plano
+free — perfis, moedas e pedidos não se perdem mais. Não jogue
+valendo no modo local achando que os perfis vão durar.
 
 **d) Pagamento real ainda não testado.** A entrega automática só
 funciona de verdade com a `INFINITE_PAY_API_KEY` no ambiente do
