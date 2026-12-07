@@ -39,9 +39,11 @@
 //   (Settings → Database → Connection string → URI, com a senha do
 //   banco). SEM ela, o jogo roda no SQLite local — que no plano free
 //   do Render é efêmero e se perde a cada redeploy/reinício. COM ela,
-//   os dados vivem no Postgres e sobrevivem a tudo. A string nunca é
-//   logada nem devolvida a nenhuma ação: só booleanos (configurada ou
-//   não), no painel Admin e no /healthz.
+//   os dados vivem no Postgres e sobrevivem a tudo. O host da string
+//   é resolvido para IPv4 antes de conectar (pg.ts), porque o DNS do
+//   Render devolve o host do Supabase em IPv6 e a conexão é recusada.
+//   A string nunca é logada nem devolvida a nenhuma ação: só booleanos
+//   (configurada ou não), no painel Admin e no /healthz.
 // - INFINITE_PAY_API_KEY: chave do Checkout da InfinitePay (v2.42) —
 //   lida só pelos handlers privilegiados; nunca aparece em log,
 //   arquivo ou tela.
@@ -132,7 +134,7 @@ let db: LibSQLDatabase<typeof schema> | PgDb;
 let pgPool: import("pg").Pool | null = null;
 
 if (databaseUrlConfigured) {
-  const pg = createPgConnection(process.env.DATABASE_URL as string);
+  const pg = await createPgConnection(process.env.DATABASE_URL as string);
   pgPool = pg.pool;
   try {
     await applyPgMigrations(pg.pool, ROOT);
