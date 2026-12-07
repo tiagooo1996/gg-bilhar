@@ -3852,16 +3852,18 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
 
 // ------------------------------------------- Anúncio Premiado (prévia web) --
 // Versão 2.38: the rewarded-ad overlay shared by the Roleta Premiada
-// and the Assistir e Ganhar. In the APK the real AdMob video opens
-// through the native SDK and this overlay never appears; on the web
-// preview there is no ad SDK, so the player gets this clearly-labeled
-// SIMULATED ad instead: full-screen and fully opaque (nothing of the
-// screen behind shows through, no text overlaps), with an animated
-// promo scene, a countdown badge and a video timeline — something
-// visibly "plays", not just a card with a counter. No AdMob ID (App
-// ID or block ID) is ever rendered here or anywhere in the player UI:
-// the IDs live only in the server config and the Painel Admin, and
-// reach this code solely as the argument of the native SDK call.
+// and the Assistir e Ganhar. In the APK the real rewarded video opens
+// through the native SDK (AdMob first, Unity Ads as the second
+// network) and this overlay never appears; on the web preview there
+// is no ad SDK, so the player gets this clearly-labeled SIMULATED ad
+// instead: full-screen and fully opaque (nothing of the screen behind
+// shows through, no text overlaps), with an animated promo scene, a
+// countdown badge and a video timeline — something visibly "plays",
+// not just a card with a counter. No ad-network ID (AdMob App ID or
+// block ID, Unity Game ID or placement ID) is ever rendered here or
+// anywhere in the player UI: the IDs live only in the server config
+// and the Painel Admin, and reach this code solely as the argument
+// of the native SDK call.
 function RewardedAdOverlay({
   blockName,
   rewardText,
@@ -3957,7 +3959,7 @@ function RewardedAdOverlay({
 
       <div className="px-4 pb-6">
         <p className="mx-auto max-w-sm text-center text-[11px] leading-relaxed font-semibold text-[var(--dim)]">
-          Isto é uma prévia simulada — o anúncio de vídeo de verdade do AdMob só abre no aplicativo do GG Bilhar.
+          Isto é uma prévia simulada — o anúncio de vídeo de verdade (AdMob ou Unity Ads) só abre no aplicativo do GG Bilhar.
         </p>
         {done ? (
           <button
@@ -4006,6 +4008,13 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
   // é renderizado na tela do jogador (IDs ficam só no Painel Admin).
   const admobUnitId = offersQ.data?.admobWatchUnitId ?? "ca-app-pub-6698872499975353/6614266260";
   const admobName = offersQ.data?.admobWatchName ?? "Assistir e Ganhar";
+  // Unity Ads (Versão 2.43): segunda rede premiada — Game ID e
+  // placement Rewarded vindos do servidor em getStoreOffers, com
+  // fallback pros IDs reais do dono. Mesma regra do AdMob desde a
+  // 2.38: os IDs são usados SÓ como argumento da chamada do SDK
+  // nativo — nunca são renderizados na tela do jogador.
+  const unityGameId = offersQ.data?.unityGameId ?? "800494368";
+  const unityPlacementId = offersQ.data?.unityPlacementId ?? "BP_Rewarded_Android";
   const [nativeAdBusy, setNativeAdBusy] = useState(false);
 
   useEffect(() => {
@@ -4029,20 +4038,26 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
 
   // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
   // AdMob com o bloco do Assistir e Ganhar (unit id vindo do
-  // servidor, diferente do bloco da roleta); sem SDK nativo (prévia
-  // web) ou em caso de falha, abre o intervalo desta tela — a
+  // servidor, diferente do bloco da roleta); se o AdMob não
+  // carregar, tenta o Unity Ads (segunda rede, Game ID + placement
+  // vindos do servidor); sem SDK nativo (prévia web) ou em caso de
+  // falha nas duas redes, abre o intervalo desta tela — a
   // visualização só é creditada pelo watchAd do servidor, depois
-  // de assistir até o fim, nos dois caminhos.
+  // de assistir até o fim, nos três caminhos.
   const startAd = async () => {
-    if (nativeAdMob()) {
+    if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      const ok = await tryShowNativeRewardedAd(admobUnitId);
+      const okAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : false;
+      const okUnity =
+        !okAdMob && nativeUnityAds()
+          ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId)
+          : false;
       setNativeAdBusy(false);
-      if (ok) {
+      if (okAdMob || okUnity) {
         watch.mutate();
         return;
       }
-      toast("O anúncio do AdMob não carregou agora — tentando o intervalo do Assistir e Ganhar.");
+      toast("O anúncio premiado não carregou agora — tentando o intervalo do Assistir e Ganhar.");
     }
     if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
     setAdOpen(true);
@@ -4136,12 +4151,12 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
           className="gg-btn-gold mt-3 inline-flex items-center gap-2 px-5 py-3 text-base disabled:opacity-50"
           onClick={() => void startAd()}
           disabled={nativeAdBusy || watch.isPending}
-          aria-label={`Assistir ao anúncio Premiado ${admobName} do AdMob e contar 1 visualização`}
+          aria-label={`Assistir ao anúncio Premiado ${admobName} e contar 1 visualização`}
         >
           <Play size={19} fill="currentColor" aria-hidden /> {nativeAdBusy ? "Carregando anúncio…" : "Assistir anúncio"}
         </button>
         <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">
-          Anúncio Premiado do AdMob: assista até o fim — cada um conta 1 visualização na trilha, que paga em moedas e
+          Anúncio Premiado: assista até o fim — cada um conta 1 visualização na trilha, que paga em moedas e
           diamantes virtuais e termina na Pele do Dragão do Fogo.
           {adLink ? " A página do anunciante também pode abrir em uma nova guia." : ""}
         </p>
@@ -4202,9 +4217,10 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       )}
 
       {/* ad break: in the APK the rewarded ad itself is shown by the
-          native AdMob SDK with the Assistir e Ganhar block (see
-          startAd); on the web this is the simulated preview overlay —
-          the view is only credited by the server after it ends */}
+          native SDK (AdMob first, Unity Ads as the second network)
+          with the Assistir e Ganhar block (see startAd); on the web
+          this is the simulated preview overlay — the view is only
+          credited by the server after it ends */}
       {adOpen && (
         <RewardedAdOverlay
           blockName={admobName}
@@ -4288,6 +4304,60 @@ async function tryShowNativeRewardedAd(unitId: string): Promise<boolean> {
   }
 }
 
+// Unity Ads (Versão 2.43): SEGUNDA rede premiada, tentada quando o
+// AdMob não está disponível no APK. O Unity Ads pode pagar sem a
+// Play Store — por isso o dono criou o app no Unity Cloud
+// Monetization (Game ID 800494368, placement Rewarded
+// "BP_Rewarded_Android", um só placement pros dois fluxos: roleta
+// e Assistir e Ganhar). NÃO existe plugin oficial do Capacitor pro
+// Unity Ads direto: o @openanime/capacitor-plugin-unityads é beta e
+// só tem interstitial (rewarded planejado), e o capacitor-levelplay
+// é mediação (LevelPlay, com app key e ad units próprios — não
+// estes IDs). O ponto de integração preparado aqui espera um plugin
+// Capacitor chamado "UnityAds" (ver apk/UNITY-ADS.md: um plugin
+// pequeno embrulhando o SDK oficial do Unity Ads pra Android, com
+// initialize/loadRewarded/showRewarded + evento de recompensa).
+// Sem o plugin instalado esta função devolve false e a tela cai pro
+// intervalo simulado de mesmo formato — o crédito continua só via
+// watchRouletteAd/watchAd no servidor, depois de assistir até o
+// fim, nos dois caminhos.
+type NativeUnityAdsPlugin = {
+  initialize?: (opts: { gameId: string; testMode?: boolean }) => Promise<unknown>;
+  loadRewarded?: (opts: { placementId: string }) => Promise<unknown>;
+  showRewarded?: (opts?: { placementId?: string }) => Promise<unknown>;
+  addListener?: (event: string, cb: () => void) => Promise<{ remove: () => void }>;
+};
+function nativeUnityAds(): NativeUnityAdsPlugin | null {
+  const w = window as unknown as {
+    Capacitor?: { Plugins?: Record<string, unknown>; isNativePlatform?: () => boolean };
+  };
+  if (!w.Capacitor?.isNativePlatform?.()) return null;
+  const plugin = w.Capacitor.Plugins?.["UnityAds"] as NativeUnityAdsPlugin | undefined;
+  return plugin ?? null;
+}
+
+async function tryShowNativeUnityRewardedAd(gameId: string, placementId: string): Promise<boolean> {
+  const unity = nativeUnityAds();
+  if (!unity?.initialize || !unity?.loadRewarded || !unity?.showRewarded) return false;
+  try {
+    await unity.initialize({ gameId, testMode: false });
+    await unity.loadRewarded({ placementId });
+    // The reward counts ONLY on the plugin's reward event, which
+    // must fire solely when Unity reports the show completed
+    // (UnityAdsShowCompletionState.COMPLETED) — a dismissed or
+    // failed show must not emit it, so it never credits a skipped ad.
+    let earned = false;
+    const handle = await unity.addListener?.("onUnityAdsReward", () => {
+      earned = true;
+    }).catch(() => null);
+    await unity.showRewarded({ placementId });
+    handle?.remove();
+    return earned;
+  } catch {
+    return false;
+  }
+}
+
 /** Small prize-wheel icon: eight colored segments, gold rim and hub —
  * the same wheel language as the Roleta screen, drawn as inline SVG so
  * it stays crisp at menu size. */
@@ -4322,11 +4392,19 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   const prizes = data?.prizes ?? [];
   const spins = data?.spins ?? 0;
   const adLink = data?.adLink ?? "";
-  // Versão 2.38: o ID do bloco é usado SÓ como argumento da chamada
-  // do SDK nativo do AdMob — nunca é renderizado na tela do jogador
-  // (IDs de anúncio ficam visíveis só no Painel Admin).
+  // Versão 2.38: os IDs dos blocos são usados SÓ como argumento da
+  // chamada do SDK nativo (AdMob primeiro, Unity Ads como segunda
+  // rede) — nunca são renderizados na tela do jogador (IDs de
+  // anúncio ficam visíveis só no Painel Admin).
   const admobUnitId = data?.admobRewardedUnitId ?? "ca-app-pub-6698872499975353/5942193320";
   const admobName = data?.admobRewardedName ?? "Roleta Premiada";
+  // Unity Ads (Versão 2.43): segunda rede premiada — Game ID e
+  // placement Rewarded vindos do servidor em getRoulette, com
+  // fallback pros IDs reais do dono. Mesma regra do AdMob desde a
+  // 2.38: os IDs são usados SÓ como argumento da chamada do SDK
+  // nativo — nunca são renderizados na tela do jogador.
+  const unityGameId = data?.unityGameId ?? "800494368";
+  const unityPlacementId = data?.unityPlacementId ?? "BP_Rewarded_Android";
   const spinsPerAd = data?.spinsPerAd ?? 2;
 
   const [rotation, setRotation] = useState(0);
@@ -4395,20 +4473,26 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   });
 
   // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
-  // AdMob (bloco "Roleta Premiada", unit id vindo do servidor); se o
-  // SDK nativo não estiver presente (prévia web) ou falhar, abre o
+  // AdMob (bloco "Roleta Premiada", unit id vindo do servidor); se
+  // o AdMob não carregar, tenta o Unity Ads (segunda rede, Game ID
+  // + placement vindos do servidor); se o SDK nativo não estiver
+  // presente (prévia web) ou falhar nas duas redes, abre o
   // intervalo da roleta — o crédito continua sendo o mesmo
   // watchRouletteAd do servidor, só após assistir até o fim.
   const startAd = async () => {
-    if (nativeAdMob()) {
+    if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      const ok = await tryShowNativeRewardedAd(admobUnitId);
+      const okAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : false;
+      const okUnity =
+        !okAdMob && nativeUnityAds()
+          ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId)
+          : false;
       setNativeAdBusy(false);
-      if (ok) {
+      if (okAdMob || okUnity) {
         watchAd.mutate();
         return;
       }
-      toast("O anúncio do AdMob não carregou agora — tentando o intervalo da roleta.");
+      toast("O anúncio premiado não carregou agora — tentando o intervalo da roleta.");
     }
     if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
     setAdOpen(true);
@@ -4594,7 +4678,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
               <Clapperboard size={19} aria-hidden />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-black">Anúncio Premiado AdMob — +{spinsPerAd} rodadas por anúncio</p>
+              <p className="text-sm font-black">Anúncio Premiado — +{spinsPerAd} rodadas por anúncio</p>
               <p className="text-xs font-semibold text-[var(--dim)]">
                 Bloco “{admobName}” • assista até o fim para ganhar {spinsPerAd} Rodadas
               </p>
@@ -4608,7 +4692,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
               className="gg-btn-primary shrink-0 px-3 py-2 text-xs disabled:opacity-50"
               onClick={() => void startAd()}
               disabled={adsLeft <= 0 || nativeAdBusy || watchAd.isPending}
-              aria-label={`Assistir ao anúncio Premiado ${admobName} do AdMob e ganhar ${spinsPerAd} rodadas`}
+              aria-label={`Assistir ao anúncio Premiado ${admobName} e ganhar ${spinsPerAd} rodadas`}
             >
               {nativeAdBusy ? "Carregando…" : "Assistir"}
             </button>
@@ -4649,10 +4733,10 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       </div>
 
       {/* ad break: in the APK the rewarded ad itself is shown by the
-          native AdMob SDK (see startAd); on the web this is the
-          simulated preview overlay for the same "Roleta Premiada"
-          rewarded flow — the spins are only credited by the server
-          after it ends */}
+          native SDK (AdMob first, Unity Ads as the second network —
+          see startAd); on the web this is the simulated preview
+          overlay for the same "Roleta Premiada" rewarded flow — the
+          spins are only credited by the server after it ends */}
       {adOpen && (
         <RewardedAdOverlay
           blockName={admobName}

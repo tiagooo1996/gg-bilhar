@@ -160,6 +160,34 @@ Tentativas documentadas (Versões 2.32–2.34):
   pode ficar limitada pelo Google — isso é do painel do AdMob, não
   do jogo.
 
+## Unity Ads (Versão 2.43) — segunda rede premiada
+
+- **Game ID (Android)** `800494368` e **placement Rewarded**
+  `BP_Rewarded_Android` (um só placement pros dois fluxos: roleta
+  e Assistir e Ganhar), criados no Unity Cloud Monetization do
+  dono. O Unity Ads pode pagar sem a Play Store — por isso ele é
+  a reserva do AdMob no aplicativo: se o vídeo do AdMob não
+  carregar, o jogo tenta o vídeo do Unity Ads.
+- Os IDs **não** vão no manifesto nem no config: o servidor os
+  devolve em `getRoulette` / `getStoreOffers` (`unityGameId` /
+  `unityPlacementId`), o dono edita os dois no Painel Admin →
+  Recarga → Unity Ads, e o jogo os passa pro plugin nativo
+  `UnityAds` (`initialize({ gameId })` + `loadRewarded` /
+  `showRewarded({ placementId })`, com o evento de recompensa só
+  no fim do vídeo).
+- **Não existe plugin oficial do Capacitor pro Unity Ads direto:**
+  o `@openanime/capacitor-plugin-unityads` é beta e só tem
+  interstitial, e o `capacitor-levelplay` é mediação (LevelPlay,
+  com app key própria — não estes IDs). Antes do APK com vídeo
+  real da Unity, é preciso um plugin pequeno embrulhando o SDK
+  oficial (`com.unity3d.ads:unity-ads`) — detalhes, interface
+  esperada e passos em `apk/UNITY-ADS.md`. Sem o plugin, o jogo
+  tenta o AdMob e cai na prévia simulada, e o crédito continua
+  no servidor (2 rodadas por anúncio na roleta, 1 visualização
+  na trilha do Assistir e Ganhar).
+- Vídeo real da Unity **não testado em aparelho ainda**: depende
+  do plugin + APK novo, igual ao vídeo real do AdMob.
+
 ## Observações
 
 - O jogo é portrait: a partida é vertical e fixa; o manifesto já

@@ -1360,6 +1360,8 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
   const [adLink, setAdLink] = useState<string | null>(null);
   const [watchUnitId, setWatchUnitId] = useState<string | null>(null);
   const [watchName, setWatchName] = useState<string | null>(null);
+  const [unityGameId, setUnityGameId] = useState<string | null>(null);
+  const [unityPlacementId, setUnityPlacementId] = useState<string | null>(null);
 
   const serverRows: RechargePackRow[] = (packsQ.data?.packs ?? []).map((p) => ({
     id: p.id,
@@ -1420,12 +1422,16 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
         adLink: (adLink ?? settingsQ.data?.adLink ?? "").trim(),
         admobWatchUnitId: (watchUnitId ?? settingsQ.data?.admobWatchUnitId ?? "ca-app-pub-6698872499975353/6614266260").trim(),
         admobWatchName: (watchName ?? settingsQ.data?.admobWatchName ?? "Assistir e Ganhar").trim(),
+        unityGameId: (unityGameId ?? settingsQ.data?.unityGameId ?? "800494368").trim(),
+        unityPlacementId: (unityPlacementId ?? settingsQ.data?.unityPlacementId ?? "BP_Rewarded_Android").trim(),
       }),
     onSuccess: () => {
-      toast("Anúncios salvos — link e bloco AdMob do Assistir e Ganhar já estão valendo.");
+      toast("Anúncios salvos — link, bloco AdMob do Assistir e Ganhar e Unity Ads já estão valendo.");
       setAdLink(null);
       setWatchUnitId(null);
       setWatchName(null);
+      setUnityGameId(null);
+      setUnityPlacementId(null);
       void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
       void queryClient.invalidateQueries({ queryKey: ["store-offers"] });
     },
@@ -1724,6 +1730,47 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
             O botão Salvar acima grava o link e este bloco juntos.
           </p>
         </div>
+        <div className="mt-4 border-t border-[var(--border)] pt-3">
+          <p className="text-sm font-black text-[var(--gold)]">Unity Ads — Premiado (ligado, segunda rede)</p>
+          <p className="mt-1 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+            A segunda rede de anúncios premiados do jogo, criada no Unity Cloud Monetization (projeto/app “GG
+            Bilhar”). O Unity Ads pode pagar sem a Play Store — por isso ele é a reserva do AdMob: no aplicativo,
+            se o vídeo do AdMob não carregar, o jogo tenta o vídeo do Unity Ads com estes IDs; na prévia web o
+            anúncio continua simulado. É um só placement Rewarded pros dois fluxos (roleta e Assistir e Ganhar),
+            e o crédito continua o mesmo do servidor (2 rodadas por anúncio na roleta, 1 visualização na trilha).
+            O botão Salvar acima grava estes IDs junto com o link e o bloco AdMob.
+          </p>
+          <label className="mt-2 block">
+            <span className={labelCls}>Game ID do Unity Ads (Android, só dígitos)</span>
+            <input
+              {...FIELDS.adminUpdateSettings.unityGameId}
+              type="text"
+              inputMode="numeric"
+              className={inputCls}
+              value={unityGameId ?? settingsQ.data?.unityGameId ?? "800494368"}
+              onChange={(e) => setUnityGameId(e.target.value)}
+              placeholder="800494368"
+              aria-label="Game ID do Unity Ads"
+            />
+          </label>
+          <label className="mt-2 block">
+            <span className={labelCls}>Placement ID Rewarded do Unity Ads</span>
+            <input
+              {...FIELDS.adminUpdateSettings.unityPlacementId}
+              type="text"
+              className={inputCls}
+              value={unityPlacementId ?? settingsQ.data?.unityPlacementId ?? "BP_Rewarded_Android"}
+              onChange={(e) => setUnityPlacementId(e.target.value)}
+              placeholder="BP_Rewarded_Android"
+              aria-label="Placement ID Rewarded do Unity Ads"
+            />
+          </label>
+          <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+            Conferência: Game ID <span className="font-mono break-all">800494368</span> • Placement{" "}
+            <span className="font-mono break-all">BP_Rewarded_Android</span>. O vídeo real do Unity Ads só abre
+            dentro do aplicativo, depois de instalar o plugin nativo (ver apk/UNITY-ADS.md) e gerar um APK novo.
+          </p>
+        </div>
       </div>
 
       <InfinitePayPanel toast={toast} callerId={callerId} />
@@ -1873,6 +1920,12 @@ type RoulettePrizeRow = ApiResponse<typeof api, "adminGetRoulette">["prizes"][nu
 function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
   const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({ callerProfileId: callerId }) });
+  // Unity Ads (Versão 2.43): só leitura nesta aba — os IDs são
+  // editados na aba Recarga; aqui o dono confere que a segunda rede
+  // está com os IDs certos pro anúncio da roleta.
+  const unityQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
+  const unityGameId = unityQ.data?.unityGameId ?? "800494368";
+  const unityPlacementId = unityQ.data?.unityPlacementId ?? "BP_Rewarded_Android";
   const [prizes, setPrizes] = useState<RoulettePrizeRow[] | null>(null);
   const [adLink, setAdLink] = useState<string | null>(null);
   const [admobAppId, setAdmobAppId] = useState<string | null>(null);
@@ -2087,6 +2140,12 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
           Conferência: App <span className="font-mono break-all">ca-app-pub-6698872499975353~9549878804</span> •
           Bloco <span className="font-mono break-all">ca-app-pub-6698872499975353/5942193320</span>. Se trocar de bloco no
           AdMob, atualize aqui e no manifesto do APK antes de gerar a próxima versão.
+        </p>
+        <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          Unity Ads (segunda rede, reserva do AdMob no aplicativo): Game ID{" "}
+          <span className="font-mono break-all">{unityGameId}</span> • Placement{" "}
+          <span className="font-mono break-all">{unityPlacementId}</span> — pra editar, vá na aba Recarga →
+          Unity Ads.
         </p>
       </div>
 

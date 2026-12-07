@@ -244,6 +244,24 @@ const ADMOB_REWARDED_NAME = "Roleta Premiada";
 const ADMOB_WATCH_UNIT_ID = "ca-app-pub-6698872499975353/6614266260";
 const ADMOB_WATCH_NAME = "Assistir e Ganhar";
 
+// Unity Ads (Versão 2.43): SEGUNDA rede de anúncios premiados,
+// criada no painel Unity Cloud Monetization do dono (projeto/app
+// "GG Bilhar", sem URL de loja ainda, não direcionado a crianças).
+// Foi escolhida porque o Unity Ads pode pagar sem a Play Store — o
+// vídeo real do AdMob exige o app publicado e aprovado numa loja
+// compatível. O Game ID identifica o app Android no Unity; o
+// Placement ID "BP_Rewarded_Android" é o placement Rewarded criado
+// no dashboard (um só placement, usado tanto na roleta quanto no
+// Assistir e Ganhar — diferente do AdMob, que tem um bloco por
+// fluxo). Na web a prévia continua simulada com crédito no servidor;
+// no APK o jogo pede o vídeo ao SDK nativo do Unity Ads com estes
+// dois IDs (ver apk/UNITY-ADS.md e tryShowNativeUnityRewardedAd
+// em App.tsx). Os IDs nunca são renderizados na tela do jogador:
+// chegam ao cliente só como argumento da chamada do SDK nativo,
+// igual aos IDs do AdMob desde a Versão 2.38.
+const UNITY_GAME_ID = "800494368";
+const UNITY_REWARDED_PLACEMENT_ID = "BP_Rewarded_Android";
+
 const ROULETTE_ADS_LIMIT = 15;
 const ROULETTE_ADS_WINDOW_MS = 12 * 3600_000;
 const ROULETTE_SPINS_PER_AD = 2;
@@ -378,6 +396,38 @@ async function getWatchAdmob(ctx: Ctx): Promise<{
   };
 }
 
+const unityGameIdSchema = z
+  .string()
+  .regex(/^\d{6,12}$/, "O Game ID do Unity Ads precisa ter só dígitos.");
+const unityPlacementIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_-]+$/,
+    "O Placement ID do Unity Ads usa só letras, números, hífens e underlines.",
+  );
+
+/** Unity Ads (Versão 2.43): mesma forma de leitura do AdMob do
+ * Assistir e Ganhar — IDs guardados como configurações de texto
+ * ("unityGameId" / "unityPlacementId", editáveis no Painel Admin,
+ * aba Recarga) com fallback pros IDs reais do dono. Um valor
+ * guardado fora do formato cai pro ID real em vez de quebrar a
+ * tela de anúncios. */
+async function getUnityAds(ctx: Ctx): Promise<{
+  unityGameId: string;
+  unityPlacementId: string;
+}> {
+  const gameRaw = (await getTextSetting(ctx, "unityGameId")) ?? "";
+  const placementRaw = (await getTextSetting(ctx, "unityPlacementId")) ?? "";
+  return {
+    unityGameId: unityGameIdSchema.safeParse(gameRaw.trim()).success
+      ? gameRaw.trim()
+      : UNITY_GAME_ID,
+    unityPlacementId: unityPlacementIdSchema.safeParse(placementRaw.trim()).success
+      ? placementRaw.trim()
+      : UNITY_REWARDED_PLACEMENT_ID,
+  };
+}
+
 // Versão 2.36: what the PLAYER-facing actions may return about a prize —
 // id, kind, amount and color only. The chance percentage is admin-only
 // data (Painel Admin, Roleta tab): it never leaves the server in
@@ -424,7 +474,12 @@ async function loadRouletteState(ctx: Ctx, profileId: number): Promise<RouletteR
   return row;
 }
 
-function roulettePublicState(config: RouletteConfig, row: RouletteRow, adLink: string) {
+function roulettePublicState(
+  config: RouletteConfig,
+  row: RouletteRow,
+  adLink: string,
+  unity: { unityGameId: string; unityPlacementId: string },
+) {
   return {
     prizes: config.prizes.map(publicPrize),
     adLink,
@@ -436,6 +491,11 @@ function roulettePublicState(config: RouletteConfig, row: RouletteRow, adLink: s
     admobAppId: config.admobAppId,
     admobRewardedUnitId: config.admobRewardedUnitId,
     admobRewardedName: config.admobRewardedName,
+    // Unity Ads (Versão 2.43): segunda rede premiada — o cliente
+    // pede o vídeo ao SDK nativo do Unity Ads com estes IDs quando o
+    // AdMob não está disponível no APK; na web a prévia é a mesma.
+    unityGameId: unity.unityGameId,
+    unityPlacementId: unity.unityPlacementId,
     spinsPerAd: ROULETTE_SPINS_PER_AD,
     spins: row.spins,
     canClaimDaily: row.dailyDay !== todayKey(),
@@ -3046,7 +3106,7 @@ export const Actions = {
 
   getRoulette: defineAction({
     description:
-      "Roleta de Prêmios: returns the wheel's current prize table in alternating moedas/diamantes order (admin-edited amounts and colors — the chance percentages are admin-only and are NOT returned), the advertiser link, the AdMob configuration for the rewarded ad (App ID, the 'Roleta Premiada' rewarded unit ID and the 2-spins-per-ad reward), and the profile's spin state — spin balance, whether today's free spin is still unclaimed, play seconds banked toward the next hourly spin, and the 12-hour ad window usage.",
+      "Roleta de Prêmios: returns the wheel's current prize table in alternating moedas/diamantes order (admin-edited amounts and colors — the chance percentages are admin-only and are NOT returned), the advertiser link, the AdMob configuration for the rewarded ad (App ID, the 'Roleta Premiada' rewarded unit ID and the 2-spins-per-ad reward), the Unity Ads configuration (Game ID and the 'BP_Rewarded_Android' rewarded placement ID — the second rewarded network, used when AdMob is unavailable in the APK), and the profile's spin state — spin balance, whether today's free spin is still unclaimed, play seconds banked toward the next hourly spin, and the 12-hour ad window usage.",
     request: z.object({ profileId: z.number().int().positive() }),
     response: z.object({
       prizes: z.array(roulettePublicPrizeSchema),
@@ -3054,6 +3114,8 @@ export const Actions = {
       admobAppId: z.string(),
       admobRewardedUnitId: z.string(),
       admobRewardedName: z.string(),
+      unityGameId: z.string(),
+      unityPlacementId: z.string(),
       spinsPerAd: z.number(),
       spins: z.number(),
       canClaimDaily: z.boolean(),
@@ -3069,7 +3131,7 @@ export const Actions = {
       // the roulette ad link wins; the Assistir e Ganhar advertiser
       // link is the fallback so one configured link serves both
       const adLink = config.adLink || (await getLinkSetting(ctx, "adLink"));
-      return roulettePublicState(config, row, adLink);
+      return roulettePublicState(config, row, adLink, await getUnityAds(ctx));
     },
   }),
 
@@ -3527,7 +3589,7 @@ export const Actions = {
   // ------------------------------------------------ recarga (dinheiro real) --
   getStoreOffers: defineAction({
     description:
-      "Returns the real-money recharge offers: the BRL-priced gemas/moedas packs (admin-editable, each with the owner's optional payment link), the Elite Pass price in BRL centavos and its payment link, the advertiser link for Assistir e Ganhar, and the AdMob configuration of the Assistir e Ganhar rewarded block (shared App ID plus its own unit ID ca-app-pub-6698872499975353/6614266260 — separate from the roulette block).",
+      "Returns the real-money recharge offers: the BRL-priced gemas/moedas packs (admin-editable, each with the owner's optional payment link), the Elite Pass price in BRL centavos and its payment link, the advertiser link for Assistir e Ganhar, the AdMob configuration of the Assistir e Ganhar rewarded block (shared App ID plus its own unit ID ca-app-pub-6698872499975353/6614266260 — separate from the roulette block), and the Unity Ads configuration (Game ID and the 'BP_Rewarded_Android' rewarded placement ID — the second rewarded network, used when AdMob is unavailable in the APK).",
     request: z.object({}),
     response: z.object({
       packs: z.array(rechargePackSchema),
@@ -3537,6 +3599,8 @@ export const Actions = {
       admobAppId: z.string(),
       admobWatchUnitId: z.string(),
       admobWatchName: z.string(),
+      unityGameId: z.string(),
+      unityPlacementId: z.string(),
     }),
     async handler(ctx) {
       return {
@@ -3545,6 +3609,7 @@ export const Actions = {
         elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
         adLink: await getLinkSetting(ctx, "adLink"),
         ...(await getWatchAdmob(ctx)),
+        ...(await getUnityAds(ctx)),
       };
     },
   }),
@@ -4479,7 +4544,7 @@ export const Actions = {
   }),
 
   adminGetSettings: defineAction({
-    description: "Admin: returns the editable game economy settings (starting coins, daily reward, win reward, gems per level, Elite Pass price in gems and in BRL centavos) plus the owner's links (the Elite Pass payment link and the Assistir e Ganhar advertiser link), the AdMob IDs of the Assistir e Ganhar rewarded block (its own unit ID, separate from the roulette block; the App ID is the app's shared one) and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — never the API key).",
+    description: "Admin: returns the editable game economy settings (starting coins, daily reward, win reward, gems per level, Elite Pass price in gems and in BRL centavos) plus the owner's links (the Elite Pass payment link and the Assistir e Ganhar advertiser link), the AdMob IDs of the Assistir e Ganhar rewarded block (its own unit ID, separate from the roulette block; the App ID is the app's shared one), the Unity Ads IDs (Game ID and the 'BP_Rewarded_Android' rewarded placement ID — the second rewarded network) and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — never the API key).",
     request: z.object({ callerProfileId: z.number().int().positive() }),
     response: z.object({
       startingCoins: z.number(),
@@ -4493,6 +4558,8 @@ export const Actions = {
       admobAppId: z.string(),
       admobWatchUnitId: z.string(),
       admobWatchName: z.string(),
+      unityGameId: z.string(),
+      unityPlacementId: z.string(),
       infinitePayHandle: z.string(),
       infinitePayWebhookUrl: z.string(),
       infinitePayRedirectUrl: z.string(),
@@ -4506,6 +4573,7 @@ export const Actions = {
         elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
         adLink: await getLinkSetting(ctx, "adLink"),
         ...(await getWatchAdmob(ctx)),
+        ...(await getUnityAds(ctx)),
         infinitePayHandle: ip.handle,
         infinitePayWebhookUrl: ip.webhookUrl,
         infinitePayRedirectUrl: ip.redirectUrl,
@@ -4515,7 +4583,7 @@ export const Actions = {
   }),
 
   adminUpdateSettings: defineAction({
-    description: "Admin: saves game economy settings, the owner's links (Elite Pass payment link, Assistir e Ganhar advertiser link), the AdMob unit ID/name of the Assistir e Ganhar rewarded block and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — the API key itself lives only in the hosting environment and is never saved here); they apply to new profiles, the daily reward and match rewards right away.",
+    description: "Admin: saves game economy settings, the owner's links (Elite Pass payment link, Assistir e Ganhar advertiser link), the AdMob unit ID/name of the Assistir e Ganhar rewarded block, the Unity Ads Game ID and rewarded placement ID, and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — the API key itself lives only in the hosting environment and is never saved here); they apply to new profiles, the daily reward and match rewards right away.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
       startingCoins: z.number().int().min(0).max(1000000).optional(),
@@ -4528,6 +4596,8 @@ export const Actions = {
       adLink: z.string().max(500).optional(),
       admobWatchUnitId: admobUnitIdSchema.max(64).optional(),
       admobWatchName: z.string().min(1).max(80).optional(),
+      unityGameId: unityGameIdSchema.optional(),
+      unityPlacementId: unityPlacementIdSchema.max(80).optional(),
       infinitePayHandle: z
         .string()
         .max(80)
@@ -4548,6 +4618,8 @@ export const Actions = {
       admobAppId: z.string(),
       admobWatchUnitId: z.string(),
       admobWatchName: z.string(),
+      unityGameId: z.string(),
+      unityPlacementId: z.string(),
       infinitePayHandle: z.string(),
       infinitePayWebhookUrl: z.string(),
       infinitePayRedirectUrl: z.string(),
@@ -4593,6 +4665,12 @@ export const Actions = {
       if (args.admobWatchName !== undefined) {
         await setTextSetting(ctx, "admobWatchName", args.admobWatchName.trim());
       }
+      if (args.unityGameId !== undefined) {
+        await setTextSetting(ctx, "unityGameId", args.unityGameId.trim());
+      }
+      if (args.unityPlacementId !== undefined) {
+        await setTextSetting(ctx, "unityPlacementId", args.unityPlacementId.trim());
+      }
       if (args.infinitePayHandle !== undefined) {
         await setTextSetting(ctx, "infinitePayHandle", args.infinitePayHandle.trim());
       }
@@ -4611,6 +4689,7 @@ export const Actions = {
         elitePassPayLink: await getLinkSetting(ctx, "elitePassPayLink"),
         adLink: await getLinkSetting(ctx, "adLink"),
         ...(await getWatchAdmob(ctx)),
+        ...(await getUnityAds(ctx)),
         infinitePayHandle: ip.handle,
         infinitePayWebhookUrl: ip.webhookUrl,
         infinitePayRedirectUrl: ip.redirectUrl,

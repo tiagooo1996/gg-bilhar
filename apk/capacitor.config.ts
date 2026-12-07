@@ -31,6 +31,21 @@ import type { CapacitorConfig } from "@capacitor/cli";
 // `bun run cap:sync` antes de compilar a versão com anúncios reais
 // no aparelho — sem o plugin, o jogo cai pro intervalo da roleta e
 // o crédito continua no servidor.
+//
+// Unity Ads (Versão 2.43) — SEGUNDA rede premiada, reserva do
+// AdMob, porque pode pagar sem a Play Store:
+//   Game ID (Android):  800494368
+//   Placement Rewarded: BP_Rewarded_Android (um só placement pros
+//                       dois fluxos: roleta e Assistir e Ganhar)
+//   Os IDs NÃO vão no manifesto nem no config — o servidor os
+//   devolve em getRoulette / getStoreOffers (unityGameId /
+//   unityPlacementId) e o jogo os passa pro plugin nativo
+//   "UnityAds" (ver apk/UNITY-ADS.md). Não existe plugin oficial
+//   do Capacitor pro Unity Ads direto: é preciso um plugin pequeno
+//   embrulhando o SDK oficial (com.unity3d.ads:unity-ads) antes de
+//   compilar a versão com vídeo real da Unity no aparelho — sem
+//   ele, o jogo tenta o AdMob e cai na prévia simulada, e o
+//   crédito continua no servidor.
 const backendUrl = process.env.GG_BACKEND_URL ?? "";
 
 const config: CapacitorConfig = {
