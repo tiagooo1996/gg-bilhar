@@ -42,6 +42,13 @@ services:
       # e a confirmação manual no Admin. Preencher no painel do Render.
       - key: INFINITE_PAY_API_KEY
         sync: false
+      # E-mail de login do dono do jogo (o e-mail da sua conta no GG Bilhar).
+      # Só a conta com esse e-mail abre o Painel Admin e roda ações de Admin;
+      # qualquer outro jogador recebe "Acesso negado". Se ficar vazio, o dono
+      # é a primeira conta criada no jogo. Não é secreto, mas preencha no
+      # painel do Render, nunca em arquivo.
+      - key: ADMIN_EMAIL
+        sync: false
       # URL do projeto Supabase. Já está no código do jogo; só preencher
       # aqui se o projeto mudar um dia. Não é secreta.
       - key: SUPABASE_URL

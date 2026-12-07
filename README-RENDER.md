@@ -1,0 +1,249 @@
+# GG Bilhar — Subir no Render (hospedagem grátis)
+
+Pacote pronto para o Render, versão **2.42** do jogo (cadastro com nome,
+e-mail e senha; Supabase ligado; 7 links do InfinitePay colados na Recarga;
+entrega automática via API da InfinitePay).
+
+> **Servidor standalone pronto (2026-12-07).** Os 2 bloqueios que
+> travavam o deploy foram resolvidos nesta pasta: existe um servidor
+> standalone (`server/src/standalone.ts`, com script `start`) e o SDK
+> do Muse está vendado (`vendor/space-sdk.tgz`), então o `bun install`
+> funciona numa cópia limpa. O servidor foi testado localmente de
+> verdade (ver seção 5). **O deploy no Render em si ainda não foi
+> testado** — ninguém subiu este pacote no Render ainda — e o modo
+> Postgres continua desligado (seção 5). Leia a seção 5 antes de subir.
+
+## O que tem nesta pasta
+
+| Arquivo | O que é |
+|---|---|
+| `gg-bilhar-render.zip` | Código-fonte completo do jogo v2.42, pronto para subir (ver seção 1). |
+| `gg-bilhar-render/` | O mesmo código, já descompactado, para conferir antes de subir. |
+| `render.yaml` | Serviço web no Render: plano free, build e start, variáveis vazias. (A mesma cópia vai dentro do zip, na raiz — é a que o Render lê.) |
+| `README-RENDER.md` | Este arquivo. |
+| `README-PUBLICAR.md` | Pacote geral de publicação (APK + site + Play Store). |
+| `index.html` | Página de download (botão "Jogar no navegador" + "Baixar APK"). |
+| `gg-bilhar-v238-teste.apk` | APK de teste v2.38 (o APK novo da v2.42 ainda não foi compilado). |
+
+## 1. O que vai no zip
+
+`gg-bilhar-render.zip` é a cópia exata do código-fonte do artefato
+`gg-bilhar` na versão live atual (v2.42), com os arquivos **na raiz
+do zip** (sem pasta intermediária): ao descompactar, `package.json`,
+`render.yaml` etc. já ficam na raiz do repositório do GitHub, que é
+onde o Render espera encontrá-los. Conteúdo:
+
+- `client/` — o jogo no navegador (React, mesa 3D, loja, roleta, passe).
+- `server/` — as ações do servidor (perfis, carteira, loja, AntiXit,
+  roleta, entrega automática InfinitePay em `privileged.ts`) e o
+  servidor standalone (`server/src/standalone.ts`).
+- `vendor/space-sdk.tgz` — o SDK do Muse (`@hatch/space-sdk` 0.19.1)
+  vendado: o `package.json` aponta para ele com `file:./vendor/...`,
+  então o `bun install` funciona sem nenhum caminho local.
+- `.bun-version` — versão do Bun pinada (1.3.10); o Render inclui o
+  Bun no ambiente quando o repositório tem `bun.lock` na raiz.
+- `render.yaml` — na raiz do zip, pronto para o Render ler.
+- `drizzle/` — migrations do banco local (0001–0016).
+- `supabase/` — migrations do Postgres (0001–0003) + README do banco.
+- `apk/` — projeto Android (só o código; o APK compilado está fora do zip).
+- `package.json`, `bun.lock`, `space.json`, `DATA-PLAN.md`, `.env.example`.
+- Os 7 links de pagamento do InfinitePay já estão no código
+  (`server/src/actions.ts`, função que aplica os links do dono) — são
+  links públicos de pagamento, feitos para serem abertos pelos jogadores.
+
+**Fora do zip, de propósito:** `node_modules` (o Render instala),
+`app.db` e `blobs` (banco local com os dados do dono), pastas de build
+(`client/dist`, `server/dist`, `.space-build`), `audits/` e a pasta
+`apk/build-manual/work` (arquivos temporários da compilação do APK).
+A pasta `data/` (banco + blobs do servidor standalone) também fica
+fora: no Render ela nasce vazia e o servidor cria o banco aplicando
+as migrations na primeira subida.
+
+**Nenhuma senha, chave de API ou string de conexão real está em nenhum
+arquivo do pacote.** A única chave presente no código é a chave
+**publicável** do Supabase (`sb_publishable_...`), que é pública por
+desenho — ela só identifica o projeto e pode ficar no código do app.
+A senha do banco e a chave da InfinitePay (começa com `inchk_`) **não**
+estão aqui: elas só entram como variáveis de ambiente no Render.
+
+## 2. Passo a passo pelo celular
+
+1. **Crie a conta no Render:** abra o navegador do celular, entre em
+   render.com e crie a conta (pode ser com a conta do Google ou do
+   GitHub). É grátis, sem cartão.
+2. **Coloque o código num repositório:** o Render lê o código do
+   GitHub. Crie um repositório novo no GitHub pelo celular e suba o
+   conteúdo do `gg-bilhar-render.zip` (ou da pasta `gg-bilhar-render/`).
+   O `render.yaml` já vai dentro do zip, na raiz do repositório.
+   Se preferir, peça à Sol para preparar o repositório quando chegar
+   nesta etapa.
+3. **Crie o serviço:** no painel do Render, toque em **New → Web
+   Service** e escolha o repositório do passo 2. O Render encontra o
+   `render.yaml` na raiz sozinho (Blueprint).
+4. **Escolha o plano Free:** na parte de Instance Type, escolha
+   **Free** (512 MB, 750 horas por mês). O serviço dorme depois de
+   15 minutos sem ninguém jogar e demora uns 50 segundos para acordar
+   na primeira visita — depois joga normal.
+5. **Preencha as variáveis de ambiente** (aba Environment do serviço).
+   Deixe os campos vazios no `render.yaml` e preencha só no painel:
+
+   | Variável | O que colocar | Onde pegar |
+   |---|---|---|
+   | `DATABASE_URL` | String de conexão do Postgres do Supabase | Supabase → Settings → Database → Connection string → URI, trocando `[YOUR-PASSWORD]` pela senha do banco criada com o projeto |
+   | `INFINITE_PAY_API_KEY` | Chave da API de Checkout da InfinitePay | App ou Conta Web da InfinitePay → Configurações do Checkout → Checkout Integrado → API Key |
+   | `ADMIN_EMAIL` | E-mail de login do dono (o seu e-mail do cadastro no jogo) | O e-mail que você usou para criar a sua conta no GG Bilhar. Só a conta com esse e-mail abre o Painel Admin e roda ações de Admin. Se ficar vazio, o dono é a primeira conta criada no jogo — mas preencha para travar de vez. |
+   | `SUPABASE_URL` | (vazio — já está no código) | Só preencher se o projeto Supabase mudar um dia |
+   | `SUPABASE_ANON_KEY` | (vazio — já está no código) | Só preencher se o projeto Supabase mudar um dia |
+
+   **Painel Admin travado para o dono:** qualquer jogador que tentar abrir o Painel Admin ou chamar uma ação de Admin sem ser o dono recebe "Acesso negado" e não vê nenhum dado de Admin — e a tentativa fica registrada na aba AntiXit do painel. O botão Admin nem aparece no lobby para quem não é dono. Não coloque e-mail ou senha em nenhum arquivo: só no campo `ADMIN_EMAIL` do painel do Render.
+
+   **Nunca** cole a senha do banco nem a chave da InfinitePay em chat,
+   print ou arquivo — só nesses campos do painel do Render.
+6. **Deploy:** toque em **Create Web Service**. O Render vai instalar
+   as dependências, compilar e subir o serviço. No fim, ele mostra a
+   URL pública do jogo (algo como `https://gg-bilhar.onrender.com` —
+   o endereço real só existe depois deste passo).
+7. **Banco de dados:** o jogo já sobe com o banco local (SQLite) e
+   as migrations aplicadas sozinhas na primeira subida. A migration
+   do Supabase (SQL Editor → cole o arquivo
+   `supabase/migrations/0001_gg_bilhar_schema.sql` inteiro → Run,
+   depois a `0002` e a `0003` da mesma pasta) continua valendo para
+   o futuro, mas **não muda o banco que o jogo usa hoje**: o servidor
+   standalone v2.42 ainda grava tudo no SQLite local, mesmo com a
+   `DATABASE_URL` configurada (ver seção 5). Rode as migrations do
+   Supabase mesmo assim para deixar o banco pronto para quando o
+   modo Postgres for ligado.
+8. **Coloque a URL no site:** abra o `index.html` desta pasta e troque
+   `SUA-URL-PUBLICA-AQUI` pela URL do passo 6, no botão
+   "Jogar no navegador".
+
+## 3. O que o Render vai pedir
+
+- Conta no Render (grátis, sem cartão).
+- Repositório GitHub com o código (o zip desta pasta).
+- Plano **Free** na criação do serviço.
+- As 5 variáveis de ambiente da tabela acima (as 2 secretas são
+  obrigatórias para o jogo valer de verdade; as 2 do Supabase já
+  estão no código e podem ficar vazias; o `ADMIN_EMAIL` trava o
+  Painel Admin para o dono).
+- Nada de domínio: o Render dá um endereço `onrender.com` grátis com
+  HTTPS. Domínio próprio é opcional, depois.
+
+## 4. O que já está pronto neste pacote
+
+- Código v2.42 completo, com cadastro nome/e-mail/senha, Supabase
+  ligado, links InfinitePay colados e entrega automática preparada
+  (a chave da InfinitePay só falta entrar como variável de ambiente).
+- **Servidor standalone** (`server/src/standalone.ts`, script `start`):
+  escuta em `process.env.PORT`, serve o cliente e despacha as ações
+  do jogo com o mesmo `Ctx` do runtime do Muse (banco SQLite local
+  com migrations aplicadas na subida, blobs em disco, handlers
+  privilegiados no mesmo processo). Testado localmente (seção 5).
+- **SDK vendado** (`vendor/space-sdk.tgz`): `bun install` funciona
+  numa cópia limpa, sem caminho local.
+- `render.yaml` com o serviço, o plano free e as variáveis, dentro
+  do zip na raiz.
+- `.env.example` com os campos vazios e as instruções de onde pegar
+  cada valor.
+- Migrations do Postgres prontas para rodar no Supabase.
+
+## 5. O que foi resolvido, o que foi testado e o que ainda falta
+
+### Resolvido em 2026-12-07: os 2 bloqueios do deploy
+
+**1) Servidor standalone — existe agora.** O arquivo
+`server/src/standalone.ts` (Bun + TypeScript) escuta em
+`process.env.PORT`, serve o `client/dist` (com fallback SPA) e
+despacha `POST /actions` para o mesmo `server/src/actions.ts` do
+jogo, montando o mesmo `Ctx` do runtime do Muse: banco SQLite
+local (libsql + drizzle, migrations `drizzle/0001–0016` aplicadas
+na subida), blobs em disco (fotos de perfil em `/blobs/...`) e os
+handlers privilegiados (`server/src/privileged.ts`) rodando no
+mesmo processo — a chave da InfinitePay continua sendo lida só do
+ambiente e nunca é logada nem devolvida. O `package.json` ganhou
+o script `"start": "bun run server/src/standalone.ts"` e o
+`render.yaml` usa `bun run start`. Nenhuma ação do jogo foi
+reescrita: o despachante valida argumentos e respostas com os
+mesmos schemas zod das definições. Detalhe de build: o script
+`build:client` define `HATCH_SPACES_BUILD_DRIVER=1` ao chamar o
+`buildClient()` do SDK — essa variável é a trava do pipeline do
+artefato ao vivo; aqui ela é usada de propósito no build
+standalone desta cópia (que não é o artefato ao vivo e nunca
+volta para ele).
+
+**2) SDK vendado — `bun install` funciona numa cópia limpa.** O
+`package.json` aponta para `"@hatch/space-sdk":
+"file:./vendor/space-sdk.tgz"` (cópia do `.tgz` 0.19.1 dentro do
+repositório, com o mesmo hash do original) e não há mais nenhum
+caminho `/opt/hatch` no `package.json` nem no `bun.lock`. A única
+outra dependência local era o próprio SDK — não há `base-ui.tgz`,
+`muse-ui.tgz` ou outro `file:` no projeto.
+
+### Testado localmente, de verdade (2026-12-07)
+
+Numa **cópia limpa** da pasta (em `/tmp/gg-standalone-test`, sem
+nada de `/opt/hatch`, sem segredos no ambiente), rodado na ordem:
+
+```
+bun install        # 88 pacotes instalados, sem erro
+bun run build      # servidor (actions.js) + cliente (client/dist)
+PORT=3000 bun run start
+```
+
+E conferido com curl, com o servidor no ar:
+
+| Teste | Resultado |
+|---|---|
+| `GET /` | HTTP 200, HTML do jogo |
+| `GET /healthz` | HTTP 200, `{"ok":true,"mode":"local"}` |
+| `POST /actions getSupabaseStatus` | HTTP 200, `mode:"local"`, `authOk:true`, `authStatus:200`, `databaseUrlConfigured:false` (o check ao vivo no Supabase rodou e o handler privilegiado `readDatabaseEnv` respondeu) |
+| `POST /actions createProfile` | HTTP 200, `{"profileId":1}` |
+| `POST /actions loginProfile` | HTTP 200, mesmo perfil |
+| `POST /actions getState` | HTTP 200, perfil nível 1 com 1.000 moedas, 6 missões, 1 linha no ledger (bônus de boas-vindas) |
+| `POST /actions setProfilePhoto` | HTTP 200, `photoUrl:"/blobs/profile-photo/1"`; `GET /blobs/profile-photo/1` devolve o PNG (`image/png`) |
+| `POST /actions` com ação inexistente | HTTP 404, `{"error":"Ação desconhecida: ..."}` |
+| E-mail duplicado no cadastro | HTTP 400 com a mensagem em português do jogo |
+| Reinício do servidor | perfil e foto continuam lá (`listPlayers` mostra o perfil com a `photoUrl`) |
+| Banco | `data/app.db` criado com as 22 tabelas (20 do jogo + controle das migrations) |
+
+### O que ainda falta — com honestidade
+
+**a) O deploy no Render em si não foi testado.** Ninguém subiu
+este pacote no Render ainda. O que foi provado é que uma cópia
+limpa instala, compila e sobe localmente com os mesmos comandos
+do `render.yaml` (`bun install && bun run build` / `bun run
+start`). No Render pode aparecer diferença de versão do Bun (a
+`.bun-version` pina a 1.3.10) ou de rede — se o build falhar lá,
+o log do Render diz onde.
+
+**b) O modo Postgres continua desligado.** Com `DATABASE_URL`
+configurada, o servidor standalone **detecta** a variável (e o
+Admin mostra o modo "supabase", como o jogo já faz hoje no Muse),
+mas **os dados continuam no SQLite local**. Por quê: o
+`server/src/schema.ts` é `drizzle-orm/sqlite-core` e as ações usam
+os campos de data como objetos `Date` (`createdAt.toISOString()`,
+`updatedAt.getTime()` em `actions.ts`) — mas a migration Postgres
+define esses campos como `bigint` (milissegundos), então um driver
+Postgres devolveria números e essas chamadas quebrariam. Ligar o
+Postgres exige um schema `pg-core` espelhado + ajustes nesses
+pontos + um Postgres para testar — ou seja, uma camada nova de
+banco, não um ajuste — e aqui não há Postgres para testar (nem
+senha do Supabase para este trabalho). Por isso o servidor avisa
+no log quando a variável existe e segue no modo local, em vez de
+fingir que usa o Postgres.
+
+**c) Disco efêmero no plano free.** No Render free, o `data/`
+(banco local + fotos) vive no disco da instância e **se perde a
+cada redeploy ou reinício**. Perfis criados no site somem quando
+o serviço reinicia. Isso só se resolve com o modo Postgres (item
+b) ou um disco persistente pago. Não jogue valendo achando que os
+perfis do site vão durar para sempre enquanto for SQLite local.
+
+**d) Pagamento real ainda não testado.** A entrega automática só
+funciona de verdade com a `INFINITE_PAY_API_KEY` no ambiente do
+Render e um pagamento real — o caminho automático foi testado
+antes sem a chave (modo manual), não com a chave.
+
+**e) APK da v2.42 ainda não compilado.** O APK de teste na pasta
+é o da v2.38; o da v2.42 precisa ser compilado à parte.
+

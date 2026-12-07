@@ -150,11 +150,13 @@ function ProfileEditor({
   toast,
   isCurrent,
   onDeleted,
+  callerId,
 }: {
   profile: AdminProfile;
   toast: (m: string) => void;
   isCurrent: boolean;
   onDeleted: () => void;
+  callerId: number;
 }) {
   const queryClient = useQueryClient();
   const [coinsSet, setCoinsSet] = useState(String(profile.coins));
@@ -188,7 +190,7 @@ function ProfileEditor({
 
   const setWallet = useMutation({
     mutationFn: async () =>
-      api.adminSetWallet({ profileId: profile.id, coins: intOf(coinsSet), gems: intOf(gemsSet) }),
+      api.adminSetWallet({ callerProfileId: callerId, profileId: profile.id, coins: intOf(coinsSet), gems: intOf(gemsSet) }),
     onSuccess: (r) => {
       toast(`Saldo de ${profile.name} definido: ${fmt(r.coins)} moedas e ${fmt(r.gems)} gemas.`);
       refresh();
@@ -198,6 +200,7 @@ function ProfileEditor({
   const adjust = useMutation({
     mutationFn: async (sign: 1 | -1) =>
       api.adminAdjustWallet({
+        callerProfileId: callerId,
         profileId: profile.id,
         coinsDelta: sign * Math.abs(intOf(adjCoins)),
         gemsDelta: sign * Math.abs(intOf(adjGems)),
@@ -211,6 +214,7 @@ function ProfileEditor({
   const updateProfile = useMutation({
     mutationFn: async () =>
       api.adminUpdateProfile({
+        callerProfileId: callerId,
         profileId: profile.id,
         name: name.trim(),
         level: intOf(level),
@@ -227,7 +231,7 @@ function ProfileEditor({
     onError: fail,
   });
   const grant = useMutation({
-    mutationFn: async (itemId: string) => api.adminGrantItem({ profileId: profile.id, itemId }),
+    mutationFn: async (itemId: string) => api.adminGrantItem({ callerProfileId: callerId, profileId: profile.id, itemId }),
     onSuccess: (_r, itemId) => {
       toast(`Item entregue para ${profile.name}.`);
       setGrantId("");
@@ -237,7 +241,7 @@ function ProfileEditor({
     onError: fail,
   });
   const revoke = useMutation({
-    mutationFn: async (itemId: string) => api.adminRevokeItem({ profileId: profile.id, itemId }),
+    mutationFn: async (itemId: string) => api.adminRevokeItem({ callerProfileId: callerId, profileId: profile.id, itemId }),
     onSuccess: () => {
       toast("Item removido do inventário.");
       refresh();
@@ -245,7 +249,7 @@ function ProfileEditor({
     onError: fail,
   });
   const reset = useMutation({
-    mutationFn: async () => api.adminResetProfile({ profileId: profile.id }),
+    mutationFn: async () => api.adminResetProfile({ callerProfileId: callerId, profileId: profile.id }),
     onSuccess: () => {
       toast(`${profile.name} foi reiniciado do zero.`);
       setConfirmReset(false);
@@ -254,7 +258,7 @@ function ProfileEditor({
     onError: fail,
   });
   const del = useMutation({
-    mutationFn: async () => api.adminDeleteProfile({ profileId: profile.id }),
+    mutationFn: async () => api.adminDeleteProfile({ callerProfileId: callerId, profileId: profile.id }),
     onSuccess: () => {
       toast(`Perfil ${profile.name} excluído.`);
       refresh();
@@ -314,8 +318,7 @@ function ProfileEditor({
             type="button"
             className="gg-btn-ghost px-2.5 py-1.5 text-xs"
             onClick={() =>
-              void api
-                .adminAdjustWallet({ profileId: profile.id, coinsDelta: v, gemsDelta: 0 })
+              void api.adminAdjustWallet({ callerProfileId: callerId, profileId: profile.id, coinsDelta: v, gemsDelta: 0 })
                 .then(() => {
                   toast(`+${fmt(v)} moedas para ${profile.name}.`);
                   refresh();
@@ -332,8 +335,7 @@ function ProfileEditor({
             type="button"
             className="gg-btn-ghost px-2.5 py-1.5 text-xs"
             onClick={() =>
-              void api
-                .adminAdjustWallet({ profileId: profile.id, coinsDelta: 0, gemsDelta: v })
+              void api.adminAdjustWallet({ callerProfileId: callerId, profileId: profile.id, coinsDelta: 0, gemsDelta: v })
                 .then(() => {
                   toast(`+${fmt(v)} gemas para ${profile.name}.`);
                   refresh();
@@ -524,11 +526,13 @@ function ItemEditor({
   isNew,
   toast,
   onClose,
+  callerId,
 }: {
   initial: ShopItem;
   isNew: boolean;
   toast: (m: string) => void;
   onClose: () => void;
+  callerId: number;
 }) {
   const queryClient = useQueryClient();
   const [item, setItem] = useState<ShopItem>(initial);
@@ -577,7 +581,7 @@ function ItemEditor({
         payload.frameCss = item.frameCss ?? "transparent";
         if (item.modelKey) payload.modelKey = item.modelKey;
       }
-      return api.adminUpsertItem({ item: payload });
+      return api.adminUpsertItem({ callerProfileId: callerId, item: payload });
     },
     onSuccess: () => {
       toast(`"${item.name}" salvo — já está valendo na loja e nas partidas.`);
@@ -588,7 +592,7 @@ function ItemEditor({
   });
 
   const remove = useMutation({
-    mutationFn: async () => api.adminRemoveItem({ itemId: item.id }),
+    mutationFn: async () => api.adminRemoveItem({ callerProfileId: callerId, itemId: item.id }),
     onSuccess: () => {
       toast(`"${item.name}" saiu da loja. Quem já tinha, mantém no inventário.`);
       refresh();
@@ -920,7 +924,7 @@ function ItemEditor({
   );
 }
 
-function ItemsTab({ toast, catalog }: { toast: (m: string) => void; catalog: CatalogSync | undefined }) {
+function ItemsTab({ toast, catalog, callerId }: { toast: (m: string) => void; catalog: CatalogSync | undefined; callerId: number }) {
   const queryClient = useQueryClient();
   const [category, setCategory] = useState<"todos" | ShopItem["category"]>("todos");
   const [editing, setEditing] = useState<{ item: ShopItem; isNew: boolean } | null>(null);
@@ -930,7 +934,7 @@ function ItemsTab({ toast, catalog }: { toast: (m: string) => void; catalog: Cat
   const overrideIds = new Set((catalog?.overrides ?? []).map((i) => i.id));
 
   const restore = useMutation({
-    mutationFn: async (item: ShopItem) => api.adminUpsertItem({ item }),
+    mutationFn: async (item: ShopItem) => api.adminUpsertItem({ callerProfileId: callerId, item }),
     onSuccess: (_r, item) => {
       toast(`"${item.name}" voltou para a loja.`);
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
@@ -977,6 +981,7 @@ function ItemsTab({ toast, catalog }: { toast: (m: string) => void; catalog: Cat
           isNew={editing.isNew}
           toast={toast}
           onClose={() => setEditing(null)}
+          callerId={callerId}
         />
       )}
 
@@ -1067,15 +1072,15 @@ type PassRewardData = PassConfigData["tiers"][number]["free"];
  * swaps its banner and rewrites every tier's rewards (coins, gems or
  * any catalog item, per track) — the pass screen and the reward claims
  * read the saved configuration, never a hardcoded copy. */
-function PassEditor({ toast }: { toast: (m: string) => void }) {
+function PassEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({}) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
   const [draft, setDraft] = useState<PassConfigData | null>(null);
   const config = draft ?? settingsQ.data?.passConfig ?? null;
   const items = getShopItems();
 
   const save = useMutation({
-    mutationFn: async () => api.adminUpdatePassConfig({ config: config! }),
+    mutationFn: async () => api.adminUpdatePassConfig({ callerProfileId: callerId, config: config! }),
     onSuccess: () => {
       toast("Passe salvo — nome, banner e recompensas já estão valendo.");
       setDraft(null);
@@ -1231,9 +1236,9 @@ function PassEditor({ toast }: { toast: (m: string) => void }) {
  * re-confirms with payment_check first, because the webhook has no
  * signature). Without it, the manual links and the manual confirmation
  * below keep working as the fallback. */
-function InfinitePayPanel({ toast }: { toast: (m: string) => void }) {
+function InfinitePayPanel({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const statusQ = useQuery({ queryKey: ["infinitepay-status"], queryFn: () => api.getInfinitePayStatus({}) });
+  const statusQ = useQuery({ queryKey: ["infinitepay-status"], queryFn: () => api.getInfinitePayStatus({ callerProfileId: callerId }) });
   const [handle, setHandle] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
   const [redirectUrl, setRedirectUrl] = useState<string | null>(null);
@@ -1242,6 +1247,7 @@ function InfinitePayPanel({ toast }: { toast: (m: string) => void }) {
   const save = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
+        callerProfileId: callerId,
         infinitePayHandle: (handle ?? data?.handle ?? "tiago-guilherme-467").trim(),
         infinitePayWebhookUrl: (webhookUrl ?? data?.webhookUrl ?? "").trim(),
         infinitePayRedirectUrl: (redirectUrl ?? data?.redirectUrl ?? "").trim(),
@@ -1343,11 +1349,11 @@ function InfinitePayPanel({ toast }: { toast: (m: string) => void }) {
   );
 }
 
-function RechargeTab({ toast }: { toast: (m: string) => void }) {
+function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const packsQ = useQuery({ queryKey: ["admin-recharge-packs"], queryFn: () => api.adminGetRechargePacks({}) });
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({}) });
-  const ordersQ = useQuery({ queryKey: ["admin-orders"], queryFn: () => api.adminListOrders({}) });
+  const packsQ = useQuery({ queryKey: ["admin-recharge-packs"], queryFn: () => api.adminGetRechargePacks({ callerProfileId: callerId }) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
+  const ordersQ = useQuery({ queryKey: ["admin-orders"], queryFn: () => api.adminListOrders({ callerProfileId: callerId }) });
   const [rows, setRows] = useState<RechargePackRow[] | null>(null);
   const [eliteBrl, setEliteBrl] = useState<string | null>(null);
   const [elitePayLink, setElitePayLink] = useState<string | null>(null);
@@ -1371,6 +1377,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
   const savePacks = useMutation({
     mutationFn: async () =>
       api.adminSaveRechargePacks({
+        callerProfileId: callerId,
         packs: packs.map((r) => ({
           id: r.id,
           kind: r.kind,
@@ -1392,6 +1399,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
   const saveEliteBrl = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
+        callerProfileId: callerId,
         elitePassBrl: Math.max(0, reaisToCents(eliteBrl ?? centsToReais(settingsQ.data?.elitePassBrl ?? 2490))),
         elitePassPayLink: (elitePayLink ?? settingsQ.data?.elitePassPayLink ?? "").trim(),
       }),
@@ -1408,6 +1416,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
   const saveAdLink = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
+        callerProfileId: callerId,
         adLink: (adLink ?? settingsQ.data?.adLink ?? "").trim(),
         admobWatchUnitId: (watchUnitId ?? settingsQ.data?.admobWatchUnitId ?? "ca-app-pub-6698872499975353/6614266260").trim(),
         admobWatchName: (watchName ?? settingsQ.data?.admobWatchName ?? "Assistir e Ganhar").trim(),
@@ -1423,7 +1432,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar os anúncios."),
   });
   const confirmOrder = useMutation({
-    mutationFn: async (orderId: number) => api.adminConfirmOrder({ orderId }),
+    mutationFn: async (orderId: number) => api.adminConfirmOrder({ callerProfileId: callerId, orderId }),
     onSuccess: () => {
       toast("Pagamento confirmado — o pedido foi creditado ao jogador.");
       void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
@@ -1433,7 +1442,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao confirmar o pedido."),
   });
   const cancelOrder = useMutation({
-    mutationFn: async (orderId: number) => api.adminCancelOrder({ orderId }),
+    mutationFn: async (orderId: number) => api.adminCancelOrder({ callerProfileId: callerId, orderId }),
     onSuccess: () => {
       toast("Pedido cancelado.");
       void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
@@ -1641,7 +1650,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
         </label>
       </div>
 
-      <PassEditor toast={toast} />
+      <PassEditor toast={toast} callerId={callerId} />
 
       <div className="gg-panel p-4">
         <p className="flex items-center gap-2 font-black">
@@ -1717,7 +1726,7 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
         </div>
       </div>
 
-      <InfinitePayPanel toast={toast} />
+      <InfinitePayPanel toast={toast} callerId={callerId} />
 
       <div className="gg-panel p-4">
         <p className="flex items-center gap-2 font-black">
@@ -1780,9 +1789,9 @@ function RechargeTab({ toast }: { toast: (m: string) => void }) {
 }
 
 // ------------------------------------------------------------ economy tab --
-function EconomyTab({ toast }: { toast: (m: string) => void }) {
+function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({}) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
   const [startingCoins, setStartingCoins] = useState<string | null>(null);
   const [dailyReward, setDailyReward] = useState<string | null>(null);
   const [winCoins, setWinCoins] = useState<string | null>(null);
@@ -1794,6 +1803,7 @@ function EconomyTab({ toast }: { toast: (m: string) => void }) {
   const save = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
+        callerProfileId: callerId,
         startingCoins: intOf(v(startingCoins, data?.startingCoins)),
         dailyReward: intOf(v(dailyReward, data?.dailyReward)),
         winCoins: intOf(v(winCoins, data?.winCoins)),
@@ -1860,9 +1870,9 @@ function EconomyTab({ toast }: { toast: (m: string) => void }) {
 // their odds are fully the owner's.
 type RoulettePrizeRow = ApiResponse<typeof api, "adminGetRoulette">["prizes"][number];
 
-function RouletteTab({ toast }: { toast: (m: string) => void }) {
+function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({}) });
+  const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({ callerProfileId: callerId }) });
   const [prizes, setPrizes] = useState<RoulettePrizeRow[] | null>(null);
   const [adLink, setAdLink] = useState<string | null>(null);
   const [admobAppId, setAdmobAppId] = useState<string | null>(null);
@@ -1891,6 +1901,7 @@ function RouletteTab({ toast }: { toast: (m: string) => void }) {
   const save = useMutation({
     mutationFn: async () =>
       api.adminUpdateRoulette({
+        callerProfileId: callerId,
         prizes: rows,
         adLink: link,
         admobAppId: appId.trim(),
@@ -2136,14 +2147,14 @@ const ANTIXIT_KIND_LABELS: Record<string, string> = {
   roleta_giro_rapido: "Giro da roleta rápido demais",
 };
 
-function AntiXitTab() {
-  const eventsQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({}) });
+function AntiXitTab({ callerId }: { callerId: number }) {
+  const eventsQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ callerProfileId: callerId }) });
   const events = eventsQ.data?.events ?? [];
   // Invasion simulation battery (Versão 2.22): synthetic cheat payloads
   // judged by the same pure AntiXit rules the live guards call. The
   // action is read-only — running it never touches real data.
   const sim = useMutation({
-    mutationFn: async () => api.adminAntiXitSimulations({}),
+    mutationFn: async () => api.adminAntiXitSimulations({ callerProfileId: callerId }),
   });
   return (
     <div className="mt-3 space-y-3">
@@ -2249,8 +2260,8 @@ function AntiXitTab() {
 // two steps that remain on the hosting side. The connection string
 // (DATABASE_URL) is a hosting environment variable: it is never typed,
 // shown or stored here — only whether the environment carries it.
-function BancoTab() {
-  const statusQ = useQuery({ queryKey: ["supabase-status"], queryFn: () => api.getSupabaseStatus({}) });
+function BancoTab({ callerId }: { callerId: number }) {
+  const statusQ = useQuery({ queryKey: ["supabase-status"], queryFn: () => api.getSupabaseStatus({ callerProfileId: callerId }) });
   const s: SupabaseStatus | undefined = statusQ.data;
 
   const statusCard = (label: string, value: string, ok: boolean | null, hint?: string) => (
@@ -2386,9 +2397,12 @@ export function AdminScreen({
 }) {
   const [tab, setTab] = useState<"jogadores" | "itens" | "recarga" | "economia" | "roleta" | "antixit" | "banco">("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({}) });
+  // O acesso é verificado no servidor antes de carregar qualquer dado de Admin.
+  const accessQ = useQuery({ queryKey: ["admin-access", currentProfileId], queryFn: () => api.checkAdminAccess({ profileId: currentProfileId }) });
+  const isAdmin = accessQ.data?.isAdmin === true;
+  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ callerProfileId: currentProfileId }), enabled: isAdmin });
   const catalogQ = useQuery({ queryKey: ["catalog"], queryFn: () => api.getCatalogSync({}) });
-  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({}) });
+  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ callerProfileId: currentProfileId }), enabled: isAdmin });
   const profiles = profilesQ.data?.profiles ?? [];
   const selected = profiles.find((p) => p.id === selectedId) ?? null;
   const totalCoins = profiles.reduce((s, p) => s + p.coins, 0);
@@ -2407,6 +2421,31 @@ export function AdminScreen({
       {icon} {label}
     </button>
   );
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+        <div className="flex items-center gap-3 pt-4 pt-safe">
+          <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
+            <ChevronLeft size={22} />
+          </button>
+          <h1 className="flex flex-1 items-center gap-2 text-xl font-black tracking-wide">
+            <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
+          </h1>
+        </div>
+        <div className="gg-panel mt-6 p-4">
+          <p className="flex items-center gap-2 font-black">
+            <Shield size={18} className="text-red-300" aria-hidden /> Acesso negado
+          </p>
+          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+            {accessQ.isPending
+              ? "Verificando acesso…"
+              : "Somente o dono pode abrir o Painel Admin."}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
@@ -2508,6 +2547,7 @@ export function AdminScreen({
                     toast={toast}
                     isCurrent={p.id === currentProfileId}
                     onDeleted={() => setSelectedId(null)}
+                    callerId={currentProfileId}
                   />
                 )}
               </li>
@@ -2519,12 +2559,12 @@ export function AdminScreen({
         </div>
       )}
 
-      {tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} />}
-      {tab === "recarga" && <RechargeTab toast={toast} />}
-      {tab === "economia" && <EconomyTab toast={toast} />}
-      {tab === "roleta" && <RouletteTab toast={toast} />}
-      {tab === "antixit" && <AntiXitTab />}
-      {tab === "banco" && <BancoTab />}
+      {tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
+      {tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
+      {tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
+      {tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}
+      {tab === "antixit" && <AntiXitTab callerId={currentProfileId} />}
+      {tab === "banco" && <BancoTab callerId={currentProfileId} />}
 
       <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
         <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />

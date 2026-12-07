@@ -2108,6 +2108,12 @@ function Lobby({
     queryKey: ["roulette", profile.id],
     queryFn: () => api.getRoulette({ profileId: profile.id }),
   });
+  // Painel Admin: só o dono vê o botão — a verificação é no servidor.
+  const adminAccessQ = useQuery({
+    queryKey: ["admin-access", profile.id],
+    queryFn: () => api.checkAdminAccess({ profileId: profile.id }),
+  });
+  const isAdmin = adminAccessQ.data?.isAdmin === true;
   const rouletteSpins = rouletteQ.data?.spins ?? 0;
 
   const daily = useMutation({
@@ -2523,7 +2529,7 @@ function Lobby({
         {menuBtn("Anúncios", <Clapperboard size={24} />, () => go("ads"))}
         {menuBtn("Amigos", <Users size={24} />, () => go("friends"))}
         {menuBtn("Perfil", <User size={24} />, () => go("profile"))}
-        {menuBtn("Admin", <Shield size={24} />, () => go("admin"))}
+        {isAdmin && menuBtn("Admin", <Shield size={24} />, () => go("admin"))}
       </div>
 
       {/* match setup sheet */}
