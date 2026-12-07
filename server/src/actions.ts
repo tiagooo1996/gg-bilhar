@@ -191,6 +191,11 @@ async function getPassConfig(ctx: Ctx): Promise<PassConfig> {
   return DEFAULT_PASS_CONFIG;
 }
 
+// Bônus do app (Versão 2.44): 30 diamantes para quem baixa o APK e
+// joga pelo aplicativo — uma única vez por perfil e uma única vez por
+// aparelho (ver claimAppReward).
+const APP_REWARD_GEMS = 30;
+
 // Assistir e Ganhar (Watch Ads Get Rewards): reward per total-views tier.
 // Tier 10 grants a 1-hour trial of the golden cue; tier 30 grants the
 // Fire Dragon cue skin permanently.
@@ -3068,6 +3073,76 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       return { coins, gems, adViews: profile.adViews };
+    },
+  }),
+
+  // Bônus do app (Versão 2.44): 30 diamantes para quem baixa o APK e
+  // joga pelo aplicativo — uma única vez por perfil e uma única vez
+  // por aparelho. O cliente só chama quando roda na plataforma nativa
+  // (Capacitor isNativePlatform); o servidor não consegue provar a
+  // origem sozinho — um cliente web poderia chamar a ação direto —,
+  // mas a trava é por perfil + aparelho, então o pior caso é um
+  // resgate de 30 diamantes, nunca uma fazenda: a segunda tentativa
+  // (mesmo perfil, outra conta no mesmo aparelho, ou duas chamadas ao
+  // mesmo tempo) devolve alreadyClaimed sem pagar de novo.
+  claimAppReward: defineAction({
+    description:
+      "Credits the 30-diamond bonus for playing in the native app (APK) — once per profile and once per device. Returns alreadyClaimed instead of paying again.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      deviceId: z.string().min(8).max(64),
+    }),
+    response: z.object({
+      credited: z.boolean(),
+      gems: z.number(),
+      alreadyClaimed: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const byProfile = await db
+        .select()
+        .from(schema.appRewards)
+        .where(eq(schema.appRewards.profileId, profile.id))
+        .limit(1);
+      if (byProfile[0]) {
+        return { credited: false, gems: profile.gems, alreadyClaimed: true };
+      }
+      const byDevice = await db
+        .select()
+        .from(schema.appRewards)
+        .where(eq(schema.appRewards.deviceId, args.deviceId))
+        .limit(1);
+      if (byDevice[0]) {
+        return { credited: false, gems: profile.gems, alreadyClaimed: true };
+      }
+      // record the claim FIRST: the unique indexes on profile_id and
+      // device_id turn a concurrent second claim into an error instead
+      // of a second payout (same pattern as claimAdReward).
+      try {
+        await db
+          .insert(schema.appRewards)
+          .values({ profileId: profile.id, deviceId: args.deviceId });
+      } catch {
+        return { credited: false, gems: profile.gems, alreadyClaimed: true };
+      }
+      const gems = profile.gems + APP_REWARD_GEMS;
+      await db
+        .update(schema.profiles)
+        .set({ gems })
+        .where(eq(schema.profiles.id, profile.id));
+      // ledger line: the delta is diamonds, and balanceAfter carries
+      // the NEW gem balance (coin lines carry the coin balance — the
+      // reason says "diamantes" so the history reads correctly).
+      await addLedger(
+        ctx,
+        profile.id,
+        APP_REWARD_GEMS,
+        "Bônus do app: +30 diamantes por jogar no aplicativo",
+        gems,
+      );
+      ctx.invalidateQueries();
+      return { credited: true, gems, alreadyClaimed: false };
     },
   }),
 

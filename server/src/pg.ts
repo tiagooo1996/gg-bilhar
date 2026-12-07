@@ -19,12 +19,12 @@
 //   banco (toda ação falharia do mesmo jeito, mas sem explicar nada).
 //
 // Migrations: na subida, o servidor aplica supabase/migrations/
-// 0001–0003.sql na ordem, com UM cliente do pool. Os arquivos são
+// 0001–0004.sql na ordem, com UM cliente do pool. Os arquivos são
 // idempotentes (IF NOT EXISTS / ADD COLUMN IF NOT EXISTS), então
 // rodar de novo com o banco pronto não muda nada — é só uma rede de
 // segurança: se o dono já rodou a migration no SQL Editor do
 // Supabase, aqui não acontece nada; se não rodou, o servidor cria as
-// 20 tabelas sozinho na primeira subida. RLS é ativado pelos arquivos,
+// 21 tabelas sozinho na primeira subida. RLS é ativado pelos arquivos,
 // sem policies: o servidor conecta como dono das tabelas e não é
 // afetado pelo RLS.
 //
@@ -44,6 +44,7 @@ const PG_MIGRATION_FILES = [
   "0001_gg_bilhar_schema.sql",
   "0002_profile_login_email_senha.sql",
   "0003_purchase_orders_infinitepay.sql",
+  "0004_app_reward.sql",
 ] as const;
 
 export interface PgConnection {
@@ -70,7 +71,7 @@ export function createPgConnection(databaseUrl: string): PgConnection {
   return { pool, db };
 }
 
-/** Aplica as migrations do Supabase (0001–0003) com um cliente do
+/** Aplica as migrations do Supabase (0001–0004) com um cliente do
  * pool. Idempotente: pode rodar toda vez que o servidor sobe. */
 export async function applyPgMigrations(pool: Pool, root: string): Promise<void> {
   const client = await pool.connect();
@@ -96,7 +97,7 @@ export async function countPgGameTables(pool: Pool): Promise<number> {
        'game_settings', 'pass_progress', 'purchase_orders',
        'matchmaking_queue', 'game_invites', 'security_events',
        'match_history', 'friends', 'season_stats', 'season_rewards',
-       'temp_items', 'roulette_state', 'tournaments')`,
+       'temp_items', 'roulette_state', 'tournaments', 'app_rewards')`,
   );
   return Number(rows[0]?.count ?? 0);
 }

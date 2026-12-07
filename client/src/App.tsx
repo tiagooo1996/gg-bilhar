@@ -22,6 +22,7 @@ Clapperboard,
 Coins,
 CreditCard,
 Crown,
+Download,
 ExternalLink,
 Flag,
 Flame,
@@ -2101,6 +2102,30 @@ function Lobby({
   const queryClient = useQueryClient();
   const [sheet, setSheet] = useState<GameMode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  // Download do app (Versão 2.44): botão discreto no fim da tela
+  // inicial — só aparece quando o APK existe no servidor (o probe HEAD
+  // confere o content-type de /gg-bilhar.apk; na prévia do Space, sem
+  // o arquivo, a rota cai no fallback SPA e o botão fica escondido) e
+  // nunca dentro do próprio aplicativo.
+  const [apkAvailable, setApkAvailable] = useState(false);
+  useEffect(() => {
+    if (isNativeApp()) return;
+    let cancelled = false;
+    void fetch("/gg-bilhar.apk", { method: "HEAD" })
+      .then((r) => {
+        if (
+          !cancelled &&
+          r.ok &&
+          (r.headers.get("content-type") ?? "").includes("android.package-archive")
+        ) {
+          setApkAvailable(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem("gg-muted") !== "1");
   // Roleta de Prêmios (Versão 2.35): the home card shows the live spin
   // balance as its badge, straight from the server state
@@ -2531,6 +2556,22 @@ function Lobby({
         {menuBtn("Perfil", <User size={24} />, () => go("profile"))}
         {isAdmin && menuBtn("Admin", <Shield size={24} />, () => go("admin"))}
       </div>
+
+      {/* download do app (Versão 2.44): link pequeno e discreto, sem
+          cor de destaque e sem ocupar um cartão — quem joga no site e
+          baixa o aplicativo ganha 30 diamantes na primeira vez que
+          abre o app (o bônus é creditado pelo servidor). */}
+      {apkAvailable && (
+        <a
+          href="/gg-bilhar.apk"
+          download="gg-bilhar.apk"
+          className="mt-4 flex items-center justify-center gap-1.5 text-center text-[11px] font-bold text-[var(--dim)] opacity-70"
+          aria-label="Baixar o aplicativo GG Bilhar para Android. Jogando no app você ganha 30 diamantes."
+        >
+          <Download size={12} aria-hidden />
+          Baixar o app para Android · jogue no app e ganhe 30 diamantes
+        </a>
+      )}
 
       {/* match setup sheet */}
       {sheet && (
@@ -4255,6 +4296,34 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
 // they live only in the Painel Admin.
 type RouletteData = ApiResponse<typeof api, "getRoulette">;
 type RoulettePrizeT = RouletteData["prizes"][number];
+
+// Plataforma nativa (Versão 2.44): verdadeiro só dentro do aplicativo
+// (APK Capacitor). No navegador — mesmo no celular — é falso: o site
+// aberto no Chrome/Safari não tem o runtime do Capacitor.
+function isNativeApp(): boolean {
+  const w = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  return w.Capacitor?.isNativePlatform?.() === true;
+}
+
+// Identificador do aparelho (Versão 2.44): gerado uma vez e guardado
+// no armazenamento local do app — sobrevive a fechar e reabrir o
+// aplicativo, mas some se o app for desinstalado (aí a trava por
+// perfil continua valendo). Serve para o bônus do app não pagar duas
+// vezes para duas contas no mesmo aparelho.
+function getDeviceId(): string {
+  const KEY = "gg-device-id";
+  try {
+    const existing = localStorage.getItem(KEY);
+    if (existing) return existing;
+    const id = `gg-${crypto.randomUUID()}`;
+    localStorage.setItem(KEY, id);
+    return id;
+  } catch {
+    return `gg-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  }
+}
 
 // AdMob Premiado (Versão 2.37): no APK o anúncio recompensado é
 // exibido pelo SDK nativo do Google AdMob através do plugin do
@@ -6655,6 +6724,30 @@ export function App() {
       cancelled = true;
       window.clearInterval(iv);
     };
+  }, [profileId, queryClient]);
+
+  // Bônus do app (Versão 2.44): na primeira abertura do aplicativo
+  // (plataforma nativa Capacitor) com um perfil logado, o servidor
+  // credita 30 diamantes — uma vez por perfil e por aparelho. Só roda
+  // uma vez por sessão; o servidor é quem trava o segundo resgate, e
+  // quem já recebeu não vê o aviso de novo.
+  const appRewardTriedRef = useRef(false);
+  useEffect(() => {
+    if (profileId == null || appRewardTriedRef.current) return;
+    if (!isNativeApp()) return;
+    appRewardTriedRef.current = true;
+    void api
+      .claimAppReward({ profileId, deviceId: getDeviceId() })
+      .then((r) => {
+        if (r.credited) {
+          toast("Você ganhou 30 diamantes por jogar no app!");
+          void queryClient.invalidateQueries({ queryKey: ["state", profileId] });
+        }
+      })
+      .catch(() => {
+        // best-effort: o bônus pode ser tentado de novo na próxima abertura
+        appRewardTriedRef.current = false;
+      });
   }, [profileId, queryClient]);
 
   const enterProfile = (id: number) => {

@@ -327,3 +327,18 @@ export const tournaments = pgTable("tournaments", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+// Bônus do app (Versão 2.44): espelho Postgres de app_rewards — uma
+// linha por recompensa de 30 diamantes por jogar no aplicativo (APK),
+// com os mesmos dois índices únicos do SQLite (perfil e aparelho).
+export const appRewards = pgTable("app_rewards", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  deviceId: text("device_id").notNull(),
+  claimedAt: epochMs("claimed_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("app_rewards_profile_uq").on(t.profileId),
+  uniqueIndex("app_rewards_device_uq").on(t.deviceId),
+]);

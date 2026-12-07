@@ -35,10 +35,10 @@ porque a string de conexão contém a **senha do banco**.
 ## Criar as tabelas no Supabase (migration)
 
 O arquivo **`migrations/0001_gg_bilhar_schema.sql`** é o schema completo
-do jogo traduzido para Postgres: as 20 tabelas atuais (perfis,
+do jogo traduzido para Postgres: as 21 tabelas atuais (perfis,
 inventário, carteira, missões, conquistas, anúncios, Admin, passe,
 recarga, matchmaking, convites, AntiXit, histórico, amigos, rank global,
-roleta e torneios), com os mesmos nomes, padrões e índices únicos do
+roleta, torneios e o bônus do app), com os mesmos nomes, padrões e índices únicos do
 banco local.
 
 Rodar **uma vez**, por um destes caminhos:
@@ -51,9 +51,9 @@ O arquivo é idempotente (`IF NOT EXISTS`): rodar de novo não apaga nem
 duplica nada. No fim dele, o **RLS fica ligado em todas as tabelas, sem
 policies** — o servidor (que conecta como dono via `DATABASE_URL`)
 trabalha normalmente, e a chave publicável sozinha não lê nem escreve
-nessas tabelas pela Data API. Depois da `0001`, rode a `0002` e a `0003`
-da mesma pasta, do mesmo jeito. **Atalho:** o servidor standalone
-também aplica as três migrations sozinho na subida quando a
+nessas tabelas pela Data API. Depois da `0001`, rode a `0002`, a `0003`
+e a `0004` da mesma pasta, do mesmo jeito. **Atalho:** o servidor standalone
+também aplica as quatro migrations sozinho na subida quando a
 `DATABASE_URL` está configurada — o passo manual é recomendado para
 deixar o banco pronto antes, mas não é obrigatório.
 
@@ -75,7 +75,7 @@ verdade fica salva no repositório.
 - Projeto Supabase: **criado e no ar**, chave publicável válida (auth 200).
 - Cliente Supabase: **configurado** no app e no servidor (URL + chave
   publicável).
-- Migration Postgres: **pronta** neste diretório (`0001–0003`), aguardando
+- Migration Postgres: **pronta** neste diretório (`0001–0004`), aguardando
   ser rodada no projeto (SQL Editor ou `psql`) — ou aplicada sozinha
   pelo servidor na primeira subida com `DATABASE_URL`.
 - `DATABASE_URL`: **aguardando** ser preenchida na hospedagem.

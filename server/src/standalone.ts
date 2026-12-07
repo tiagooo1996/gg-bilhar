@@ -16,6 +16,10 @@
 //   migrations de supabase/ aplicadas na subida); sem ela, o SQLite
 //   local (libsql + drizzle), com as migrations de drizzle/ aplicadas
 //   na subida, exatamente como o jogo roda hoje;
+// - o APK do jogo (apk/gg-bilhar.apk, quando existir no checkout) é
+//   servido em GET /gg-bilhar.apk para o botão discreto "Baixar o app"
+//   da tela inicial — o arquivo é o mesmo APK compilado pela pipeline
+//   em apk/build-manual/ e não vai para dentro do bundle web.
 // - os handlers privilegiados (server/src/privileged.ts) rodam no mesmo
 //   processo e leem o ambiente do servidor — a chave da InfinitePay
 //   (INFINITE_PAY_API_KEY) nunca é logada nem devolvida a nenhuma ação.
@@ -112,12 +116,12 @@ const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().le
 // ------------------------------------------------------------------ db -----
 // Dois modos, escolhidos pela variável DATABASE_URL (ver schema.ts):
 // - COM DATABASE_URL: Postgres do Supabase (pg.ts + schema pg-core).
-//   As migrations supabase/migrations/0001–0003 são aplicadas na subida
+//   As migrations supabase/migrations/0001–0004 são aplicadas na subida
 //   (idempotente — com o banco pronto, não muda nada). Se a conexão
 //   falhar ou faltar tabela, o servidor MORRE com erro claro no log em
 //   vez de subir fingindo que o banco está ligado.
 // - SEM DATABASE_URL: SQLite local em disco (libsql + drizzle), com as
-//   migrations drizzle/0001–0016 aplicadas na subida, como sempre.
+//   migrations drizzle/0001–0017 aplicadas na subida, como sempre.
 
 // Os diretórios são criados ANTES de abrir o banco: o cliente libsql
 // falha se a pasta ainda não existir.
@@ -133,10 +137,10 @@ if (databaseUrlConfigured) {
   try {
     await applyPgMigrations(pg.pool, ROOT);
     const tables = await countPgGameTables(pg.pool);
-    console.log(`[gg-bilhar] Postgres ligado: ${tables}/20 tabelas do jogo no banco`);
-    if (tables < 20) {
+    console.log(`[gg-bilhar] Postgres ligado: ${tables}/21 tabelas do jogo no banco`);
+    if (tables < 21) {
       throw new Error(
-        `só ${tables}/20 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0003 no SQL Editor do Supabase`,
+        `só ${tables}/21 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0004 no SQL Editor do Supabase`,
       );
     }
   } catch (e) {
@@ -415,6 +419,30 @@ async function serveBlob(pathname: string): Promise<Response> {
   return new Response(file);
 }
 
+// Download do aplicativo (Versão 2.44): o botão discreto "Baixar o
+// app" da tela inicial aponta para /gg-bilhar.apk. O arquivo é o APK
+// compilado pela pipeline em apk/build-manual/ e fica no checkout do
+// Render (apk/gg-bilhar.apk) — não é gerado aqui nem vai para o
+// bundle web. Sem o arquivo no disco, a rota devolve 404 e o cliente
+// esconde o botão (o probe HEAD confere o content-type antes de
+// mostrar). HEAD devolve só os cabeçalhos, sem o corpo.
+const APK_PATH = join(ROOT, "apk", "gg-bilhar.apk");
+const APK_HEADERS = {
+  "content-type": "application/vnd.android.package-archive",
+  "content-disposition": 'attachment; filename="gg-bilhar.apk"',
+};
+
+async function serveApk(method: string): Promise<Response> {
+  const file = Bun.file(APK_PATH);
+  if (!(await file.exists())) return new Response("Não encontrado.", { status: 404 });
+  const headers: Record<string, string> = {
+    ...APK_HEADERS,
+    "content-length": String(file.size),
+  };
+  if (method === "HEAD") return new Response(null, { headers });
+  return new Response(file, { headers });
+}
+
 // -------------------------------------------------------------- server -----
 
 const server = Bun.serve({
@@ -439,6 +467,9 @@ const server = Bun.serve({
       }
       if (pathname.startsWith("/blobs/") && req.method === "GET") {
         return await serveBlob(pathname);
+      }
+      if (pathname === "/gg-bilhar.apk" && (req.method === "GET" || req.method === "HEAD")) {
+        return await serveApk(req.method);
       }
       if (req.method === "GET" || req.method === "HEAD") {
         return await serveStatic(pathname);

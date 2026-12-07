@@ -333,3 +333,22 @@ export const tournaments = sqliteTable("tournaments", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+// Bônus do app (Versão 2.44): uma linha por recompensa de 30 diamantes
+// por jogar no aplicativo (APK) — nunca duas para o mesmo perfil e
+// nunca duas para o mesmo aparelho. Os dois índices únicos transformam
+// uma segunda tentativa (mesmo perfil, outra conta no mesmo aparelho,
+// ou duas chamadas ao mesmo tempo) num erro em vez de num segundo
+// pagamento; a ação claimAppReward consulta antes e devolve
+// alreadyClaimed em vez de pagar de novo.
+export const appRewards = sqliteTable("app_rewards", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  deviceId: text("device_id").notNull(),
+  claimedAt: integer("claimed_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("app_rewards_profile_uq").on(t.profileId),
+  uniqueIndex("app_rewards_device_uq").on(t.deviceId),
+]);

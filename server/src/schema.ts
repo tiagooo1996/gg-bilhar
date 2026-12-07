@@ -49,3 +49,4 @@ export const seasonRewards = active.seasonRewards as typeof sqliteSchema.seasonR
 export const tempItems = active.tempItems as typeof sqliteSchema.tempItems;
 export const rouletteState = active.rouletteState as typeof sqliteSchema.rouletteState;
 export const tournaments = active.tournaments as typeof sqliteSchema.tournaments;
+export const appRewards = active.appRewards as typeof sqliteSchema.appRewards;

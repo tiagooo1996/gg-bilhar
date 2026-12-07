@@ -43,9 +43,9 @@ onde o Render espera encontrá-los. Conteúdo:
 - `.bun-version` — versão do Bun pinada (1.4.4); o Render inclui o
   Bun no ambiente quando o repositório tem `bun.lock` na raiz.
 - `render.yaml` — na raiz do zip, pronto para o Render ler.
-- `drizzle/` — migrations do banco local (0001–0016).
-- `supabase/` — migrations do Postgres (0001–0003) + README do banco.
-- `apk/` — projeto Android (só o código; o APK compilado está fora do zip).
+- `drizzle/` — migrations do banco local (0001–0017).
+- `supabase/` — migrations do Postgres (0001–0004) + README do banco.
+- `apk/` — projeto Android + o APK compilado (`apk/gg-bilhar.apk`, servido pelo servidor em `/gg-bilhar.apk`).
 - `package.json`, `bun.lock`, `space.json`, `DATA-PLAN.md`, `.env.example`.
 - Os 7 links de pagamento do InfinitePay já estão no código
   (`server/src/actions.ts`, função que aplica os links do dono) — são
@@ -107,20 +107,20 @@ estão aqui: elas só entram como variáveis de ambiente no Render.
    conforme a variável `DATABASE_URL`:
    - **Com `DATABASE_URL` preenchida (o certo para valer):** na
      primeira subida o servidor aplica sozinho as migrations
-     `supabase/migrations/0001`, `0002` e `0003` (são idempotentes —
-     rodar de novo não apaga nada) e grava tudo no Postgres. Os
-     perfis, moedas, pedidos e o resto sobrevivem a redeploys e
-     reinícios. O Admin mostra o modo "supabase" e o `/healthz`
-     responde `"mode":"postgres"`.
+     `supabase/migrations/0001`, `0002`, `0003` e `0004` (são
+     idempotentes — rodar de novo não apaga nada) e grava tudo no
+     Postgres. Os perfis, moedas, pedidos e o resto sobrevivem a
+     redeploys e reinícios. O Admin mostra o modo "supabase" e o
+     `/healthz` responde `"mode":"postgres"`.
    - **Sem `DATABASE_URL`:** o jogo sobe com o banco local (SQLite)
      e as migrations `drizzle/` aplicadas sozinhas na primeira
      subida — mas no plano free os dados se perdem a cada redeploy.
    - **Passo manual recomendado (faça uma vez):** no Supabase, abra
      o SQL Editor, cole o arquivo
      `supabase/migrations/0001_gg_bilhar_schema.sql` inteiro e toque
-     em Run; repita com a `0002` e a `0003` da mesma pasta. Depois
-     confira com `select count(*) from information_schema.tables
-     where table_schema = 'public';` — tem que dar 20 tabelas. Se
+     em Run; repita com a `0002`, a `0003` e a `0004` da mesma pasta.
+     Depois confira com `select count(*) from information_schema.tables
+     where table_schema = 'public';` — tem que dar 21 tabelas. Se
      você já rodou esses arquivos antes, não precisa rodar de novo:
      o servidor aplica as mesmas migrations na subida e não duplica
      nada.
@@ -232,7 +232,7 @@ E conferido com curl, com o servidor no ar:
 | `POST /actions` com ação inexistente | HTTP 404, `{"error":"Ação desconhecida: ..."}` |
 | E-mail duplicado no cadastro | HTTP 400 com a mensagem em português do jogo |
 | Reinício do servidor | perfil e foto continuam lá (`listPlayers` mostra o perfil com a `photoUrl`) |
-| Banco | `data/app.db` criado com as 22 tabelas (20 do jogo + controle das migrations) |
+| Banco | `data/app.db` criado com as 23 tabelas (21 do jogo + controle das migrations) |
 
 ### O que ainda falta — com honestidade
 
@@ -250,7 +250,7 @@ nomes/defaults/índices; carimbos de tempo como `Date` no código e
 `bigint` epoch ms no banco), `server/src/schema.ts` (escolhe o
 dialeto pela `DATABASE_URL`), `server/src/pg.ts` (pool `pg` com no
 máx. 5 conexões e SSL, aplica as migrations `supabase/migrations/
-0001–0003` na subida, de forma idempotente) e `standalone.ts`
+0001–0004` na subida, de forma idempotente) e `standalone.ts`
 (sobe em modo Postgres quando a variável existe; se a conexão
 falhar ou faltar tabela, o servidor morre com erro claro no log em
 vez de subir fingindo que o banco está ligado). Sem a variável,
@@ -258,7 +258,7 @@ continua no SQLite exatamente como antes.
 
 Testado de verdade contra um Postgres 16 local (não o Supabase do
 dono — a senha dele não foi usada aqui): subida com `DATABASE_URL`
-aplicou as 3 migrations (20/20 tabelas), `GET /healthz` respondeu
+aplicou as 4 migrations (21/21 tabelas), `GET /healthz` respondeu
 `"mode":"postgres"`, e um teste ponta a ponta com 26 verificações
 passou — cadastro e login (senha errada rejeitada), saldo inicial
 de 1.000 moedas, partida registrada, giro diário e giro da roleta,
@@ -285,6 +285,20 @@ funciona de verdade com a `INFINITE_PAY_API_KEY` no ambiente do
 Render e um pagamento real — o caminho automático foi testado
 antes sem a chave (modo manual), não com a chave.
 
-**e) APK da v2.42 ainda não compilado.** O APK de teste na pasta
+**e) Download do app e bônus de 30 diamantes (Versão 2.44).** A tela
+inicial tem um link pequeno e discreto, "Baixar o app para Android ·
+jogue no app e ganhe 30 diamantes", que baixa o APK em
+`/gg-bilhar.apk` (servido pelo próprio servidor a partir de
+`apk/gg-bilhar.apk`). O botão só aparece quando o APK existe no
+servidor e some dentro do próprio aplicativo. Quem abre o jogo no
+app pela primeira vez ganha **30 diamantes** (ação `claimAppReward`,
+uma vez por perfil e uma vez por aparelho — tabela `app_rewards` com
+índice único nos dois — com linha no ledger). O APK precisa ser
+compilado pela pipeline em `apk/build-manual/` e colocado em
+`apk/gg-bilhar.apk` antes do deploy; o vídeo real de anúncio
+(AdMob e Unity Ads) ainda depende dos plugins nativos no APK — ver
+`apk/UNITY-ADS.md` e `apk/GERAR-APK.md`.
+
+**f) APK da v2.42 ainda não compilado.** O APK de teste na pasta
 é o da v2.38; o da v2.42 precisa ser compilado à parte.
 
