@@ -100,7 +100,21 @@ Passos depois do plugin pronto:
 
 - IDs ligados no servidor e no Admin, fluxo de crédito
   inalterado e testado no servidor local.
-- **Vídeo real da Unity NÃO foi visto em nenhum aparelho ainda:**
-  o plugin nativo não existe no projeto, e o APK atual nem o
-  `@capacitor-community/admob` tem instalado — os dois vídeos
-  reais dependem de plugin + APK novo.
+- **Versão 2.44 (2026-12-07): plugin criado e APK novo compilado.**
+  O plugin `UnityAds` vive em
+  `android/app/src/main/java/com/ggbilhar/unityads/UnityAdsPlugin.java`
+  (Java, embrulhando `com.unity3d.ads:unity-ads:4.22.0`), é
+  registrado em `android/app/src/main/assets/capacitor.plugins.json`
+  e compilado pela pipeline em `build-manual/` junto com o
+  `@capacitor-community/admob` 7.0.0 (play-services-ads 23.0.0).
+  O APK v2.44 (`gg-bilhar-v244-teste.apk`) contém os dois plugins.
+- **Vídeo real NÃO foi visto em nenhum aparelho ainda:** nem o da
+  Unity nem o do AdMob foram testados num celular. O próximo passo
+  é instalar o APK v2.44 num aparelho, assistir a um anúncio
+  premiado até o fim e confirmar o crédito (2 rodadas na roleta /
+  1 visualização no Assistir e Ganhar). Testar primeiro com
+  `testMode: true` é mais seguro; o jogo chama com `testMode:
+  false`. No painel da Unity, conferir o status do app/serving e
+  configurar os dados de pagamento — enquanto o app não tiver URL
+  de loja nem passar pela revisão da Unity, a veiculação pode ficar
+  limitada, igual ao AdMob com o app “Requer revisão”.

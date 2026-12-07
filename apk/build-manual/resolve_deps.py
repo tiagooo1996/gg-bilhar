@@ -145,9 +145,21 @@ ROOTS = [
     ("androidx.core", "core-splashscreen", "1.0.1"),
     ("androidx.core", "core", "1.15.0"),
     ("androidx.activity", "activity", "1.9.2"),
+    # activity-ktx tem que acompanhar o activity: na 1.7.1 as
+    # extensões viewModels moravam no -ktx; na 1.9.2 elas mudaram
+    # para o artefato base — misturar os dois dá classe duplicada
+    # no d8 (ActivityViewModelLazyKt$viewModels$1).
+    ("androidx.activity", "activity-ktx", "1.9.2"),
     ("androidx.fragment", "fragment", "1.8.4"),
     ("androidx.webkit", "webkit", "1.12.1"),
     ("org.apache.cordova", "framework", "10.1.1"),
+    # Anúncios reais (Versão 2.44): AdMob + Unity Ads.
+    ("com.google.android.gms", "play-services-ads", "23.0.0"),
+    ("com.unity3d.ads", "unity-ads", "4.22.0"),
+    # Kotlin 1.9.25: o plugin do AdMob é Kotlin e compila com ela
+    # (o build.gradle dele fixa kotlin 1.9.25). O resolver mantém a
+    # maior versão, então o stdlib 1.8.22 antigo sai de uso.
+    ("org.jetbrains.kotlin", "kotlin-stdlib", "1.9.25"),
 ]
 
 resolved = {}   # (g,a) -> version

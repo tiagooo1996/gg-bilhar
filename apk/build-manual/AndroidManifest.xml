@@ -13,6 +13,29 @@
 
     <uses-permission android:name="com.ggbilhar.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Anúncios (AdMob + Unity Ads): ID de publicidade e Ad Services -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_TOPICS" />
+
+    <!-- Visibilidade de pacotes (dos manifestos dos AARs dos anúncios) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <package android:name="com.android.vending" />
+        <package android:name="com.amazon.venezia" />
+        <package android:name="com.sec.android.app.samsungapps" />
+        <package android:name="com.xiaomi.market" />
+        <package android:name="com.huawei.appmarket" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -36,6 +59,51 @@
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-6698872499975353~9549878804" />
+
+        <!-- AdMob (Versão 2.37/2.44): componentes declarados no
+             manifesto do AAR play-services-ads-lite. O AGP faria o
+             merge sozinho; na pipeline manual eles entram aqui.
+             Sem a AdActivity, o anúncio premiado não abre. -->
+        <activity
+            android:name="com.google.android.gms.ads.AdActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent" />
+        <activity
+            android:name="com.google.android.gms.ads.NotificationHandlerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <provider
+            android:name="com.google.android.gms.ads.MobileAdsInitProvider"
+            android:authorities="com.ggbilhar.app.mobileadsinitprovider"
+            android:exported="false"
+            android:initOrder="100" />
+        <service
+            android:name="com.google.android.gms.ads.AdService"
+            android:enabled="true"
+            android:exported="false" />
+        <property
+            android:name="android.adservices.AD_SERVICES_CONFIG"
+            android:resource="@xml/gma_ad_services_config" />
+
+        <!-- Unity Ads (Versão 2.44): componentes do manifesto do AAR
+             unity-ads. A FullScreenWebViewDisplay é a tela do vídeo
+             premiado; o serviço detecta o app removido dos recentes
+             com o anúncio em segundo plano. -->
+        <activity
+            android:name="com.unity3d.ads.adplayer.FullScreenWebViewDisplay"
+            android:configChanges="fontScale|keyboard|keyboardHidden|locale|mnc|mcc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|touchscreen"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+        <service
+            android:name="com.unity3d.ads.adplayer.AdTaskRemovalDetectionService"
+            android:exported="false"
+            android:stopWithTask="false" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation"
@@ -76,6 +144,10 @@
                 android:value="androidx.startup" />
             <meta-data
                 android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+                android:value="androidx.startup" />
+            <!-- Unity Ads: inicializador do SDK via androidx.startup -->
+            <meta-data
+                android:name="com.unity3d.services.core.configuration.AdsSdkInitializer"
                 android:value="androidx.startup" />
         </provider>
 

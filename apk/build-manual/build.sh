@@ -16,6 +16,14 @@
 # Pré-requisitos: JDK 17, Android SDK 35 (build-tools 35.0.0) e os
 # AARs/JARs de resolve_deps.py. Ajuste JDK_DIR/SDK_DIR se estiverem
 # em outro lugar.
+#
+# Versão 2.44: o APK inclui os anúncios reais — plugin do AdMob
+# (@capacitor-community/admob, Java + Kotlin) e o plugin UnityAds
+# (Java, em android/app/src/main/java/com/ggbilhar/unityads). As
+# fontes Kotlin do AdMob são compiladas com o kotlinc baixado em
+# tools/ (kotlin-compiler-embeddable, do Maven Central); as fontes
+# Java continuam no javac. Os AARs dos anúncios trazem assets
+# (Unity Ads) e .so nativos (coherencelib), empacotados no passo 5.
 set -euo pipefail
 
 MANUAL="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +31,7 @@ APKDIR="$(dirname "$MANUAL")"
 SPACE="$(cd "$APKDIR/.." && pwd)"
 WORK="$MANUAL/work"
 DEPS="$MANUAL/deps"
+TOOLS="$MANUAL/tools"
 JDK_DIR="${JDK_DIR:-$HOME/jdk17}"
 SDK_DIR="${SDK_DIR:-$HOME/android-sdk}"
 BT="$SDK_DIR/build-tools/35.0.0"
@@ -34,6 +43,43 @@ export PATH="$JDK_DIR/bin:$PATH"   # d8/apksigner shell out to `java`
 
 if [ ! -d "$DEPS" ] || [ -z "$(ls "$DEPS" 2>/dev/null)" ]; then
   python3 "$MANUAL/resolve_deps.py"
+fi
+
+# Dedupe: o resolve_deps.py baixa a maior versão de cada artefato, mas
+# não apaga os arquivos antigos; duas versões do mesmo artefato no
+# classpath/dex quebram o build (classes duplicadas). Mantém só a
+# maior versão de cada (grupo, artefato).
+python3 - "$DEPS" <<'EOF'
+import os, re, sys
+from collections import defaultdict
+def ver_key(v):
+    parts = re.split(r"[.\-_]", v or "0")
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts]
+groups = defaultdict(list)
+for f in os.listdir(sys.argv[1]):
+    m = re.match(r"^(.+?)--(.+?)--(.+?)\.(aar|jar)$", f)
+    if m:
+        groups[(m.group(1), m.group(2))].append((ver_key(m.group(3)), f))
+for k, v in groups.items():
+    if len(v) > 1:
+        v.sort()
+        for _, f in v[:-1]:
+            print(f"  dedupe: removendo versão antiga {f} (fica {v[-1][1]})")
+            os.remove(os.path.join(sys.argv[1], f))
+EOF
+
+# kotlinc (para as fontes Kotlin do plugin do AdMob). Baixa uma vez do
+# Maven Central; o compilador não vai para dentro do APK.
+KOTLIN_VERSION="2.1.21"
+mkdir -p "$TOOLS"
+if [ ! -s "$TOOLS/kotlin-compiler-embeddable-$KOTLIN_VERSION.jar" ]; then
+  echo "== baixando kotlinc $KOTLIN_VERSION (Maven Central) =="
+  curl -sL -o "$TOOLS/kotlin-compiler-embeddable-$KOTLIN_VERSION.jar" \
+    "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/$KOTLIN_VERSION/kotlin-compiler-embeddable-$KOTLIN_VERSION.jar"
+  curl -sL -o "$TOOLS/kotlin-script-runtime-$KOTLIN_VERSION.jar" \
+    "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-script-runtime/$KOTLIN_VERSION/kotlin-script-runtime-$KOTLIN_VERSION.jar"
+  curl -sL -o "$TOOLS/trove4j-1.0.20200330.jar" \
+    "https://repo.maven.apache.org/maven2/org/jetbrains/intellij/deps/trove4j/1.0.20200330/trove4j-1.0.20200330.jar"
 fi
 
 rm -rf "$WORK"
@@ -59,6 +105,17 @@ for d in "$WORK"/aars/*/; do
     "$AAPT2" compile --dir "$d/res" -o "$WORK/compiled/$(basename "$d").zip"
   fi
 done
+# Recursos do plugin do AdMob (não é um AAR: as fontes vivem em
+# node_modules). O layout bridge_layout_main e os values entram no
+# link como qualquer biblioteca.
+# Conflito: o res do AdMob traz um bridge_layout_main.xml com o
+# mesmo nome do res do Capacitor (só muda a classe da WebView) e
+# nenhum dos dois é referenciado pelo código (o BridgeActivity usa
+# capacitor_bridge_layout_main). Compila-se uma cópia sem ele.
+rm -rf "$WORK/admob-res"
+cp -r "$APKDIR/node_modules/@capacitor-community/admob/android/src/main/res" "$WORK/admob-res"
+rm -f "$WORK/admob-res/layout/bridge_layout_main.xml"
+"$AAPT2" compile --dir "$WORK/admob-res" -o "$WORK/compiled/admob.zip"
 
 echo "== [2/7] aapt2 link (final resource IDs + R classes for every package) =="
 EXTRA_PKGS=$(python3 - "$WORK" <<'EOF'
@@ -73,6 +130,9 @@ for m in glob.glob(os.path.join(sys.argv[1], "aars", "*", "AndroidManifest.xml")
     if mm:
         pkgs.append(mm.group(1))
 pkgs.append("com.getcapacitor.android")
+# Namespace do plugin do AdMob (declarado no build.gradle dele): o
+# aapt2 gera a classe R dele a partir do admob.zip compilado acima.
+pkgs.append("com.getcapacitor.community.admob.admob")
 print(":".join(sorted(set(pkgs))))
 EOF
 )
@@ -85,13 +145,13 @@ EOF
   --output-text-symbols "$WORK/symbols.txt" \
   --auto-add-overlay \
   --min-sdk-version 23 --target-sdk-version 35 \
-  --version-code 1 --version-name "1.0" \
+  --version-code 2 --version-name "2.44" \
   $(ls "$WORK"/compiled/*.zip | grep -v -e '/app.zip' -e '/capacitor.zip') \
   "$WORK/compiled/capacitor.zip" "$WORK/compiled/app.zip"
 
 echo "== [3/7] javac (app + capacitor sources + generated R) =="
 CP="$ANDROID_JAR"
-for j in "$WORK"/aars/*/classes.jar "$DEPS"/*.jar; do
+for j in "$WORK"/aars/*/classes.jar "$WORK"/aars/*/libs/*.jar "$DEPS"/*.jar; do
   [ -f "$j" ] && CP="$CP:$j"
 done
 find "$APKDIR/android/app/src/main/java" \
@@ -100,10 +160,30 @@ find "$APKDIR/android/app/src/main/java" \
 "$JAVAC" -source 17 -target 17 -encoding UTF-8 -nowarn \
   -cp "$CP" -d "$WORK/classes" @"$WORK/sources.txt"
 
+echo "== [3b/7] kotlinc (plugin do AdMob: fontes Java + Kotlin) =="
+# O plugin @capacitor-community/admob mistura .java e .kt; o javac não
+# compila Kotlin. O kotlinc compila os dois juntos, com o classpath
+# das classes já compiladas (Capacitor, R gerado, AARs, deps).
+find "$APKDIR/node_modules/@capacitor-community/admob/android/src/main/java" \
+     -name "*.java" -o -name "*.kt" > "$WORK/admob-sources.txt"
+KOTLIN_CP="$ANDROID_JAR"
+for j in "$WORK"/aars/*/classes.jar "$WORK"/aars/*/libs/*.jar "$DEPS"/*.jar; do
+  [ -f "$j" ] && KOTLIN_CP="$KOTLIN_CP:$j"
+done
+KOTLIN_CP="$KOTLIN_CP:$WORK/classes"
+KOTLIN_HOME_CP="$TOOLS/kotlin-compiler-embeddable-$KOTLIN_VERSION.jar:$TOOLS/kotlin-script-runtime-$KOTLIN_VERSION.jar:$TOOLS/trove4j-1.0.20200330.jar"
+for j in "$DEPS"/org.jetbrains.kotlin--kotlin-stdlib--*.jar "$DEPS"/org.jetbrains--annotations--*.jar "$DEPS"/org.jetbrains.kotlinx--kotlinx-coroutines-core-jvm--*.jar "$DEPS"/org.jetbrains.kotlinx--kotlinx-coroutines-android--*.jar; do
+  [ -f "$j" ] && KOTLIN_HOME_CP="$KOTLIN_HOME_CP:$j"
+done
+"$JDK_DIR/bin/java" -cp "$KOTLIN_HOME_CP" \
+  org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+  -jvm-target 17 -no-stdlib -no-reflect \
+  -cp "$KOTLIN_CP" -d "$WORK/classes" @"$WORK/admob-sources.txt"
+
 echo "== [4/7] d8 (dex everything) =="
 "$JDK_DIR/bin/jar" cf "$WORK/app-classes.jar" -C "$WORK/classes" .
 DEX_INPUTS=("$WORK/app-classes.jar")
-for j in "$WORK"/aars/*/classes.jar "$DEPS"/*.jar; do
+for j in "$WORK"/aars/*/classes.jar "$WORK"/aars/*/libs/*.jar "$DEPS"/*.jar; do
   [ -f "$j" ] || continue
   # Since Kotlin 1.8 the jdk7/jdk8 stdlib classes ship inside kotlin-stdlib
   # itself; Gradle's kotlin-bom alignment drops these legacy jars. Dexing
@@ -127,7 +207,26 @@ mkdir -p "$STAGE/assets/public"
 cp -r "$SPACE/client/dist/." "$STAGE/assets/public/"
 cp "$APKDIR/node_modules/@capacitor/android/capacitor/src/main/assets/native-bridge.js" "$STAGE/assets/"
 cp "$WORK"/dex/*.dex "$STAGE"/   # multidex: classes.dex, classes2.dex, ...
+# Assets dos AARs (ex.: Unity Ads traz os .js do OM SDK em assets/) e
+# bibliotecas nativas .so (ex.: coherencelib, dependência do Unity Ads).
+# O AGP empacota os dois; aqui copiamos à mão. Os .so vão sem compressão
+# (zip -0), como o AGP faz, para o carregador nativo lê-los direto.
+for d in "$WORK"/aars/*/; do
+  if [ -d "$d/assets" ] && [ -n "$(find "$d/assets" -type f -print -quit)" ]; then
+    cp -r "$d/assets/." "$STAGE/assets/"
+  fi
+  if [ -d "$d/jni" ]; then
+    for abi in "$d/jni"/*/; do
+      [ -d "$abi" ] || continue
+      mkdir -p "$STAGE/lib/$(basename "$abi")"
+      cp "$abi"/*.so "$STAGE/lib/$(basename "$abi")/" 2>/dev/null || true
+    done
+  fi
+done
 (cd "$STAGE" && zip -q -r "$WORK/unsigned.apk" classes*.dex assets)
+if [ -d "$STAGE/lib" ] && [ -n "$(find "$STAGE/lib" -name '*.so' -print -quit)" ]; then
+  (cd "$STAGE" && zip -q -0 -r "$WORK/unsigned.apk" lib)
+fi
 
 echo "== [6/7] zipalign + sign (debug key) =="
 if [ ! -f "$MANUAL/debug.keystore" ]; then
