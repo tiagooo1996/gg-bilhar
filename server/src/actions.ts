@@ -1726,6 +1726,33 @@ function hashSessionToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+// PIN de segurança do Painel Admin (Versão 2.47): segunda camada além de
+// dono + sessão válida — o PIN é pedido toda vez que o Admin abre e em
+// TODA ação de Admin. Só vive o hash SHA-256 dele no game_settings
+// (chave admin_pin_hash); sem linha guardada, vale o PIN inicial
+// "1234". O PIN em texto claro nunca é guardado, nunca viaja para
+// outro lugar e nunca aparece em log.
+const ADMIN_PIN_KEY = "admin_pin_hash";
+const DEFAULT_ADMIN_PIN = "1234";
+const ADMIN_PIN_RE = /^\d{4,8}$/;
+
+function hashAdminPin(pin: string): string {
+  return createHash("sha256").update(`admin-pin:${pin}`, "utf8").digest("hex");
+}
+
+async function getAdminPinHash(ctx: Ctx): Promise<string> {
+  const stored = await getTextSetting(ctx, ADMIN_PIN_KEY);
+  return stored ?? hashAdminPin(DEFAULT_ADMIN_PIN);
+}
+
+async function verifyAdminPin(ctx: Ctx, pin: string | undefined): Promise<boolean> {
+  if (pin === undefined || !ADMIN_PIN_RE.test(pin)) return false;
+  const stored = await getAdminPinHash(ctx);
+  const a = Buffer.from(stored, "utf8");
+  const b = Buffer.from(hashAdminPin(pin), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 async function createSession(ctx: Ctx, profileId: number): Promise<string> {
   const db = ctx.db<typeof schema>();
   const token = randomUUID();
@@ -1766,7 +1793,7 @@ async function verifySession(
   return true;
 }
 
-async function requireAdmin(
+async function requireOwnerSession(
   ctx: Ctx,
   callerProfileId: number,
   sessionToken?: string,
@@ -1804,6 +1831,28 @@ async function requireAdmin(
     // perfil inexistente: nada a punir — a negação já protegeu
   }
   throw new Error("Acesso negado — somente o dono pode usar o Painel Admin.");
+}
+
+// Dono + sessão válida + PIN de segurança. O PIN errado NÃO pune: quem
+// chegou até aqui já provou ser o dono com a sessão — errar o PIN é
+// o dono digitando errado, e a negação + o registro no AntiXit são a
+// proteção (o PIN sozinho não prova nada sem a sessão do dono).
+async function requireAdmin(
+  ctx: Ctx,
+  callerProfileId: number,
+  sessionToken?: string,
+  pin?: string,
+): Promise<void> {
+  await requireOwnerSession(ctx, callerProfileId, sessionToken);
+  if (!(await verifyAdminPin(ctx, pin))) {
+    await logSecurityEvent(
+      ctx,
+      callerProfileId,
+      "admin_pin_errado",
+      "PIN de segurança incorreto ao abrir o Painel Admin.",
+    );
+    throw new Error("PIN incorreto — tente de novo.");
+  }
 }
 
 type PassRow = typeof schema.passProgress.$inferSelect;
@@ -4933,10 +4982,10 @@ export const Actions = {
     description:
       "Admin: saves the Elite Pass configuration — name, season label, banner and every tier's free/elite rewards (coins, gems, item). The pass screen and reward claims use it right away.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), config: passConfigSchema }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), config: passConfigSchema }),
     response: z.object({ config: passConfigSchema }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       for (const tier of args.config.tiers) {
         for (const reward of [tier.free, tier.elite]) {
           if (reward.itemId && !ITEM_PRICES[reward.itemId]) {
@@ -5218,7 +5267,7 @@ export const Actions = {
     description:
       "Admin: InfinitePay automatic-delivery status — whether the hosting environment carries the Checkout API key (the key itself is never returned), the configured handle and the optional webhook/redirect URLs, and whether orders run in automatic or manual mode.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       apiKeyConfigured: z.boolean(),
       handle: z.string(),
@@ -5234,7 +5283,7 @@ export const Actions = {
       redirectUrl: string;
       mode: "automatico" | "manual";
     }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const env = await ctx.executePrivileged(Privileged.infinitePayStatus, {});
       const config = await getInfinitePayConfig(ctx);
       return {
@@ -5852,10 +5901,10 @@ export const Actions = {
     description:
       "Admin: creates a new shop item or saves edits to an existing one (name, price, rarity, stats, ability, colors). Takes effect in the shop and in matches immediately.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), item: shopItemSchema }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), item: shopItemSchema }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const data = JSON.stringify(args.item);
       const existing = await db
@@ -5882,10 +5931,10 @@ export const Actions = {
     description:
       "Admin: removes an item from the shop (players who already own it keep it in their inventory).",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), itemId: z.string().min(1).max(60) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), itemId: z.string().min(1).max(60) }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -5910,10 +5959,10 @@ export const Actions = {
   adminListProfiles: defineAction({
     description: "Admin: lists every player profile with wallet, level and career stats for the admin panel.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({ profiles: z.array(profileShape) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -5930,14 +5979,14 @@ export const Actions = {
     description: "Admin: sets a profile's virtual coin and/or gem balance to exact values.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       coins: z.number().int().min(0).max(999999999).optional(),
       gems: z.number().int().min(0).max(999999999).optional(),
     }),
     response: z.object({ coins: z.number(), gems: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const coins = args.coins ?? profile.coins;
@@ -5964,14 +6013,14 @@ export const Actions = {
     description: "Admin: adds or removes virtual coins and/or gems on a profile (balance never goes below zero).",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       coinsDelta: z.number().int().min(-999999999).max(999999999),
       gemsDelta: z.number().int().min(-999999999).max(999999999),
     }),
     response: z.object({ coins: z.number(), gems: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const coins = Math.max(0, profile.coins + args.coinsDelta);
@@ -5998,7 +6047,7 @@ export const Actions = {
     description: "Admin: edits a profile's name, level, XP and career stats (wins, losses, matches, balls potted).",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       name: z.string().trim().min(2).max(18).optional(),
       level: z.number().int().min(1).max(999).optional(),
@@ -6010,7 +6059,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const patch: Partial<ProfileRow> = {};
@@ -6036,13 +6085,13 @@ export const Actions = {
     description: "Admin: gives a shop item to a profile's inventory for free.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       itemId: z.string().min(1).max(60),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const def = await resolveItemDef(ctx, args.itemId);
@@ -6071,13 +6120,13 @@ export const Actions = {
     description: "Admin: takes an item out of a profile's inventory; if it was equipped, the starter item of that slot is equipped instead.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       itemId: z.string().min(1).max(60),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db
@@ -6111,10 +6160,10 @@ export const Actions = {
   adminResetProfile: defineAction({
     description: "Admin: resets a profile to a fresh start — level 1, zeroed stats, starting coins, starter items only, missions and achievements cleared.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), profileId: z.number().int().positive() }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), profileId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const startingCoins = await getSetting(ctx, "startingCoins");
@@ -6177,10 +6226,10 @@ export const Actions = {
   adminDeleteProfile: defineAction({
     description: "Admin: permanently deletes a player profile and all of its game data.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), profileId: z.number().int().positive() }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), profileId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db.delete(schema.inventory).where(eq(schema.inventory.profileId, profile.id));
@@ -6206,7 +6255,7 @@ export const Actions = {
   adminGetSettings: defineAction({
     description: "Admin: returns the editable game economy settings (starting coins, daily reward, win reward, gems per level, Elite Pass price in gems and in BRL centavos) plus the owner's links (the Elite Pass payment link and the Assistir e Ganhar advertiser link), the AdMob IDs of the Assistir e Ganhar rewarded block (its own unit ID, separate from the roulette block; the App ID is the app's shared one), the Unity Ads IDs (Game ID and the 'BP_Rewarded_Android' rewarded placement ID — the second rewarded network) and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — never the API key).",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       startingCoins: z.number(),
       dailyReward: z.number(),
@@ -6227,7 +6276,7 @@ export const Actions = {
       passConfig: passConfigSchema,
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const ip = await getInfinitePayConfig(ctx);
       return {
         ...(await getAllSettings(ctx)),
@@ -6247,7 +6296,7 @@ export const Actions = {
     description: "Admin: saves game economy settings, the owner's links (Elite Pass payment link, Assistir e Ganhar advertiser link), the AdMob unit ID/name of the Assistir e Ganhar rewarded block, the Unity Ads Game ID and rewarded placement ID, and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — the API key itself lives only in the hosting environment and is never saved here); they apply to new profiles, the daily reward and match rewards right away.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       startingCoins: z.number().int().min(0).max(1000000).optional(),
       dailyReward: z.number().int().min(0).max(1000000).optional(),
       winCoins: z.number().int().min(0).max(1000000).optional(),
@@ -6287,7 +6336,7 @@ export const Actions = {
       infinitePayRedirectUrl: z.string(),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const entries: Array<[string, number | undefined]> = [
         ["startingCoins", args.startingCoins],
@@ -6364,10 +6413,10 @@ export const Actions = {
     description:
       "Admin: returns the real-money recharge packs currently on sale (BRL prices in centavos), as edited in the Painel Admin or the built-in defaults.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({ packs: z.array(rechargePackSchema) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       return { packs: await getRechargePacks(ctx) };
     },
   }),
@@ -6376,10 +6425,10 @@ export const Actions = {
     description:
       "Admin: replaces the real-money recharge packs on sale; the new prices apply in the Área de Recarga immediately.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), packs: z.array(rechargePackSchema).min(1).max(24) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), packs: z.array(rechargePackSchema).min(1).max(24) }),
     response: z.object({ packs: z.array(rechargePackSchema) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const ids = new Set(args.packs.map((p) => p.id));
       if (ids.size !== args.packs.length) {
         throw new Error("Dois pacotes com o mesmo id — corrija antes de salvar.");
@@ -6402,13 +6451,13 @@ export const Actions = {
     description:
       "Applies the owner's InfinitePay payment links to the recharge packs and the Elite Pass (the same values the Painel Admin Recarga tab edits), without changing any price or amount.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       packs: z.array(rechargePackSchema),
       elitePassPayLink: z.string(),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const linksByPackId: Record<string, string> = {
         "brl-gemas-60":
           "https://link.infinitepay.io/tiago-guilherme-467/VC0yLTItUg-ILfqtUGPox-2,90",
@@ -6448,7 +6497,7 @@ export const Actions = {
     description:
       "Admin: lists the most recent real-money recharge orders with player name, amount in BRL centavos, payment status and whether the order runs on the automatic InfinitePay checkout (autoCheckout) or on a manual payment link.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       orders: z.array(
         z.object({
@@ -6468,7 +6517,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -6505,10 +6554,10 @@ export const Actions = {
     description:
       "Admin: marks a recharge order as paid and credits what it bought (diamantes, moedas or the Elite Pass). Manual fallback — with the InfinitePay API connected, paid orders credit automatically via payment_check and this stays as the owner's override for manual-link orders.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), orderId: z.number().int().positive() }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), orderId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -6532,10 +6581,10 @@ export const Actions = {
   adminCancelOrder: defineAction({
     description: "Admin: cancels a recharge order that is still awaiting payment (nothing was credited).",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), orderId: z.number().int().positive() }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), orderId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -6567,10 +6616,10 @@ export const Actions = {
     description:
       "Admin: returns the Roleta de Prêmios configuration — the prize table (kind, amount, chance percentage and color per segment), the roulette advertiser link and the AdMob IDs (App ID and the 'Roleta Premiada' rewarded unit ID) — for editing in the Painel Admin.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: rouletteConfigSchema,
     async handler(ctx, args): Promise<RouletteConfig> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       return getRouletteConfig(ctx);
     },
   }),
@@ -6579,10 +6628,10 @@ export const Actions = {
     description:
       "Admin: saves the Roleta de Prêmios configuration — every prize's kind, amount, chance percentage and color, the roulette advertiser link and the AdMob IDs (App ID and rewarded unit ID for the 'Roleta Premiada' block). Applies instantly to the wheel, the draw and the ads. Prize ids must be unique and at least one chance must be above zero.",
     request: rouletteConfigSchema.extend({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: rouletteConfigSchema,
     async handler(ctx, args): Promise<RouletteConfig> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const ids = new Set(args.prizes.map((p) => p.id));
       if (ids.size !== args.prizes.length) {
         throw new Error("Cada prêmio da roleta precisa de um id diferente.");
@@ -6608,7 +6657,7 @@ export const Actions = {
     description:
       "Admin: runs the GG AntiXit invasion simulation battery — synthetic cheat payloads (impossible ball counts, out-of-range shot parameters, rate-limit probes, risk-signal scoring) judged by the pure AntiXit rules. Read-only: nothing is recorded, paid or blocked in real data.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       passed: z.number(),
       total: z.number(),
@@ -6623,7 +6672,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       // Each case feeds a synthetic attack (or an honest control) to
       // the SAME pure rules the live guards call, and checks the
       // verdict matches the expected behaviour. No database writes:
@@ -6781,7 +6830,7 @@ export const Actions = {
     description:
       "Admin: returns the GG AntiXit V2 security log — every blocked cheat attempt (scripted match farming, concurrent record replay, ad spam, replayed tournament bonuses, fake champion claims) with its risk score, newest first.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       total: z.number(),
       events: z.array(
@@ -6796,7 +6845,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.securityEvents);
       const rows = await db
@@ -6828,6 +6877,46 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------- PIN de segurança (Admin) --
+  // Versão 2.47: o Painel Admin pede um PIN toda vez que abre, além de
+  // dono + sessão válida. O PIN é validado no servidor (hash SHA-256 em
+  // game_settings, chave admin_pin_hash); o PIN inicial é "1234" e o
+  // dono troca ele aqui dentro, informando o PIN atual.
+  adminVerifyPin: defineAction({
+    description:
+      "Admin: verifies the Admin Panel security PIN (owner + valid session + correct PIN). Called every time the Admin Panel opens; a wrong PIN is logged in the AntiXit log and the panel stays closed.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().regex(/^\d{4,8}$/, "O PIN precisa ter de 4 a 8 dígitos.") }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      await requireOwnerSession(ctx, args.callerProfileId, args.sessionToken);
+      if (!(await verifyAdminPin(ctx, args.pin))) {
+        await logSecurityEvent(
+          ctx,
+          args.callerProfileId,
+          "admin_pin_errado",
+          "PIN de segurança incorreto ao abrir o Painel Admin.",
+        );
+        throw new Error("PIN incorreto — tente de novo.");
+      }
+      return { ok: true as const };
+    },
+  }),
+
+  adminChangePin: defineAction({
+    description:
+      "Admin: changes the Admin Panel security PIN — requires the current PIN plus owner + valid session. The new PIN (4–8 digits) is stored only as a SHA-256 hash.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().regex(/^\d{4,8}$/, "O PIN atual precisa ter de 4 a 8 dígitos."),
+      newPin: z.string().regex(/^\d{4,8}$/, "O novo PIN precisa ter de 4 a 8 dígitos.") }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await setTextSetting(ctx, ADMIN_PIN_KEY, hashAdminPin(args.newPin));
+      return { ok: true as const };
+    },
+  }),
+
   // ------------------------------------------------- banimento (Admin) --
   // Versão 2.47: o dono bane/desbane manualmente e lê o histórico de
   // punições. Banir apaga as sessões do perfil (o token guardado no
@@ -6838,7 +6927,7 @@ export const Actions = {
       "Admin: bans a profile manually — temporary (default 7 days) or permanent — with a reason. A banned profile cannot log in or perform actions until the ban expires or the Admin unbans it.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       type: z.enum(["temporario", "permanente"]),
       reason: z.string().trim().min(3).max(200),
@@ -6846,7 +6935,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), type: z.string(), bannedUntil: z.number() }),
     async handler(ctx, args): Promise<{ ok: true; type: string; bannedUntil: number }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       if (args.profileId === args.callerProfileId) {
         throw new Error("Você não pode banir a sua própria conta.");
       }
@@ -6879,13 +6968,13 @@ export const Actions = {
       "Admin: lifts a profile's ban (temporary or permanent). Strikes are reset; the ban history stays recorded, so a new infraction after an unban still counts as reoffending.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive(),
       reason: z.string().trim().min(3).max(200).optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db
@@ -6915,7 +7004,7 @@ export const Actions = {
       "Admin: lists punishments (strikes and bans) — all of them, or one player's history when profileId is given — newest first, with the player's name and whether the ban is still active.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
       profileId: z.number().int().positive().optional(),
       limit: z.number().int().min(1).max(100).optional(),
     }),
@@ -6937,7 +7026,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const all = await db
         .select()
@@ -6983,7 +7072,7 @@ export const Actions = {
     description:
       "Admin: live Supabase integration status — project URL and publishable key, Auth/REST health checks against the owner's project, the active database mode (local until the hosting environment provides DATABASE_URL) and the prepared Postgres migration info.",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({
       mode: z.enum(["local", "supabase"]),
       supabaseUrl: z.string(),
@@ -7013,7 +7102,7 @@ export const Actions = {
       postgresTables: number;
       checkedAt: string;
     }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const health = await checkSupabaseHealth();
       // Booleans only: whether the hosting environment carries the
       // variables — the connection string itself never leaves the host.

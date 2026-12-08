@@ -3766,9 +3766,12 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     }
     if (item.category === "mesas") return <ItemPreviewLazy item={item} height={140} />;
     if (item.category === "bolas") {
+      // o triângulo tem 6 bolas de altura: o container precisa caber o
+      // conteúdo inteiro (6*27+28 = 190px) — com 140px as bolas 11–15
+      // invadiam o nome do item (bug reportado pelo dono)
       return (
-        <div className="flex h-[140px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <BallSetDots item={item} size={26} />
+        <div className="flex h-[190px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} height={190} />
         </div>
       );
     }
@@ -5371,9 +5374,11 @@ function RechargeScreen({
       );
     }
     if (item.category === "bolas") {
+      // mesmo ajuste do card da loja: o triângulo é dimensionado para
+      // caber na altura do container, sem invadir o nome do item
       return (
-        <div className="flex h-[110px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <BallSetDots item={item} size={20} />
+        <div className="flex h-[140px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} height={140} />
         </div>
       );
     }

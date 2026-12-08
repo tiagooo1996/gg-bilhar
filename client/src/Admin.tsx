@@ -4,7 +4,7 @@
 // shop and in matches) and the economy settings. Everything is backed by
 // server actions; nothing here is local-only.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Banknote,
@@ -63,10 +63,20 @@ const fmt = (n: number) => n.toLocaleString("pt-BR");
 // quem chama é o dono — o id do perfil sozinho não basta mais, porque
 // qualquer um pode adivinhar um id. Todas as chamadas de Admin passam
 // por aqui.
-function adminAuth(callerId: number) {
+// PIN de segurança (Versão 2.47): segunda camada — o PIN é pedido toda
+// vez que o Admin abre e vai em TODA ação de Admin; o servidor valida
+// dono + sessão + PIN. O PIN vive só na memória enquanto o painel está
+// aberto (nunca no localStorage) e é limpo ao sair do painel.
+let adminPin = "";
+function setAdminPin(pin: string) {
+  adminPin = pin;
+}
+
+function adminAuth(callerId: number, pinOverride?: string) {
   return {
     callerProfileId: callerId,
     sessionToken: localStorage.getItem("gg-session") ?? "",
+    pin: pinOverride ?? adminPin,
   };
 }
 
@@ -2354,10 +2364,12 @@ function AntiXitTab({ callerId }: { callerId: number }) {
 // ------------------------------------------------------- banco de dados --
 // Versão 2.39: the owner's Supabase project is wired into the game — this
 // tab shows the live status (project health checked with the publishable
-// key on every open/test), what is already configured in code, and the
-// two steps that remain on the hosting side. The connection string
-// (DATABASE_URL) is a hosting environment variable: it is never typed,
-// shown or stored here — only whether the environment carries it.
+// key on every open/test) and the real database mode read from the
+// server. The connection string (DATABASE_URL) is a hosting environment
+// variable: it is never typed, shown or stored here — only whether the
+// environment carries it. The database is already live in Postgres mode
+// (the server applies the migrations itself on boot), so there are no
+// manual SQL steps left to show here.
 function BancoTab({ callerId }: { callerId: number }) {
   const statusQ = useQuery({ queryKey: ["supabase-status"], queryFn: () => api.getSupabaseStatus({ ...adminAuth(callerId) }) });
   const s: SupabaseStatus | undefined = statusQ.data;
@@ -2445,37 +2457,32 @@ function BancoTab({ callerId }: { callerId: number }) {
           </div>
 
           <div className="gg-panel space-y-2 p-3">
-            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Tabelas no Postgres — migration pronta</p>
-            <p className="font-mono text-sm break-all">{s.postgresMigrationFile}</p>
-            <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
-              O schema completo do jogo traduzido pro Postgres do Supabase: {s.postgresTables} tabelas
-              (perfis, inventário, carteira, missões, conquistas, passe, recarga, partidas online,
-              AntiXit, rank global, roleta e torneios) com os mesmos nomes, padrões e índices únicos do
-              banco local — e o RLS ligado em todas, sem policies, pra chave publicável sozinha não ler
-              nem escrever nelas.
-            </p>
-          </div>
-
-          <div className="gg-panel space-y-2 p-3">
-            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Pra ligar o banco de verdade — 2 passos na hospedagem</p>
-            <ol className="list-decimal space-y-1.5 pl-5 text-sm font-semibold">
-              <li>
-                Criar as tabelas: no painel do Supabase, abra o <strong>SQL Editor</strong>, cole o conteúdo
-                do arquivo da migration acima e rode. Ele é seguro de rodar de novo — não apaga nem duplica
-                nada.
-              </li>
-              <li>
-                Na hospedagem do servidor, crie a variável <strong>DATABASE_URL</strong> com a string de
-                conexão do projeto (Supabase → Settings → Database → Connection string → URI, trocando{" "}
-                <span className="font-mono">[YOUR-PASSWORD]</span> pela senha do banco). Com ela no
-                ambiente, o modo acima vira <strong>Supabase</strong> sozinho.
-              </li>
-            </ol>
-            <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
-              Conferido às {new Date(s.checkedAt).toLocaleTimeString("pt-BR")} de{" "}
-              {new Date(s.checkedAt).toLocaleDateString("pt-BR")}. Enquanto os dois passos não acontecem, o
-              jogo continua no modo local/de teste, funcionando como hoje.
-            </p>
+            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Banco conectado</p>
+            {s.mode === "supabase" ? (
+              <>
+                <p className="flex items-center gap-1.5 text-sm font-black text-green-300">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-green-400" aria-hidden />
+                  Postgres conectado (Supabase)
+                </p>
+                <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
+                  O banco de verdade já está ligado: {s.postgresTables} tabelas no ar e o servidor
+                  aplica as migrations sozinho a cada subida — não precisa de SQL manual nem de
+                  passo na hospedagem. Conferido às {new Date(s.checkedAt).toLocaleTimeString("pt-BR")} de{" "}
+                  {new Date(s.checkedAt).toLocaleDateString("pt-BR")}.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="flex items-center gap-1.5 text-sm font-black text-amber-300">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden />
+                  Banco local / de teste
+                </p>
+                <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
+                  O jogo está no banco local neste servidor. No ao vivo o modo é Postgres (Supabase),
+                  ligado sozinho pela hospedagem.
+                </p>
+              </>
+            )}
           </div>
         </>
       )}
@@ -2484,6 +2491,77 @@ function BancoTab({ callerId }: { callerId: number }) {
 }
 
 // --------------------------------------------------------------- the screen --
+// Troca do PIN de segurança do Painel Admin (Versão 2.47): pede o PIN
+// atual e o novo (4–8 dígitos). O servidor valida o atual e guarda só
+// o hash do novo — o PIN em texto claro nunca é salvo.
+function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [currentPin, setCurrentPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const changePin = async () => {
+    if (!/^\d{4,8}$/.test(currentPin) || !/^\d{4,8}$/.test(newPin)) {
+      setMsg("O PIN precisa ter de 4 a 8 dígitos.");
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setMsg("O novo PIN e a confirmação não são iguais.");
+      return;
+    }
+    setSaving(true);
+    setMsg(null);
+    try {
+      await api.adminChangePin({ ...adminAuth(callerId), pin: currentPin, newPin });
+      setAdminPin(newPin);
+      setCurrentPin("");
+      setNewPin("");
+      setConfirmPin("");
+      setOpen(false);
+      toast("PIN de segurança trocado!");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Não deu pra trocar o PIN.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="gg-panel mt-3 p-3">
+      <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Shield size={17} className="shrink-0 text-[var(--gold)]" aria-hidden />
+        <span className="flex-1 text-sm font-black">PIN de segurança do Painel Admin</span>
+        <span className="text-xs font-black text-[var(--dim)]">{open ? "Fechar" : "Trocar PIN"}</span>
+      </button>
+      {open && (
+        <div className="mt-3 space-y-2">
+          <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
+            O PIN é pedido toda vez que o painel abre. O PIN inicial é 1234 — troque aqui quando quiser.
+          </p>
+          <div>
+            <span className={labelCls}>PIN atual</span>
+            <input type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ""))} className={inputCls} placeholder="••••" aria-label="PIN atual" />
+          </div>
+          <div>
+            <span className={labelCls}>Novo PIN (4 a 8 dígitos)</span>
+            <input type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))} className={inputCls} placeholder="••••" aria-label="Novo PIN" />
+          </div>
+          <div>
+            <span className={labelCls}>Confirmar novo PIN</span>
+            <input type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ""))} className={inputCls} placeholder="••••" aria-label="Confirmar novo PIN" />
+          </div>
+          {msg && <p className="text-xs font-black text-red-300">{msg}</p>}
+          <button type="button" className="gg-btn-primary px-4 py-2 text-sm" onClick={() => void changePin()} disabled={saving}>
+            {saving ? "Trocando…" : "Trocar PIN"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AdminScreen({
   back,
   toast,
@@ -2495,12 +2573,19 @@ export function AdminScreen({
 }) {
   const [tab, setTab] = useState<"jogadores" | "itens" | "recarga" | "economia" | "roleta" | "antixit" | "banco">("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
+  // O PIN vive só na memória e é limpo ao sair do painel.
+  const [pinInput, setPinInput] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [verifyingPin, setVerifyingPin] = useState(false);
+  useEffect(() => () => { setAdminPin(""); }, []);
   // O acesso é verificado no servidor antes de carregar qualquer dado de Admin.
   const accessQ = useQuery({ queryKey: ["admin-access", currentProfileId], queryFn: () => api.checkAdminAccess({ profileId: currentProfileId }) });
   const isAdmin = accessQ.data?.isAdmin === true;
-  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ ...adminAuth(currentProfileId) }), enabled: isAdmin });
+  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ ...adminAuth(currentProfileId) }), enabled: isAdmin && unlocked });
   const catalogQ = useQuery({ queryKey: ["catalog"], queryFn: () => api.getCatalogSync({}) });
-  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(currentProfileId) }), enabled: isAdmin });
+  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(currentProfileId) }), enabled: isAdmin && unlocked });
   const profiles = profilesQ.data?.profiles ?? [];
   const selected = profiles.find((p) => p.id === selectedId) ?? null;
   const totalCoins = profiles.reduce((s, p) => s + p.coins, 0);
@@ -2540,6 +2625,67 @@ export function AdminScreen({
               ? "Verificando acesso…"
               : "Somente o dono pode abrir o Painel Admin."}
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  // PIN de segurança (Versão 2.47): o dono prova quem é com a sessão e
+  // confirma com o PIN — o servidor valida os dois antes de abrir.
+  if (isAdmin && !unlocked) {
+    const verifyPin = async () => {
+      if (!/^\d{4,8}$/.test(pinInput)) {
+        setPinError("Digite o PIN de 4 a 8 dígitos.");
+        return;
+      }
+      setVerifyingPin(true);
+      setPinError(null);
+      try {
+        await api.adminVerifyPin({ ...adminAuth(currentProfileId, pinInput) });
+        setAdminPin(pinInput);
+        setPinInput("");
+        setUnlocked(true);
+      } catch (e) {
+        setPinError(e instanceof Error ? e.message : "PIN incorreto — tente de novo.");
+        setPinInput("");
+      } finally {
+        setVerifyingPin(false);
+      }
+    };
+    return (
+      <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+        <div className="flex items-center gap-3 pt-4 pt-safe">
+          <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
+            <ChevronLeft size={22} />
+          </button>
+          <h1 className="flex flex-1 items-center gap-2 text-xl font-black tracking-wide">
+            <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
+          </h1>
+        </div>
+        <div className="gg-panel mt-6 space-y-3 p-4">
+          <p className="flex items-center gap-2 font-black">
+            <Shield size={18} className="text-[var(--gold)]" aria-hidden /> PIN de segurança
+          </p>
+          <p className="text-sm font-semibold text-[var(--dim)]">
+            Digite o PIN para abrir o Painel Admin. O PIN inicial é 1234 — você troca ele lá dentro.
+          </p>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={8}
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ""))}
+            onKeyDown={(e) => { if (e.key === "Enter") void verifyPin(); }}
+            className={inputCls}
+            placeholder="••••"
+            aria-label="PIN de segurança"
+            autoFocus
+          />
+          {pinError && <p className="text-xs font-black text-red-300">{pinError}</p>}
+          <button type="button" className="gg-btn-primary w-full px-4 py-2.5 text-sm" onClick={() => void verifyPin()} disabled={verifyingPin}>
+            {verifyingPin ? "Verificando…" : "Desbloquear"}
+          </button>
         </div>
       </div>
     );
@@ -2663,6 +2809,8 @@ export function AdminScreen({
       {tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}
       {tab === "antixit" && <AntiXitTab callerId={currentProfileId} />}
       {tab === "banco" && <BancoTab callerId={currentProfileId} />}
+
+      <PinChangeSection callerId={currentProfileId} toast={toast} />
 
       <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
         <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
