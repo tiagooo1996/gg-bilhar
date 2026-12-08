@@ -4694,6 +4694,60 @@ function RewardedAdOverlay({
   );
 }
 
+// Tela de baixar o app (Versão 2.49): no site (navegador) não existe
+// anúncio de verdade — e a prévia simulada não dá mais recompensa.
+// Quem aperta para ver o anúncio no site vê esta tela, com o botão
+// de download do APK: a recompensa por anúncio só existe dentro do
+// aplicativo, com anúncio real (AdMob ou Unity Ads). A prévia
+// simulada continua existindo só como ferramenta de teste local.
+function DownloadAppAdPanel({ onClose }: { onClose: () => void }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-[#0a0518]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Baixe o aplicativo para assistir ao anúncio"
+      style={{
+        paddingTop: "max(0px, env(safe-area-inset-top))",
+        paddingBottom: "max(0px, env(safe-area-inset-bottom))",
+      }}
+    >
+      <div className="flex items-start justify-between gap-3 px-4 pt-5">
+        <div className="min-w-0">
+          <p className="text-[11px] font-black tracking-widest text-[var(--gold)] uppercase">Anúncio premiado</p>
+          <p className="mt-0.5 text-lg leading-tight font-black">Só no aplicativo</p>
+        </div>
+        <button
+          type="button"
+          className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-sm font-black text-[var(--dim)]"
+          onClick={onClose}
+        >
+          Fechar
+        </button>
+      </div>
+      <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+        <Logo inline />
+        <p className="mt-5 max-w-sm text-base leading-snug font-black">
+          Baixe o aplicativo do GG Bilhar para assistir ao anúncio e ganhar a recompensa.
+        </p>
+        <p className="mt-2 max-w-sm text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          No navegador não há anúncio de vídeo de verdade — por isso a recompensa por anúncio só vale dentro do app.
+        </p>
+        <a
+          href="/gg-bilhar.apk"
+          download="gg-bilhar.apk"
+          className="gg-btn-gold gg-pop mt-6 flex w-full max-w-sm items-center justify-center gap-2 px-4 py-3"
+        >
+          <Download size={17} aria-hidden /> Baixar o app para Android
+        </a>
+        <p className="mt-3 max-w-sm text-[11px] leading-relaxed font-semibold text-[var(--dim)]">
+          Jogue no app e ganhe 30 diamantes na primeira vez.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------- Assistir e Ganhar --
 function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back: () => void; toast: (m: string) => void; goRecharge: () => void }) {
   const { profile } = state;
@@ -4722,6 +4776,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
   const unityGameId = offersQ.data?.unityGameId ?? "800494368";
   const unityPlacementId = offersQ.data?.unityPlacementId ?? "BP_Rewarded_Android";
   const [nativeAdBusy, setNativeAdBusy] = useState(false);
+  const [adDownloadOpen, setAdDownloadOpen] = useState(false);
 
   useEffect(() => {
     if (!adOpen) return;
@@ -4736,11 +4791,20 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
   // watchAd do servidor recebe o tempo na tela e nega views com menos
   // de 5 s. Medido aqui no aparelho (nativo ou intervalo de 5 s).
   const adStartedAtRef = useRef(0);
+  // Versão 2.49: só vira true quando um anúncio NATIVO real foi
+  // assistido até o fim — a prévia simulada (só em host local de
+  // teste) deixa false, e o servidor só credita a simulada quando a
+  // variável GG_ALLOW_SIMULATED_ADS está ligada no servidor local.
+  const adRealRef = useRef(false);
 
   const watch = useMutation({
     mutationFn: async () =>
       api.watchAd({
         profileId: profile.id,
+        // Versão 2.49: a recompensa só é creditada com anúncio real
+        // no app (nativeAd) assistido até o fim (watchedMs) — o
+        // servidor nega sem esses dois campos.
+        nativeAd: adRealRef.current,
         watchedMs: adStartedAtRef.current
           ? Math.max(0, Date.now() - adStartedAtRef.current)
           : undefined,
@@ -4757,28 +4821,43 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
   // AdMob com o bloco do Assistir e Ganhar (unit id vindo do
   // servidor, diferente do bloco da roleta); se o AdMob não
   // carregar, tenta o Unity Ads (segunda rede, Game ID + placement
-  // vindos do servidor); sem SDK nativo (prévia web) ou em caso de
-  // falha nas duas redes, abre o intervalo desta tela — a
-  // visualização só é creditada pelo watchAd do servidor, depois
-  // de assistir até o fim, nos três caminhos.
+  // vindos do servidor). Versão 2.49: sem anúncio real não há
+  // recompensa nem prévia simulada — no app, sem vídeo carregado
+  // só aparece o aviso para tentar de novo; no site aparece a tela
+  // de baixar o app; a prévia simulada só abre em host local de
+  // teste. A visualização só é creditada pelo watchAd do servidor,
+  // depois de assistir até o fim, com anúncio nativo confirmado.
   const startAd = async () => {
     adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      const okAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : false;
-      const okUnity =
-        !okAdMob && nativeUnityAds()
+      const rAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : { ok: false };
+      const rUnity =
+        !rAdMob.ok && nativeUnityAds()
           ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId)
-          : false;
+          : { ok: false };
       setNativeAdBusy(false);
-      if (okAdMob || okUnity) {
+      if (rAdMob.ok || rUnity.ok) {
+        adRealRef.current = true;
         watch.mutate();
         return;
       }
-      toast("O anúncio premiado não carregou agora — tentando o intervalo do Assistir e Ganhar.");
+      toast(
+        `O anúncio premiado não carregou agora (${rUnity.error ?? rAdMob.error ?? "sem inventário"}). Tente de novo em instantes.`,
+      );
+      return;
     }
-    if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
-    setAdOpen(true);
+    if (isLocalTestHost()) {
+      adRealRef.current = false;
+      if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
+      setAdOpen(true);
+      return;
+    }
+    if (isNativeApp()) {
+      toast("O anúncio premiado não carregou agora. Tente de novo em instantes.");
+      return;
+    }
+    setAdDownloadOpen(true);
   };
   const claim = useMutation({
     mutationFn: async (tier: number) => api.claimAdReward({ profileId: profile.id, tier }),
@@ -4936,9 +5015,11 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
 
       {/* ad break: in the APK the rewarded ad itself is shown by the
           native SDK (AdMob first, Unity Ads as the second network)
-          with the Assistir e Ganhar block (see startAd); on the web
-          this is the simulated preview overlay — the view is only
-          credited by the server after it ends */}
+          with the Assistir e Ganhar block (see startAd); the
+          simulated preview overlay below only opens on a local test
+          host — on the live site the download-app panel opens
+          instead, and the view is only credited by the server after
+          a real native ad ends */}
       {adOpen && (
         <RewardedAdOverlay
           blockName={admobName}
@@ -4953,6 +5034,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
           adLink={adLink || undefined}
         />
       )}
+      {adDownloadOpen && <DownloadAppAdPanel onClose={() => setAdDownloadOpen(false)} />}
     </div>
   );
 }
@@ -4982,6 +5064,42 @@ function isNativeApp(): boolean {
     Capacitor?: { isNativePlatform?: () => boolean };
   };
   return w.Capacitor?.isNativePlatform?.() === true;
+}
+
+// Host local de teste (Versão 2.49): a prévia simulada de anúncio só
+// existe como ferramenta de teste local — nunca no site ao vivo nem
+// no app com o site ao vivo. No site, quem aperta para ver o anúncio
+// vê a tela de baixar o app em vez da prévia, e não ganha recompensa.
+function isLocalTestHost(): boolean {
+  const h = window.location.hostname;
+  return (
+    h === "localhost" ||
+    h === "127.0.0.1" ||
+    h === "[::1]" ||
+    /^10\./.test(h) ||
+    /^192\.168\./.test(h) ||
+    /^172\.(1[6-9]|2[0-9]|3[01])\./.test(h)
+  );
+}
+
+// Timeout para uma tentativa de anúncio nativo: o load do AdMob/Unity
+// pode demorar, mas nunca pode travar o fluxo para sempre — sem
+// inventário o SDK rejeita rápido, e se travar o timeout devolve o
+// controle para o fallback em vez de deixar o botão travado.
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error("tempo esgotado")), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(t);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
 }
 
 // Identificador do aparelho (Versão 2.44): gerado uma vez e guardado
@@ -5026,12 +5144,13 @@ function nativeAdMob(): NativeAdMobPlugin | null {
   return plugin ?? null;
 }
 
-async function tryShowNativeRewardedAd(unitId: string): Promise<boolean> {
+async function tryShowNativeRewardedAd(unitId: string): Promise<{ ok: boolean; error?: string }> {
   const admob = nativeAdMob();
-  if (!admob?.prepareRewardVideoAd || !admob?.showRewardVideoAd) return false;
+  if (!admob?.prepareRewardVideoAd || !admob?.showRewardVideoAd)
+    return { ok: false, error: "plugin AdMob indisponível" };
   try {
-    await admob.initialize?.({});
-    await admob.prepareRewardVideoAd({ adId: unitId });
+    await withTimeout(admob.initialize?.({}) ?? Promise.resolve(), 15000);
+    await withTimeout(admob.prepareRewardVideoAd({ adId: unitId }), 20000);
     // The rewarded plugin resolves showRewardVideoAd when the reward
     // is earned; some versions emit it as an event instead — accept
     // either signal, with a guard so the promise settles once.
@@ -5039,14 +5158,14 @@ async function tryShowNativeRewardedAd(unitId: string): Promise<boolean> {
     const handle = await admob.addListener?.("onRewardVideoAdReward", () => {
       earned = true;
     }).catch(() => null);
-    await admob.showRewardVideoAd();
+    await withTimeout(admob.showRewardVideoAd(), 90000);
     handle?.remove();
     // If the plugin exposed no event, a resolved show counts as the
     // ad watched to the end (the SDK only resolves on reward in the
     // community plugin); a dismissed/failed ad rejects above.
-    return earned || true;
-  } catch {
-    return false;
+    return { ok: earned || true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "falha ao carregar o anúncio" };
   }
 }
 
@@ -5082,12 +5201,16 @@ function nativeUnityAds(): NativeUnityAdsPlugin | null {
   return plugin ?? null;
 }
 
-async function tryShowNativeUnityRewardedAd(gameId: string, placementId: string): Promise<boolean> {
+async function tryShowNativeUnityRewardedAd(
+  gameId: string,
+  placementId: string,
+): Promise<{ ok: boolean; error?: string }> {
   const unity = nativeUnityAds();
-  if (!unity?.initialize || !unity?.loadRewarded || !unity?.showRewarded) return false;
+  if (!unity?.initialize || !unity?.loadRewarded || !unity?.showRewarded)
+    return { ok: false, error: "plugin Unity Ads indisponível" };
   try {
-    await unity.initialize({ gameId, testMode: false });
-    await unity.loadRewarded({ placementId });
+    await withTimeout(unity.initialize({ gameId, testMode: false }), 15000);
+    await withTimeout(unity.loadRewarded({ placementId }), 20000);
     // The reward counts ONLY on the plugin's reward event, which
     // must fire solely when Unity reports the show completed
     // (UnityAdsShowCompletionState.COMPLETED) — a dismissed or
@@ -5096,11 +5219,11 @@ async function tryShowNativeUnityRewardedAd(gameId: string, placementId: string)
     const handle = await unity.addListener?.("onUnityAdsReward", () => {
       earned = true;
     }).catch(() => null);
-    await unity.showRewarded({ placementId });
+    await withTimeout(unity.showRewarded({ placementId }), 90000);
     handle?.remove();
-    return earned;
-  } catch {
-    return false;
+    return { ok: earned };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "falha ao carregar o anúncio" };
   }
 }
 
@@ -5159,6 +5282,15 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   const [adOpen, setAdOpen] = useState(false);
   const [adSecs, setAdSecs] = useState(5);
   const [nativeAdBusy, setNativeAdBusy] = useState(false);
+  const [adDownloadOpen, setAdDownloadOpen] = useState(false);
+  // Versão 2.49: tempo do anúncio na tela, medido no aparelho — o
+  // servidor exige anúncio nativo assistido até o fim (ver watchAd).
+  const adStartedAtRef = useRef(0);
+  // Versão 2.49: só vira true quando um anúncio NATIVO real foi
+  // assistido até o fim — a prévia simulada (só em host local de
+  // teste) deixa false, e o servidor só credita a simulada quando a
+  // variável GG_ALLOW_SIMULATED_ADS está ligada no servidor local.
+  const adRealRef = useRef(false);
   const spinTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(spinTimer.current), []);
 
@@ -5209,7 +5341,17 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   });
 
   const watchAd = useMutation({
-    mutationFn: async () => api.watchRouletteAd({ profileId: profile.id }),
+    mutationFn: async () =>
+      api.watchRouletteAd({
+        profileId: profile.id,
+        // Versão 2.49: as rodadas só são creditadas com anúncio real
+        // no app (nativeAd) assistido até o fim (watchedMs) — o
+        // servidor nega sem esses dois campos.
+        nativeAd: adRealRef.current,
+        watchedMs: adStartedAtRef.current
+          ? Math.max(0, Date.now() - adStartedAtRef.current)
+          : undefined,
+      }),
     onSuccess: (r) => {
       setAdOpen(false);
       toast(`Anúncio Premiado assistido: +${spinsPerAd} rodadas! (${r.adsUsed}/${r.adsLimit} anúncios nesta janela)`);
@@ -5221,27 +5363,44 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
   // AdMob (bloco "Roleta Premiada", unit id vindo do servidor); se
   // o AdMob não carregar, tenta o Unity Ads (segunda rede, Game ID
-  // + placement vindos do servidor); se o SDK nativo não estiver
-  // presente (prévia web) ou falhar nas duas redes, abre o
-  // intervalo da roleta — o crédito continua sendo o mesmo
-  // watchRouletteAd do servidor, só após assistir até o fim.
+  // + placement vindos do servidor). Versão 2.49: sem anúncio real
+  // não há rodadas nem prévia simulada — no app, sem vídeo
+  // carregado só aparece o aviso para tentar de novo; no site
+  // aparece a tela de baixar o app; a prévia simulada só abre em
+  // host local de teste. O crédito continua sendo o
+  // watchRouletteAd do servidor, só após assistir até o fim, com
+  // anúncio nativo confirmado.
   const startAd = async () => {
+    adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      const okAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : false;
-      const okUnity =
-        !okAdMob && nativeUnityAds()
+      const rAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : { ok: false };
+      const rUnity =
+        !rAdMob.ok && nativeUnityAds()
           ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId)
-          : false;
+          : { ok: false };
       setNativeAdBusy(false);
-      if (okAdMob || okUnity) {
+      if (rAdMob.ok || rUnity.ok) {
+        adRealRef.current = true;
         watchAd.mutate();
         return;
       }
-      toast("O anúncio premiado não carregou agora — tentando o intervalo da roleta.");
+      toast(
+        `O anúncio premiado não carregou agora (${rUnity.error ?? rAdMob.error ?? "sem inventário"}). Tente de novo em instantes.`,
+      );
+      return;
     }
-    if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
-    setAdOpen(true);
+    if (isLocalTestHost()) {
+      adRealRef.current = false;
+      if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
+      setAdOpen(true);
+      return;
+    }
+    if (isNativeApp()) {
+      toast("O anúncio premiado não carregou agora. Tente de novo em instantes.");
+      return;
+    }
+    setAdDownloadOpen(true);
   };
 
   const seg = prizes.length > 0 ? 360 / prizes.length : 0;
@@ -5480,9 +5639,10 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
 
       {/* ad break: in the APK the rewarded ad itself is shown by the
           native SDK (AdMob first, Unity Ads as the second network —
-          see startAd); on the web this is the simulated preview
-          overlay for the same "Roleta Premiada" rewarded flow — the
-          spins are only credited by the server after it ends */}
+          see startAd); the simulated preview overlay below only opens
+          on a local test host — on the live site the download-app
+          panel opens instead, and the spins are only credited by the
+          server after a real native ad ends */}
       {adOpen && (
         <RewardedAdOverlay
           blockName={admobName}
@@ -5497,6 +5657,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
           adLink={adLink || undefined}
         />
       )}
+      {adDownloadOpen && <DownloadAppAdPanel onClose={() => setAdDownloadOpen(false)} />}
     </div>
   );
 }

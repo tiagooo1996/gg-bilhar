@@ -4925,12 +4925,17 @@ export const Actions = {
       "Registers one fully watched AdMob rewarded ad view (Assistir e Ganhar block, unit ca-app-pub-6698872499975353/6614266260 — separate from the roulette block) for the Assistir e Ganhar rewards track: each view counts 1 toward the coin/gem tiers and the final Fire Dragon skin.",
     request: z.object({
       profileId: z.number().int().positive(),
+      // Versão 2.49: confirmação de anúncio real no app. Sem
+      // nativeAd, a view NÃO é creditada no site ao vivo — a prévia
+      // simulada não dá mais recompensa fora do teste local
+      // (GG_ALLOW_SIMULATED_ADS=1 no servidor local de testes).
+      nativeAd: z.boolean().optional(),
       // Versão 2.47 (C5): quanto tempo o anúncio ficou na tela, em ms,
       // medido pelo cliente. O anúncio premiado (simulado ou real) dura
-      // no mínimo 5 s. Sem esse campo, a view é aceita como legado (o
-      // cliente atual não o enviava) e só valem o intervalo de 5 s e o
-      // teto 15/12h. Com o campo e abaixo de 5000 ms, a view é negada +
+      // no mínimo 5 s. Com o campo e abaixo de 5000 ms, a view é negada +
       // strike leve: ninguém assiste um anúncio premiado em menos de 5 s.
+      // Versão 2.49: sem o campo, a view também é negada — o cliente
+      // atual sempre o envia.
       watchedMs: z.number().int().min(0).max(300_000).optional(),
     }),
     response: z.object({ adViews: z.number() }),
@@ -4943,6 +4948,30 @@ export const Actions = {
       // module.
       const nowMs = Date.now();
       const profile = await loadProfile(ctx, args.profileId);
+      // Versão 2.49: sem confirmação de anúncio nativo real, não
+      // credita. A única exceção é o servidor local de testes com
+      // GG_ALLOW_SIMULATED_ADS=1 (a prévia simulada) — no Render
+      // essa variável nunca está ligada, então no site ao vivo a
+      // porta da simulação está fechada.
+      const simulatedAllowed = process.env.GG_ALLOW_SIMULATED_ADS === "1";
+      if (args.nativeAd !== true && !simulatedAllowed) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "anuncio_sem_confirmacao",
+          `watchAd sem nativeAd (prévia simulada ou chamada direta)${riskNote(["repeated_reward"])}`,
+        );
+        throw new Error("Assista ao anúncio no aplicativo do GG Bilhar para contar a visualização.");
+      }
+      if (args.watchedMs === undefined) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "anuncio_sem_tempo",
+          `watchAd sem watchedMs${riskNote(["rapid_match"])}`,
+        );
+        throw new Error("Não foi possível confirmar o tempo do anúncio. Tente de novo.");
+      }
       if (args.watchedMs !== undefined && args.watchedMs < ANTIXIT.adMinIntervalMs) {
         await logSecurityEvent(
           ctx,
@@ -5418,7 +5447,18 @@ export const Actions = {
   watchRouletteAd: defineAction({
     description:
       "Roleta de Prêmios: registers one fully watched AdMob rewarded ad (block 'Roleta Premiada', unit ca-app-pub-6698872499975353/5942193320) for the wheel — +2 spins per ad watched to the end, at most 15 ads per account inside a 12-hour window that resets when it lapses. Enforces the AntiXit minimum interval between ads.",
-    request: z.object({ profileId: z.number().int().positive() }),
+    request: z.object({
+      profileId: z.number().int().positive(),
+      // Versão 2.49: confirmação de anúncio real no app — sem
+      // nativeAd, as rodadas NÃO são creditadas no site ao vivo
+      // (mesma regra do watchAd; exceção só no servidor local de
+      // testes com GG_ALLOW_SIMULATED_ADS=1).
+      nativeAd: z.boolean().optional(),
+      // Versão 2.49: tempo do anúncio na tela, em ms, medido pelo
+      // cliente. Sem o campo, não credita; abaixo de 5000 ms, nega
+      // + strike leve, igual ao watchAd.
+      watchedMs: z.number().int().min(0).max(300_000).optional(),
+    }),
     response: z.object({
       spins: z.number(),
       adsUsed: z.number(),
@@ -5430,6 +5470,41 @@ export const Actions = {
       const profile = await loadProfile(ctx, args.profileId);
       const row = await loadRouletteState(ctx, profile.id);
       const now = Date.now();
+      // Versão 2.49: sem confirmação de anúncio nativo real, não
+      // credita (exceção: servidor local de testes com
+      // GG_ALLOW_SIMULATED_ADS=1).
+      const simulatedAllowed = process.env.GG_ALLOW_SIMULATED_ADS === "1";
+      if (args.nativeAd !== true && !simulatedAllowed) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "roleta_anuncio_sem_confirmacao",
+          `watchRouletteAd sem nativeAd (prévia simulada ou chamada direta)${riskNote(["repeated_reward"])}`,
+        );
+        throw new Error("Assista ao anúncio no aplicativo do GG Bilhar para ganhar as rodadas.");
+      }
+      if (args.watchedMs === undefined) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "roleta_anuncio_sem_tempo",
+          `watchRouletteAd sem watchedMs${riskNote(["rapid_match"])}`,
+        );
+        throw new Error("Não foi possível confirmar o tempo do anúncio. Tente de novo.");
+      }
+      if (args.watchedMs < ANTIXIT_LIMITS.adMinIntervalMs) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "roleta_anuncio_curto_demais",
+          `watchRouletteAd com watchedMs=${args.watchedMs} (mínimo ${ANTIXIT_LIMITS.adMinIntervalMs} ms de anúncio na tela)${riskNote(["rapid_match"])}`,
+        );
+        await recordInfraction(
+          ctx, profile.id, "leve", "anuncio_sem_assistir",
+          JSON.stringify({ acao: "watchRouletteAd", watchedMs: args.watchedMs }),
+        );
+        throw new Error(`${ANTIXIT.name}: o anúncio precisa ficar na tela até o fim antes de contar as rodadas.`);
+      }
       if (isRateLimited(row.lastAdAt, now, ANTIXIT_LIMITS.adMinIntervalMs)) {
         await logSecurityEvent(
           ctx,

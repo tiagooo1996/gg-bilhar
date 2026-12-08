@@ -2,5 +2,9 @@
 	{
 		"pkg": "@capacitor-community/admob",
 		"classpath": "com.getcapacitor.community.admob.AdMob"
+	},
+	{
+		"pkg": "com.ggbilhar.unityads",
+		"classpath": "com.ggbilhar.unityads.UnityAdsPlugin"
 	}
 ]

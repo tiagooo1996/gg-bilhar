@@ -145,7 +145,7 @@ EOF
   --output-text-symbols "$WORK/symbols.txt" \
   --auto-add-overlay \
   --min-sdk-version 23 --target-sdk-version 35 \
-  --version-code 3 --version-name "2.45" \
+  --version-code 4 --version-name "2.46" \
   $(ls "$WORK"/compiled/*.zip | grep -v -e '/app.zip' -e '/capacitor.zip') \
   "$WORK/compiled/capacitor.zip" "$WORK/compiled/app.zip"
 
@@ -160,10 +160,13 @@ find "$APKDIR/android/app/src/main/java" \
 "$JAVAC" -source 17 -target 17 -encoding UTF-8 -nowarn \
   -cp "$CP" -d "$WORK/classes" @"$WORK/sources.txt"
 
-echo "== [3b/7] kotlinc (plugin do AdMob: fontes Java + Kotlin) =="
+echo "== [3b/7] kotlinc (plugin do AdMob: fontes Kotlin) =="
 # O plugin @capacitor-community/admob mistura .java e .kt; o javac não
-# compila Kotlin. O kotlinc compila os dois juntos, com o classpath
-# das classes já compiladas (Capacitor, R gerado, AARs, deps).
+# compila Kotlin. ATENÇÃO: o kotlinc NÃO emite classes para os .java —
+# ele só os lê para resolver símbolos. Por isso o AdMob.class (e os
+# executores Java) nunca foram parar no APK e o anúncio real nunca
+# carregou no app: o kotlinc compila só os .kt aqui; os .java vão no
+# javac no passo [3c/7] abaixo, com as classes do kotlinc no classpath.
 find "$APKDIR/node_modules/@capacitor-community/admob/android/src/main/java" \
      -name "*.java" -o -name "*.kt" > "$WORK/admob-sources.txt"
 KOTLIN_CP="$ANDROID_JAR"
@@ -179,6 +182,26 @@ done
   org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -jvm-target 17 -no-stdlib -no-reflect \
   -cp "$KOTLIN_CP" -d "$WORK/classes" @"$WORK/admob-sources.txt"
+
+echo "== [3c/7] javac (plugin do AdMob: fontes Java) =="
+# Ver [3b/7]: o kotlinc não compila .java. Os 10 arquivos Java do
+# plugin (AdMob, executores, helpers) vão no javac, com as classes
+# já compiladas no classpath — os executores Java referenciam os
+# callbacks Kotlin, e o kotlinc já deixou essas classes em
+# $WORK/classes. Sem este passo o APK nasce sem o plugin do AdMob e
+# todo anúncio cai na prévia simulada.
+grep '\.java$' "$WORK/admob-sources.txt" > "$WORK/admob-java-sources.txt"
+JAVAC_ADMOB_CP="$ANDROID_JAR"
+for j in "$WORK"/aars/*/classes.jar "$WORK"/aars/*/libs/*.jar "$DEPS"/*.jar; do
+  [ -f "$j" ] && JAVAC_ADMOB_CP="$JAVAC_ADMOB_CP:$j"
+done
+JAVAC_ADMOB_CP="$JAVAC_ADMOB_CP:$WORK/classes"
+"$JAVAC" -source 17 -target 17 -encoding UTF-8 -nowarn \
+  -cp "$JAVAC_ADMOB_CP" -d "$WORK/classes" @"$WORK/admob-java-sources.txt"
+# Confere que o plugin nasceu de verdade: sem AdMob.class o APK não
+# presta para anúncios reais.
+[ -f "$WORK/classes/com/getcapacitor/community/admob/AdMob.class" ] || { echo "ERRO: AdMob.class não foi gerado — ver passo [3c/7]"; exit 1; }
+[ -f "$WORK/classes/com/getcapacitor/community/admob/rewarded/AdRewardExecutor.class" ] || { echo "ERRO: AdRewardExecutor.class não foi gerado — ver passo [3c/7]"; exit 1; }
 
 echo "== [4/7] d8 (dex everything) =="
 "$JDK_DIR/bin/jar" cf "$WORK/app-classes.jar" -C "$WORK/classes" .
