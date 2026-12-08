@@ -2527,11 +2527,13 @@ async function buildState(ctx: Ctx, profileId: number) {
     .orderBy(desc(schema.matchHistory.id))
     .limit(15);
   // Likes recebidos no perfil (Versão 2.55) — contagem do banco.
+  // No Postgres o count(*) volta como string (bigint do pg); sem o
+  // Number() o schema zod (z.number()) rejeita a resposta com 400.
   const likeRows = await db
     .select({ n: sql<number>`count(*)` })
     .from(schema.likes)
     .where(eq(schema.likes.likedProfileId, profileId));
-  const likeCount = likeRows[0]?.n ?? 0;
+  const likeCount = Number(likeRows[0]?.n ?? 0);
   const missions = [];
   for (const [missionId, def] of Object.entries(MISSION_DEFS)) {
     const period = periodFor(missionId);
@@ -4806,7 +4808,7 @@ export const Actions = {
         ownedCueIds: invRows
           .map((r) => r.itemId)
           .filter((id) => ITEM_PRICES[id]?.slot === "cue"),
-        likeCount: likeRows[0]?.n ?? 0,
+        likeCount: Number(likeRows[0]?.n ?? 0),
         likedByMe: likedRows.length > 0,
       };
     },
@@ -4868,7 +4870,7 @@ export const Actions = {
           ),
         )
         .limit(1);
-      return { liked: likedRows.length > 0, likeCount: countRows[0]?.n ?? 0 };
+      return { liked: likedRows.length > 0, likeCount: Number(countRows[0]?.n ?? 0) };
     },
   }),
 
