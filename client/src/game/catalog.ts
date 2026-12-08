@@ -447,11 +447,11 @@ export interface ExchangePack {
 
 export const EXCHANGE_PACKS: ExchangePack[] = [
   { id: "pack-moedas-s", payCurrency: "gems", pay: 50, getCurrency: "coins", get: 4000 },
-  { id: "pack-moedas-m", payCurrency: "gems", pay: 120, getCurrency: "coins", get: 11000, tag: "Mais popular" },
-  { id: "pack-moedas-l", payCurrency: "gems", pay: 300, getCurrency: "coins", get: 30000, tag: "Melhor valor" },
-  { id: "pack-gemas-s", payCurrency: "coins", pay: 3000, getCurrency: "gems", get: 40 },
-  { id: "pack-gemas-m", payCurrency: "coins", pay: 8000, getCurrency: "gems", get: 120, tag: "Mais popular" },
-  { id: "pack-gemas-l", payCurrency: "coins", pay: 20000, getCurrency: "gems", get: 320, tag: "Melhor valor" },
+  { id: "pack-moedas-m", payCurrency: "gems", pay: 120, getCurrency: "coins", get: 9600, tag: "Mais popular" },
+  { id: "pack-moedas-l", payCurrency: "gems", pay: 300, getCurrency: "coins", get: 24000, tag: "Melhor valor" },
+  { id: "pack-gemas-s", payCurrency: "coins", pay: 3000, getCurrency: "gems", get: 30 },
+  { id: "pack-gemas-m", payCurrency: "coins", pay: 8000, getCurrency: "gems", get: 80, tag: "Mais popular" },
+  { id: "pack-gemas-l", payCurrency: "coins", pay: 20000, getCurrency: "gems", get: 200, tag: "Melhor valor" },
 ];
 
 // --------------------------------------------------------- Passe de Elite --
@@ -471,16 +471,16 @@ export interface PassTierDef {
 }
 
 export const PASS_TIERS: PassTierDef[] = [
-  { tier: 1, points: 100, free: { coins: 200 }, elite: { gems: 25 } },
-  { tier: 2, points: 250, free: { coins: 300 }, elite: { coins: 500 } },
-  { tier: 3, points: 450, free: { coins: 400 }, elite: { gems: 40 } },
-  { tier: 4, points: 700, free: { coins: 500 }, elite: { coins: 800 } },
-  { tier: 5, points: 1000, free: { coins: 700 }, elite: { itemId: "frame-dragon" } },
-  { tier: 6, points: 1400, free: { coins: 900 }, elite: { gems: 60 } },
-  { tier: 7, points: 1900, free: { coins: 1200 }, elite: { coins: 1200 } },
-  { tier: 8, points: 2500, free: { coins: 1500 }, elite: { gems: 90, itemId: "avatar-dragon-sphere" } },
-  { tier: 9, points: 3200, free: { coins: 2000 }, elite: { gems: 150, itemId: "medal-dragon" } },
-  { tier: 10, points: 4000, free: { coins: 3000, itemId: "cue-dragon-free" }, elite: { itemId: "cue-dragon-elite", gems: 200 } },
+  { tier: 1, points: 500, free: { coins: 200 }, elite: { gems: 25 } },
+  { tier: 2, points: 1500, free: { coins: 300 }, elite: { coins: 500 } },
+  { tier: 3, points: 3000, free: { coins: 400 }, elite: { gems: 40 } },
+  { tier: 4, points: 4500, free: { coins: 500 }, elite: { coins: 800 } },
+  { tier: 5, points: 6000, free: { coins: 700 }, elite: { itemId: "frame-dragon" } },
+  { tier: 6, points: 8000, free: { coins: 900 }, elite: { gems: 60 } },
+  { tier: 7, points: 10000, free: { coins: 1200 }, elite: { coins: 1200 } },
+  { tier: 8, points: 12000, free: { coins: 1500 }, elite: { gems: 90, itemId: "avatar-dragon-sphere" } },
+  { tier: 9, points: 15000, free: { coins: 2000 }, elite: { gems: 150, itemId: "medal-dragon" } },
+  { tier: 10, points: 20000, free: { coins: 3000, itemId: "cue-dragon-free" }, elite: { itemId: "cue-dragon-elite", gems: 200 } },
 ];
 
 // ------------------------------------------------- Assistir e Ganhar track --
@@ -580,6 +580,7 @@ export const MISSIONS: MissionDef[] = [
   { id: "daily-play-1", title: "Entrar na mesa", desc: "Jogue 1 partida hoje", kind: "diaria" },
   { id: "daily-pot-5", title: "Mão quente", desc: "Encaçape 5 bolas hoje", kind: "diaria" },
   { id: "daily-win-1", title: "Vitória do dia", desc: "Vença 1 partida hoje", kind: "diaria" },
+  { id: "daily-win-3", title: "Vitória tripla", desc: "Vença 3 partidas hoje", kind: "diaria" },
   { id: "daily-win-hard", title: "Desafio expert", desc: "Vença a IA no nível Difícil", kind: "diaria" },
   { id: "weekly-win-5", title: "Sequência vencedora", desc: "Vença 5 partidas nesta semana", kind: "semanal" },
   { id: "weekly-pot-40", title: "Colecionador de caçapas", desc: "Encaçape 40 bolas nesta semana", kind: "semanal" },

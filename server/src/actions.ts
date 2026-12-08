@@ -152,11 +152,11 @@ const EXCHANGE_PACKS: Record<
   { payCurrency: "coins" | "gems"; pay: number; getCurrency: "coins" | "gems"; get: number; label: string }
 > = {
   "pack-moedas-s": { payCurrency: "gems", pay: 50, getCurrency: "coins", get: 4000, label: "Pacote de 4.000 moedas" },
-  "pack-moedas-m": { payCurrency: "gems", pay: 120, getCurrency: "coins", get: 11000, label: "Pacote de 11.000 moedas" },
-  "pack-moedas-l": { payCurrency: "gems", pay: 300, getCurrency: "coins", get: 30000, label: "Pacote de 30.000 moedas" },
-  "pack-gemas-s": { payCurrency: "coins", pay: 3000, getCurrency: "gems", get: 40, label: "Pacote de 40 diamantes" },
-  "pack-gemas-m": { payCurrency: "coins", pay: 8000, getCurrency: "gems", get: 120, label: "Pacote de 120 diamantes" },
-  "pack-gemas-l": { payCurrency: "coins", pay: 20000, getCurrency: "gems", get: 320, label: "Pacote de 320 diamantes" },
+  "pack-moedas-m": { payCurrency: "gems", pay: 120, getCurrency: "coins", get: 9600, label: "Pacote de 9.600 moedas" },
+  "pack-moedas-l": { payCurrency: "gems", pay: 300, getCurrency: "coins", get: 24000, label: "Pacote de 24.000 moedas" },
+  "pack-gemas-s": { payCurrency: "coins", pay: 3000, getCurrency: "gems", get: 30, label: "Pacote de 30 diamantes" },
+  "pack-gemas-m": { payCurrency: "coins", pay: 8000, getCurrency: "gems", get: 80, label: "Pacote de 80 diamantes" },
+  "pack-gemas-l": { payCurrency: "coins", pay: 20000, getCurrency: "gems", get: 200, label: "Pacote de 200 diamantes" },
 };
 
 // --------------------------------------------------------- Passe de Elite --
@@ -172,16 +172,16 @@ interface PassReward {
 }
 
 const PASS_TIERS: Array<{ tier: number; points: number; free: PassReward; elite: PassReward }> = [
-  { tier: 1, points: 100, free: { coins: 200 }, elite: { gems: 25 } },
-  { tier: 2, points: 250, free: { coins: 300 }, elite: { coins: 500 } },
-  { tier: 3, points: 450, free: { coins: 400 }, elite: { gems: 40 } },
-  { tier: 4, points: 700, free: { coins: 500 }, elite: { coins: 800 } },
-  { tier: 5, points: 1000, free: { coins: 700 }, elite: { itemId: "frame-dragon" } },
-  { tier: 6, points: 1400, free: { coins: 900 }, elite: { gems: 60 } },
-  { tier: 7, points: 1900, free: { coins: 1200 }, elite: { coins: 1200 } },
-  { tier: 8, points: 2500, free: { coins: 1500 }, elite: { gems: 90, itemId: "avatar-dragon-sphere" } },
-  { tier: 9, points: 3200, free: { coins: 2000 }, elite: { gems: 150, itemId: "medal-dragon" } },
-  { tier: 10, points: 4000, free: { coins: 3000, itemId: "cue-dragon-free" }, elite: { itemId: "cue-dragon-elite", gems: 200 } },
+  { tier: 1, points: 500, free: { coins: 200 }, elite: { gems: 25 } },
+  { tier: 2, points: 1500, free: { coins: 300 }, elite: { coins: 500 } },
+  { tier: 3, points: 3000, free: { coins: 400 }, elite: { gems: 40 } },
+  { tier: 4, points: 4500, free: { coins: 500 }, elite: { coins: 800 } },
+  { tier: 5, points: 6000, free: { coins: 700 }, elite: { itemId: "frame-dragon" } },
+  { tier: 6, points: 8000, free: { coins: 900 }, elite: { gems: 60 } },
+  { tier: 7, points: 10000, free: { coins: 1200 }, elite: { coins: 1200 } },
+  { tier: 8, points: 12000, free: { coins: 1500 }, elite: { gems: 90, itemId: "avatar-dragon-sphere" } },
+  { tier: 9, points: 15000, free: { coins: 2000 }, elite: { gems: 150, itemId: "medal-dragon" } },
+  { tier: 10, points: 20000, free: { coins: 3000, itemId: "cue-dragon-free" }, elite: { itemId: "cue-dragon-elite", gems: 200 } },
 ];
 
 // Pass configuration (Versão 2.30): the owner edits the pass itself in
@@ -558,10 +558,11 @@ const STARTER_ITEMS = [
   "balls-classic",
 ];
 
-const MISSION_DEFS: Record<string, { target: number; reward: number }> = {
+const MISSION_DEFS: Record<string, { target: number; reward: number; rewardCurrency?: "coins" | "gems" }> = {
   "daily-play-1": { target: 1, reward: 150 },
   "daily-pot-5": { target: 5, reward: 200 },
   "daily-win-1": { target: 1, reward: 300 },
+  "daily-win-3": { target: 3, reward: 5, rewardCurrency: "gems" },
   "daily-win-hard": { target: 1, reward: 500 },
   "weekly-win-5": { target: 5, reward: 1200 },
   "weekly-pot-40": { target: 40, reward: 900 },
@@ -2035,6 +2036,7 @@ const stateResponse = z.object({
       progress: z.number(),
       target: z.number(),
       reward: z.number(),
+      rewardCurrency: z.enum(["coins", "gems"]),
       claimed: z.boolean(),
     }),
   ),
@@ -2130,6 +2132,7 @@ async function buildState(ctx: Ctx, profileId: number) {
       progress: row ? row.progress : 0,
       target: def.target,
       reward: def.reward,
+      rewardCurrency: def.rewardCurrency ?? "coins",
       claimed: row ? row.claimed === 1 : false,
     });
   }
@@ -2524,6 +2527,7 @@ async function applyMatchResult(
   await bumpMission(ctx, profile.id, "weekly-pot-40", input.ballsPotted);
   if (input.won) {
     await bumpMission(ctx, profile.id, "daily-win-1", 1);
+    await bumpMission(ctx, profile.id, "daily-win-3", 1);
     await bumpMission(ctx, profile.id, "weekly-win-5", 1);
     if (input.difficulty === "dificil") {
       await bumpMission(ctx, profile.id, "daily-win-hard", 1);
@@ -4359,16 +4363,17 @@ export const Actions = {
   }),
 
   claimMission: defineAction({
-    description: "Claims the coin reward of a completed daily or weekly mission.",
+    description: "Claims the reward of a completed daily or weekly mission (coins, or gems for gem missions).",
     request: z.object({
       profileId: z.number().int().positive(),
       missionId: z.string().min(1).max(60),
     }),
-    response: z.object({ coins: z.number(), reward: z.number() }),
+    response: z.object({ coins: z.number(), gems: z.number(), reward: z.number(), rewardCurrency: z.enum(["coins", "gems"]) }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const def = MISSION_DEFS[args.missionId];
       if (!def) throw new Error("Missão desconhecida.");
+      const rewardCurrency = def.rewardCurrency ?? "coins";
       const profile = await loadProfile(ctx, args.profileId);
       const period = periodFor(args.missionId);
       const rows = await db
@@ -4394,6 +4399,15 @@ export const Actions = {
         .where(and(eq(schema.missionProgress.id, row.id), eq(schema.missionProgress.claimed, 0)))
         .returning({ id: schema.missionProgress.id });
       if (won.length === 0) throw new Error("Recompensa já coletada.");
+      if (rewardCurrency === "gems") {
+        const gems = profile.gems + def.reward;
+        await db
+          .update(schema.profiles)
+          .set({ gems })
+          .where(eq(schema.profiles.id, profile.id));
+        ctx.invalidateQueries();
+        return { coins: profile.coins, gems, reward: def.reward, rewardCurrency };
+      }
       const coins = profile.coins + def.reward;
       await db
         .update(schema.profiles)
@@ -4401,7 +4415,7 @@ export const Actions = {
         .where(eq(schema.profiles.id, profile.id));
       await addLedger(ctx, profile.id, def.reward, `Missão: ${args.missionId}`, coins);
       ctx.invalidateQueries();
-      return { coins, reward: def.reward };
+      return { coins, gems: profile.gems, reward: def.reward, rewardCurrency };
     },
   }),
 

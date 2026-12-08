@@ -7387,7 +7387,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
   const claim = useMutation({
     mutationFn: async (missionId: string) => api.claimMission({ profileId: profile.id, missionId }),
     onSuccess: (r) => {
-      toast(`Missão coletada: +${r.reward} moedas!`);
+      toast(r.rewardCurrency === "gems" ? `Missão coletada: +${r.reward} diamantes!` : `Missão coletada: +${r.reward} moedas!`);
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao coletar."),
@@ -7429,7 +7429,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
                   disabled={!done || claim.isPending}
                   onClick={() => claim.mutate(m.id)}
                 >
-                  <Coins size={14} /> {fmt(prog?.reward ?? 0)}
+                  {prog?.rewardCurrency === "gems" ? <Gem size={14} /> : <Coins size={14} />} {fmt(prog?.reward ?? 0)}
                 </button>
               )}
             </div>
