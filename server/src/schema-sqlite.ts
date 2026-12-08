@@ -38,11 +38,28 @@ export const profiles = sqliteTable("profiles", {
   // faster than a human can possibly play/watch.
   lastMatchAt: integer("last_match_at").notNull().default(0),
   lastAdAt: integer("last_ad_at").notNull().default(0),
+  // GG AntiXit V2 (Versão 2.46): janela de 12h do Assistir e Ganhar.
+  // adWindowStart é o epoch-ms do início da janela atual e adsInWindow
+  // quantos anúncios premiados o perfil já viu nela (teto: 15/12h).
+  adWindowStart: integer("ad_window_start").notNull().default(0),
+  adsInWindow: integer("ads_in_window").notNull().default(0),
+  // Sistema de banimento (Versão 2.47): strikes acumulados (3 = ban
+  // de 7 dias), ban temporário (epoch-ms do fim; 0 = sem ban) e ban
+  // permanente (1 = banido para sempre, só o Admin desbane). deviceId
+  // é o aparelho que criou a conta (quando o cliente informa) — usado
+  // só para detectar evasão de ban (conta nova no mesmo aparelho de
+  // uma conta banida), nunca para bloquear sozinho.
+  strikes: integer("strikes").notNull().default(0),
+  bannedUntil: integer("banned_until").notNull().default(0),
+  bannedPermanent: integer("banned_permanent").notNull().default(0),
+  deviceId: text("device_id").notNull().default(""),
   lastDaily: text("last_daily").notNull().default(""),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),
   equippedFrame: text("equipped_frame").notNull().default("frame-none"),
+  // Conjunto de bolas equipado (categoria "bolas", lote 2026-12-08).
+  equippedBalls: text("equipped_balls").notNull().default("balls-classic"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -239,6 +256,12 @@ export const matchHistory = sqliteTable("match_history", {
   ballsPotted: integer("balls_potted").notNull().default(0),
   coinsEarned: integer("coins_earned").notNull().default(0),
   xpEarned: integer("xp_earned").notNull().default(0),
+  // GG AntiXit V2 (Versão 2.46): prova de torneio. Quando a partida é
+  // uma fase de torneio, guarda o id do torneio e a fase (quarters,
+  // semis, final). updateTournament só coroa campeão com uma linha
+  // final vencida aqui — o chaveamento enviado pelo cliente não basta.
+  tournamentId: integer("tournament_id"),
+  tournamentStage: text("tournament_stage"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -352,3 +375,91 @@ export const appRewards = sqliteTable("app_rewards", {
   uniqueIndex("app_rewards_profile_uq").on(t.profileId),
   uniqueIndex("app_rewards_device_uq").on(t.deviceId),
 ]);
+
+// Partidas ao vivo (Versão 2.45): uma linha por sessão de multiplayer
+// de verdade entre dois perfis. O estado autoritativo da partida
+// (bolas, grupos, turno, bola na mão, vencedor, heartbeats) vive como
+// JSON em `state` (ver server/src/live.ts); as colunas fora dele são
+// o que as consultas precisam sem abrir o JSON: quem joga, o status,
+// de quem é o turno, a versão (concorrência otimista no submitShot),
+// o prazo do turno e o vencedor. Uma sessão por par+modo por vez é
+// garantida na criação (select + insert em transação); sessões
+// encerradas ficam no histórico e nunca bloqueiam uma nova.
+export const liveSessions = sqliteTable("live_sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  pairKey: text("pair_key").notNull(),
+  mode: text("mode", { enum: ["8ball", "9ball"] }).notNull(),
+  playerAId: integer("player_a_id").notNull(),
+  playerBId: integer("player_b_id").notNull(),
+  status: text("status", { enum: ["waiting", "playing", "finished", "abandoned"] })
+    .notNull()
+    .default("waiting"),
+  turnProfileId: integer("turn_profile_id").notNull(),
+  version: integer("version").notNull().default(1),
+  turnDeadlineMs: integer("turn_deadline_ms").notNull().default(0),
+  winnerProfileId: integer("winner_profile_id"),
+  state: text("state").notNull().default("{}"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Sessões de login (Versão 2.46): uma linha por login ativo. O cliente
+// recebe o token cru uma única vez (em createProfile/loginProfile) e o
+// guarda no aparelho; no servidor só vive o hash SHA-256 dele. As ações
+// de Admin exigem o token do dono — o id do perfil sozinho não prova
+// mais nada, então ninguém vira admin só por descobrir o id do dono.
+export const sessions = sqliteTable("sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [uniqueIndex("sessions_token_uq").on(t.tokenHash)]);
+
+// Sistema de banimento (Versão 2.47): uma linha por punição aplicada
+// a um perfil — strike, ban temporário ou ban permanente. `active` só
+// vale para bans (1 = ban em vigor); strikes nascem com active 0, são
+// só o histórico que levou ao ban. `evidence` é o resumo do evento que
+// disparou (ação + payload resumido, nunca senha nem token). O ban em
+// vigor também vive nas colunas do perfil (banned_until /
+// banned_permanent) para a checagem ser uma leitura só; esta tabela é
+// o histórico que o Admin lê e o que decide reincidência.
+export const punishments = sqliteTable("punishments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  type: text("type", { enum: ["strike", "ban_temporario", "ban_permanente"] }).notNull(),
+  reason: text("reason").notNull().default(""),
+  evidence: text("evidence").notNull().default(""),
+  appliedBy: text("applied_by", { enum: ["sistema", "admin"] }).notNull().default("sistema"),
+  active: integer("active").notNull().default(0),
+  expiresAt: integer("expires_at").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Recibos de SSV de anúncios (Versão 2.47): uma linha por callback
+// de servidor-para-servidor aceito (AdMob/Unity). O hash da assinatura
+// é único: um callback repetido (replay) vira erro em vez de um
+// segundo crédito. Sem as chaves configuradas no servidor, nada chega
+// aqui — o endpoint verifyAdReward nem credita.
+export const adSsvReceipts = sqliteTable("ad_ssv_receipts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  provider: text("provider").notNull(),
+  signatureHash: text("signature_hash").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [uniqueIndex("ad_ssv_receipts_sig_uq").on(t.signatureHash)]);

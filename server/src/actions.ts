@@ -3,7 +3,8 @@
 // virtual: no betting, deposits, withdrawals or transfers exist here.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, desc, eq, lt, ne, sql } from "drizzle-orm";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { and, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import {
   POSTGRES_MIGRATION_FILE,
@@ -21,13 +22,30 @@ import {
   scoreSignals,
   validateMatchRequest,
 } from "./antixit";
+import {
+  applyTimeoutFoul,
+  difficultyForLevel,
+  initialLiveState,
+  isPlacementFree,
+  LIVE_ABANDON_MS,
+  LIVE_RESULT_TTL_MS,
+  LIVE_STALE_MS,
+  LIVE_SUSPICIOUS_POTTED,
+  livePairKey,
+  nextTurnDeadline,
+  resolveLiveShot,
+  validateLiveShot,
+  type LiveMode,
+  type LiveSeat,
+  type LiveState,
+} from "./live";
 
 // ---------------------------------------------------------------- catalog --
 // Server-side copy of the shop catalog (id -> price/category). The client
 // renders names/rarity from its own catalog; prices are always validated here.
 type PriceDef = {
   price: number;
-  slot: "cue" | "table" | "avatar" | "effect" | "frame";
+  slot: "cue" | "table" | "avatar" | "effect" | "frame" | "balls";
   currency?: "coins" | "gems";
   eventOnly?: boolean;
   rewardOnly?: boolean;
@@ -47,6 +65,18 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "table-black": { price: 4500, slot: "table" },
   "table-neon": { price: 5000, slot: "table" },
   "table-green": { price: 1500, slot: "table" },
+  // Lote 2026-12-08: mesas e bolas desenhadas fora do jogo + 2 tacos.
+  // A Neon Roxa é item novo, distinto da "Mesa Roxo Neon" (table-neon)
+  // que já existia; a Moldura Dourada da Coroa é distinta da Moldura
+  // Dourada simples (frame-gold) — a desenhada tem coroa.
+  "table-neon-roxa": { price: 5500, slot: "table" },
+  "table-madeira-clara": { price: 1800, slot: "table" },
+  "balls-classic": { price: 0, slot: "balls" },
+  "balls-neon": { price: 2600, slot: "balls" },
+  "balls-douradas": { price: 600, slot: "balls", currency: "gems" },
+  "frame-coroa-dourada": { price: 500, slot: "frame", currency: "gems" },
+  "cue-aurora": { price: 6500, slot: "cue" },
+  "cue-eclipse": { price: 900, slot: "cue", currency: "gems" },
   "avatar-astro": { price: 0, slot: "avatar" },
   "avatar-shark": { price: 600, slot: "avatar" },
   "avatar-queen": { price: 1200, slot: "avatar" },
@@ -517,6 +547,7 @@ const STARTER_ITEMS = [
   "avatar-astro",
   "fx-none",
   "frame-none",
+  "balls-classic",
 ];
 
 const MISSION_DEFS: Record<string, { target: number; reward: number }> = {
@@ -869,6 +900,7 @@ type QueueRow = typeof schema.matchmakingQueue.$inferSelect;
 
 const matchmakingResponse = z.object({
   status: z.enum(["idle", "waiting", "matched"]),
+  sessionId: z.number().nullable(),
   level: z.number(),
   minLevel: z.number(),
   maxLevel: z.number(),
@@ -971,6 +1003,17 @@ async function tryPairQueue(ctx: Ctx, mine: QueueRow): Promise<QueueRow | null> 
       .limit(1);
     return rows[0] ?? null;
   }
+  // Versão 2.45 (ao vivo): o par formado ganha a sessão da partida —
+  // quem esperava mais tempo (partner) sai com a bola. Se a criação
+  // falhar, o par continua válido e ensureLiveSession cria depois.
+  await createLiveSessionForPair(ctx, mine.profileId, partner.profileId, mine.mode, partner.profileId).catch(
+    (e) => {
+      console.error(
+        "[gg-bilhar] não consegui criar a sessão ao vivo do par:",
+        e instanceof Error ? e.message : String(e),
+      );
+    },
+  );
   return mineClaimed[0] ?? null;
 }
 
@@ -999,8 +1042,14 @@ async function matchmakingState(
       };
     }
   }
+  let sessionId: number | null = null;
+  if (row.status === "matched" && row.opponentProfileId) {
+    const live = await findActiveLiveSessionForPair(ctx, row.profileId, row.opponentProfileId, row.mode);
+    sessionId = live?.id ?? null;
+  }
   return {
     status: row.status,
+    sessionId,
     level: row.level,
     minLevel: Math.max(1, row.level - MATCH_LEVEL_WINDOW),
     maxLevel: row.level + MATCH_LEVEL_WINDOW,
@@ -1136,7 +1185,7 @@ const shopItemSchema = z.object({
     .max(60)
     .regex(/^[a-z0-9-]+$/, "Use apenas letras minúsculas, números e hífens no id."),
   name: z.string().trim().min(1).max(60),
-  category: z.enum(["tacos", "mesas", "avatares", "efeitos", "molduras", "peles"]),
+  category: z.enum(["tacos", "mesas", "avatares", "efeitos", "molduras", "peles", "bolas"]),
   rarity: z.enum(["comum", "raro", "epico", "lendario"]),
   price: z.number().int().min(0).max(1000000),
   blurb: z.string().max(400),
@@ -1166,6 +1215,7 @@ const shopItemSchema = z.object({
       "wood", "carbon-pro", "gold-engraved", "silver-engraved", "red-flames", "neon-circuit", "crystal", "legend", "elite",
       "trident-regal", "dragon-scales", "pen-gold", "saber-energy", "rocket-art", "glove-art", "umbrella-art", "racket-art", "celery-art",
       "lava", "ice-crystal", "lightning", "phantom-art", "dragonking-art", "phoenix-art", "divine-art", "venom-art", "dragon-stars", "bloodmoon-art", "arcane-art", "ocean-art", "diamond-art", "ice-eternal",
+      "aurora-art", "eclipse-art",
     ])
     .optional(),
   felt: z.string().min(1).max(30).optional(),
@@ -1173,6 +1223,13 @@ const shopItemSchema = z.object({
   avatarKey: z.string().min(1).max(40).optional(),
   fxColor: z.string().max(30).optional(),
   frameCss: z.string().max(60).optional(),
+  // moldura com coroa (Moldura Dourada da Coroa): o AvatarBadge desenha
+  // a coroinha dourada sobre o anel quando equipada
+  crown: z.boolean().optional(),
+  // conjuntos de bolas: mapa de cores 1–15 (chaves chegam como string
+  // no JSON) + cor do disco do número
+  ballColors: z.record(z.string(), z.string().min(1).max(30)).optional(),
+  ballDisc: z.string().min(1).max(30).optional(),
   modelKey: z.enum(["saiyanicon", "gemframe"]).optional(),
 });
 
@@ -1185,6 +1242,7 @@ const CATEGORY_SLOT: Record<ShopItemData["category"], PriceDef["slot"]> = {
   avatares: "avatar",
   efeitos: "effect",
   molduras: "frame",
+  bolas: "balls",
 };
 
 // The price/slot definition the shop actually uses for an item: the admin's
@@ -1255,6 +1313,12 @@ const profileShape = z.object({
   equippedTable: z.string(),
   equippedEffect: z.string(),
   equippedFrame: z.string(),
+  equippedBalls: z.string(),
+  // Sistema de banimento (Versão 2.47): strikes acumulados, fim do ban
+  // temporário (epoch-ms, 0 = sem ban) e ban permanente (1 = banido).
+  strikes: z.number(),
+  bannedUntil: z.number(),
+  bannedPermanent: z.number(),
 });
 
 type ProfileRow = typeof schema.profiles.$inferSelect;
@@ -1290,6 +1354,10 @@ async function toProfile(ctx: Ctx, row: ProfileRow) {
     equippedTable: row.equippedTable,
     equippedEffect: row.equippedEffect,
     equippedFrame: row.equippedFrame,
+    equippedBalls: row.equippedBalls,
+    strikes: row.strikes ?? 0,
+    bannedUntil: row.bannedUntil ?? 0,
+    bannedPermanent: row.bannedPermanent ?? 0,
   };
 }
 
@@ -1305,7 +1373,7 @@ async function hashPassword(password: string): Promise<string> {
     .join("");
 }
 
-async function loadProfile(ctx: Ctx, profileId: number): Promise<ProfileRow> {
+async function loadProfileRaw(ctx: Ctx, profileId: number): Promise<ProfileRow> {
   const db = ctx.db<typeof schema>();
   const rows = await db
     .select()
@@ -1315,6 +1383,57 @@ async function loadProfile(ctx: Ctx, profileId: number): Promise<ProfileRow> {
   const row = rows[0];
   if (!row) throw new Error("Perfil não encontrado. Entre novamente.");
   return row;
+}
+
+// Conta banida não joga: login e TODAS as ações passam por aqui, então
+// o banimento é imposto num lugar só. Ban temporário vencido se limpa
+// sozinho na primeira leitura (e zera os strikes — mas o histórico de
+// bans fica na tabela punishments, então reincidir depois do ban ainda
+// vira permanente). `allowBanned` é só para o Admin ler/gerenciar uma
+// conta banida (desbanir, ver punições, ajustar carteira).
+async function loadProfile(
+  ctx: Ctx,
+  profileId: number,
+  opts?: { allowBanned?: boolean },
+): Promise<ProfileRow> {
+  const row = await loadProfileRaw(ctx, profileId);
+  if (opts?.allowBanned) return row;
+  await enforceBan(ctx, row);
+  return row;
+}
+
+async function enforceBan(ctx: Ctx, row: ProfileRow): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  if (row.bannedPermanent === 1) {
+    throw new Error("Conta banida permanentemente. Fale com o administrador do jogo.");
+  }
+  if (row.bannedUntil > 0) {
+    if (row.bannedUntil <= now) {
+      // ban temporário venceu: limpa as travas e desativa o ban no
+      // histórico. Os strikes zeram; o ban em si continua registrado
+      // e conta como reincidência se houver nova infração.
+      await db
+        .update(schema.profiles)
+        .set({ bannedUntil: 0, strikes: 0 })
+        .where(eq(schema.profiles.id, row.id));
+      await db
+        .update(schema.punishments)
+        .set({ active: 0 })
+        .where(
+          and(
+            eq(schema.punishments.profileId, row.id),
+            eq(schema.punishments.type, "ban_temporario"),
+            lt(schema.punishments.expiresAt, now),
+          ),
+        );
+      row.bannedUntil = 0;
+      row.strikes = 0;
+      return;
+    }
+    const until = new Date(row.bannedUntil).toLocaleDateString("pt-BR");
+    throw new Error(`Conta banida até ${until}. Tente de novo depois dessa data.`);
+  }
 }
 
 // ------------------------------------------------------- GG AntiXit V2 --
@@ -1337,7 +1456,11 @@ async function loadProfile(ctx: Ctx, profileId: number): Promise<ProfileRow> {
 // payloads are judged by the pure validateMatchRequest rules, the ad
 // rate check uses the pure isRateLimited rule, and every blocked
 // attempt carries a conservative risk score from scoreSignals —
-// signals flag and hold for review, they never auto-ban.
+// signals flag and hold for review. Versão 2.47 adds the punishment
+// layer on top (recordInfraction): a detected attempt is no longer
+// just logged — a light infraction is 1 strike (3 = 7-day ban), a
+// grave one is a 7-day ban at once, and reoffending after a ban is a
+// permanent ban. The score itself still never bans anyone by itself.
 const ANTIXIT = {
   name: "GG AntiXit V2",
   version: ANTIXIT_VERSION,
@@ -1371,6 +1494,200 @@ async function logSecurityEvent(
   }
 }
 
+// ------------------------------------------------- sistema de banimento --
+// Versão 2.47. Até a 2.46 o AntiXit só NEGAVA e registrava: um xit podia
+// tentar para sempre, sem consequência. Agora cada tentativa detectada
+// vira punição, com escalonamento automático:
+//
+// - infração LEVE (ex.: placar impossível, tacada com parâmetro
+//   impossível, anúncio curto demais, vitória suspeita em sequência):
+//   1 strike. 3 strikes = ban de 7 dias.
+// - infração GRAVE (ex.: Admin falsificado, coroação fabricada,
+//   teleporte de bola ao vivo, vitória inventada impossível): ban de 7
+//   dias direto.
+// - REINCIDÊNCIA (nova infração de quem já foi banido antes, durante
+//   ou depois do ban): ban permanente.
+//
+// O histórico vive na tabela `punishments` (o Admin lê em
+// adminListPunishments); o ban em vigor vive também no perfil
+// (banned_until / banned_permanent) para o loadProfile impor num lugar
+// só. Banir apaga as sessões do perfil, então nenhum token guardado no
+// aparelho continua valendo.
+const BAN_TEMP_MS = 7 * 24 * 60 * 60 * 1000;
+const STRIKES_FOR_BAN = 3;
+
+type PunishmentType = "strike" | "ban_temporario" | "ban_permanente";
+type InfractionSeverity = "leve" | "grave";
+
+async function applyPunishment(
+  ctx: Ctx,
+  profileId: number,
+  type: PunishmentType,
+  reason: string,
+  evidence: string,
+  appliedBy: "sistema" | "admin",
+  expiresAtMs = 0,
+): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  try {
+    await db.insert(schema.punishments).values({
+      profileId,
+      type,
+      reason,
+      evidence: evidence.slice(0, 500),
+      appliedBy,
+      active: type === "strike" ? 0 : 1,
+      expiresAt: expiresAtMs,
+      createdAt: new Date(now),
+    });
+  } catch {
+    // o histórico nunca pode quebrar a punição em si
+  }
+  if (type === "strike") {
+    const fresh = await loadProfileRaw(ctx, profileId);
+    await db
+      .update(schema.profiles)
+      .set({ strikes: (fresh.strikes ?? 0) + 1 })
+      .where(eq(schema.profiles.id, profileId));
+    return;
+  }
+  // banir apaga as sessões: o token guardado no aparelho morre junto
+  try {
+    await db.delete(schema.sessions).where(eq(schema.sessions.profileId, profileId));
+  } catch {
+    // sem sessões para apagar — segue o ban
+  }
+  if (type === "ban_temporario") {
+    await db
+      .update(schema.profiles)
+      .set({ bannedUntil: expiresAtMs, bannedPermanent: 0, strikes: 0 })
+      .where(eq(schema.profiles.id, profileId));
+  } else {
+    await db
+      .update(schema.profiles)
+      .set({ bannedUntil: 0, bannedPermanent: 1, strikes: 0 })
+      .where(eq(schema.profiles.id, profileId));
+  }
+}
+
+/** Já foi banido alguma vez (qualquer ban no histórico, ativo ou não)? */
+async function hadPriorBan(ctx: Ctx, profileId: number): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: schema.punishments.id })
+    .from(schema.punishments)
+    .where(
+      and(
+        eq(schema.punishments.profileId, profileId),
+        inArray(schema.punishments.type, ["ban_temporario", "ban_permanente"]),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Registra uma infração detectada e aplica o escalonamento. Devolve o
+ * que foi aplicado ("strike", "ban_temporario" ou "ban_permanente").
+ * Nunca joga erro: a punição não pode quebrar a ação que a detectou
+ * (a negação em si já é feita por quem chamou).
+ */
+async function recordInfraction(
+  ctx: Ctx,
+  profileId: number,
+  severity: InfractionSeverity,
+  kind: string,
+  evidence: string,
+): Promise<PunishmentType> {
+  try {
+    const fresh = await loadProfileRaw(ctx, profileId);
+    const priorBan = await hadPriorBan(ctx, profileId);
+    const currentlyBanned =
+      fresh.bannedPermanent === 1 || fresh.bannedUntil > Date.now();
+    const reason =
+      severity === "grave"
+        ? `Infração grave: ${kind}`
+        : `Infração leve: ${kind}`;
+    if (severity === "grave") {
+      if (priorBan || currentlyBanned) {
+        await applyPunishment(ctx, profileId, "ban_permanente", reason, evidence, "sistema");
+        return "ban_permanente";
+      }
+      await applyPunishment(
+        ctx, profileId, "ban_temporario", reason, evidence, "sistema",
+        Date.now() + BAN_TEMP_MS,
+      );
+      return "ban_temporario";
+    }
+    const strikes = (fresh.strikes ?? 0) + 1;
+    if (strikes >= STRIKES_FOR_BAN) {
+      if (priorBan || currentlyBanned) {
+        await applyPunishment(ctx, profileId, "ban_permanente", `${reason} (3º strike, reincidência)`, evidence, "sistema");
+        return "ban_permanente";
+      }
+      await applyPunishment(
+        ctx, profileId, "ban_temporario", `${reason} (3º strike)`, evidence, "sistema",
+        Date.now() + BAN_TEMP_MS,
+      );
+      return "ban_temporario";
+    }
+    await applyPunishment(ctx, profileId, "strike", reason, evidence, "sistema");
+    return "strike";
+  } catch {
+    return "strike";
+  }
+}
+
+// ------------------------------------------------------------ anúncios --
+// Versão 2.47 (C5/SSV): o crédito de 1 view do Assistir e Ganhar
+// (janela de 12h, teto de 15) extraído para cá, para o watchAd (chamada
+// do cliente) e o verifyAdReward (callback SSV do AdMob/Unity) usarem O
+// MESMO teto e a MESMA gravação condicional — sem duplicar a regra e sem
+// deixar um caminho furar o outro. A gravação é condicional (só avança
+// se a janela e a contagem ainda forem as lidas) e tenta de novo até 3
+// vezes em caso de corrida, como a reserva atômica do recordMatch.
+async function creditAdView(
+  ctx: Ctx,
+  profileId: number,
+  nowMs: number,
+): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const WINDOW_MS = 12 * 60 * 60 * 1000;
+  const MAX_PER_WINDOW = 15;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const p = await loadProfile(ctx, profileId);
+    const inWindow =
+      p.adWindowStart > 0 && nowMs - p.adWindowStart < WINDOW_MS;
+    const windowStart = inWindow ? p.adWindowStart : nowMs;
+    const inWindowCount = inWindow ? p.adsInWindow : 0;
+    if (inWindowCount >= MAX_PER_WINDOW) {
+      throw new Error(
+        "Você já assistiu aos 15 anúncios desta janela de 12h. Os anúncios de Assistir e Ganhar liberam de novo quando a janela vira.",
+      );
+    }
+    const claimed = await db
+      .update(schema.profiles)
+      .set({
+        adViews: p.adViews + 1,
+        lastAdAt: nowMs,
+        adWindowStart: windowStart,
+        adsInWindow: inWindowCount + 1,
+      })
+      .where(
+        and(
+          eq(schema.profiles.id, p.id),
+          eq(schema.profiles.adWindowStart, p.adWindowStart),
+          eq(schema.profiles.adsInWindow, p.adsInWindow),
+          eq(schema.profiles.lastAdAt, p.lastAdAt),
+        ),
+      )
+      .returning({ id: schema.profiles.id });
+    if (claimed[0]) return p.adViews + 1;
+  }
+  throw new Error("Não foi possível registrar a visualização agora. Tente de novo.");
+}
+
 // ------------------------------------------------------- admin access --
 // Only the owner profile may use the Painel Admin. The owner is the profile
 // whose login e-mail matches the ADMIN_EMAIL environment variable; when the
@@ -1398,14 +1715,94 @@ async function isOwnerProfile(ctx: Ctx, profileId: number): Promise<boolean> {
   return first[0]?.id === profileId;
 }
 
-async function requireAdmin(ctx: Ctx, callerProfileId: number): Promise<void> {
-  if (await isOwnerProfile(ctx, callerProfileId)) return;
+// Sessões de login (Versão 2.46, GG AntiXit V2): o id do perfil sozinho
+// NÃO prova identidade — qualquer um pode adivinhar um id e fingir ser
+// o dono. O login devolve um token aleatório que o cliente guarda no
+// aparelho; no servidor só vive o hash SHA-256 dele, com validade de
+// 30 dias. As ações de Admin exigem o token do dono.
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function hashSessionToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+async function createSession(ctx: Ctx, profileId: number): Promise<string> {
+  const db = ctx.db<typeof schema>();
+  const token = randomUUID();
+  const now = new Date();
+  await db.insert(schema.sessions).values({
+    profileId,
+    tokenHash: hashSessionToken(token),
+    createdAt: now,
+    expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
+    lastUsedAt: now,
+  });
+  return token;
+}
+
+async function verifySession(
+  ctx: Ctx,
+  profileId: number,
+  token: string | undefined,
+): Promise<boolean> {
+  if (!token) return false;
+  const db = ctx.db<typeof schema>();
+  // A validade é conferida em JS, não no SQL: o carimbo expires_at é
+  // timestamp_ms no SQLite e bigint no Postgres, e a comparação por
+  // número quebraria num dos dois dialetos.
+  const rows = await db
+    .select()
+    .from(schema.sessions)
+    .where(
+      and(
+        eq(schema.sessions.profileId, profileId),
+        eq(schema.sessions.tokenHash, hashSessionToken(token)),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  if (!row) return false;
+  if (row.expiresAt.getTime() <= Date.now()) return false;
+  return true;
+}
+
+async function requireAdmin(
+  ctx: Ctx,
+  callerProfileId: number,
+  sessionToken?: string,
+): Promise<void> {
+  if (
+    (await isOwnerProfile(ctx, callerProfileId)) &&
+    (await verifySession(ctx, callerProfileId, sessionToken))
+  ) {
+    return;
+  }
   await logSecurityEvent(
     ctx,
     callerProfileId,
     "admin_negado",
-    "Tentativa de acesso ao Painel Admin por perfil que não é o dono.",
+    "Tentativa de acesso ao Painel Admin por perfil que não é o dono ou sem sessão válida.",
   );
+  // Versão 2.47: fingir ser o dono é infração GRAVE (ban de 7 dias, ou
+  // permanente em caso de reincidência) — mas SÓ quando dá para atribuir
+  // a tentativa a um perfil real que não é o dono. Quando o chamador
+  // ALEGA ser o dono (id do dono sem token), a identidade é falsificada
+  // e punir aquele id baniria o próprio dono: nesses casos a negação +
+  // o registro são a proteção, sem punição automática.
+  try {
+    const caller = await loadProfileRaw(ctx, callerProfileId);
+    if (!(await isOwnerProfile(ctx, callerProfileId))) {
+      await recordInfraction(
+        ctx,
+        caller.id,
+        "grave",
+        "admin_falsificado",
+        "Tentativa de ação de Admin sem ser o dono (sem sessão válida do dono).",
+      );
+    }
+  } catch {
+    // perfil inexistente: nada a punir — a negação já protegeu
+  }
   throw new Error("Acesso negado — somente o dono pode usar o Painel Admin.");
 }
 
@@ -1863,6 +2260,683 @@ async function ownsItem(ctx: Ctx, profileId: number, itemId: string): Promise<bo
   return temps.some((t) => t.itemId === itemId);
 }
 
+
+/** Aplica o resultado de UMA partida encerrada a UM perfil: moedas,
+ * XP, nível, gemas de level-up, pontos do Passe, missões, conquistas,
+ * histórico e Rank Global — exatamente as mesmas contas do
+ * recordMatch, extraídas para cá (Versão 2.45) para a partida ao vivo
+ * pagar os DOIS jogadores sem duplicar a economia.
+ *
+ * NÃO inclui os guardas do recordMatch (reserva atômica de 20 s,
+ * validação AntiXit do placar, telemetria de tacadas): quem chama já
+ * validou o resultado — o recordMatch antes dos guardas, e o
+ * encerramento da sessão ao vivo ao resolver a tacada no servidor.
+ * `nowMs` carimba lastMatchAt (o mesmo papel do stamp da reserva no
+ * recordMatch). Devolve o mesmo resumo de recompensas do recordMatch. */
+async function applyMatchResult(
+  ctx: Ctx,
+  profile: ProfileRow,
+  input: {
+    mode: "8ball" | "9ball";
+    won: boolean;
+    difficulty: "facil" | "medio" | "dificil" | "local";
+    ballsPotted: number;
+    opponentName?: string;
+    tournamentId?: number;
+    tournamentStage?: "quarters" | "semis" | "final";
+  },
+  nowMs: number,
+): Promise<{
+  coinsEarned: number;
+  gemsEarned: number;
+  xpEarned: number;
+  newLevel: number;
+  leveledUp: boolean;
+  unlocked: string[];
+}> {
+  const db = ctx.db<typeof schema>();
+  const diffBonus =
+    input.difficulty === "dificil" ? 120 : input.difficulty === "medio" ? 60 : 0;
+  const winBase = await getSetting(ctx, "winCoins");
+  let coinsEarned = 0;
+  let xpEarned = 20 + input.ballsPotted * 4;
+  if (input.won) {
+    coinsEarned = winBase + diffBonus;
+    xpEarned += 60 + diffBonus / 2;
+  }
+  if (input.tournamentId && input.tournamentStage && input.won) {
+    // GG AntiXit: the stage bonus is only paid when the
+    // tournament is real, belongs to this profile, is still
+    // active, and this exact stage was never paid before — the
+    // old code paid +150/+300 to ANY caller naming a stage.
+    const tRows = await db
+      .select()
+      .from(schema.tournaments)
+      .where(eq(schema.tournaments.id, input.tournamentId))
+      .limit(1);
+    const t = tRows[0];
+    let paidStages: string[] = [];
+    try {
+      const v = JSON.parse(t?.paidStages ?? "[]") as unknown;
+      if (Array.isArray(v)) paidStages = v.filter((s): s is string => typeof s === "string");
+    } catch {
+      paidStages = [];
+    }
+    const bonus =
+      input.tournamentStage === "final"
+        ? 0 // final prize paid by updateTournament (champion)
+        : input.tournamentStage === "semis"
+          ? 300
+          : 150;
+    if (
+      t &&
+      t.profileId === profile.id &&
+      t.status === "active" &&
+      !paidStages.includes(input.tournamentStage) &&
+      bonus > 0
+    ) {
+      coinsEarned += bonus;
+      paidStages.push(input.tournamentStage);
+      await db
+        .update(schema.tournaments)
+        .set({ paidStages: JSON.stringify(paidStages) })
+        .where(eq(schema.tournaments.id, t.id));
+    } else if (bonus > 0) {
+      await logSecurityEvent(
+        ctx,
+        profile.id,
+        "bonus_torneio_invalido",
+        `Bônus de ${input.tournamentStage} recusado: torneio ${input.tournamentId} ${!t ? "inexistente" : t.profileId !== profile.id ? "de outro jogador" : t.status !== "active" ? `com status ${t.status}` : "com a fase já paga"}${riskNote(["repeated_reward"])}`,
+      );
+    }
+  }
+  let level = profile.level;
+  let xp = profile.xp + xpEarned;
+  let leveledUp = false;
+  while (xp >= xpForNextLevel(level)) {
+    xp -= xpForNextLevel(level);
+    level += 1;
+    leveledUp = true;
+  }
+  // leveling up also pays gems (amount editable in the admin panel)
+  const gemsEarned =
+    (level - profile.level) * (await getSetting(ctx, "levelUpGems"));
+  const gems = profile.gems + gemsEarned;
+  const coins = profile.coins + coinsEarned;
+  const wins = profile.wins + (input.won ? 1 : 0);
+  const losses = profile.losses + (input.won ? 0 : 1);
+  const ballsPotted = profile.ballsPotted + input.ballsPotted;
+  await db
+    .update(schema.profiles)
+    .set({
+      coins,
+      gems,
+      level,
+      xp,
+      wins,
+      losses,
+      matches: profile.matches + 1,
+      ballsPotted,
+      // GG AntiXit V2: the atomic reservation at the top of this
+      // handler already stamped lastMatchAt with this same nowMs;
+      // the write is repeated here so the accepted match's stamp
+      // stays explicit in the profile update
+      lastMatchAt: nowMs,
+    })
+    .where(eq(schema.profiles.id, profile.id));
+  if (coinsEarned > 0) {
+    await addLedger(
+      ctx,
+      profile.id,
+      coinsEarned,
+      input.won
+        ? `Vitória (${input.mode === "8ball" ? "8 Ball" : "9 Ball"})`
+        : "Recompensa de partida",
+      coins,
+    );
+  }
+  // Passe de Elite: every finished match feeds the season pass track.
+  const pass = await loadPass(ctx, profile.id);
+  const passGain = (input.won ? 100 : 40) + input.ballsPotted * 5;
+  await db
+    .update(schema.passProgress)
+    .set({ points: pass.points + passGain })
+    .where(eq(schema.passProgress.id, pass.id));
+  await bumpMission(ctx, profile.id, "daily-play-1", 1);
+  await bumpMission(ctx, profile.id, "daily-pot-5", input.ballsPotted);
+  await bumpMission(ctx, profile.id, "weekly-pot-40", input.ballsPotted);
+  if (input.won) {
+    await bumpMission(ctx, profile.id, "daily-win-1", 1);
+    await bumpMission(ctx, profile.id, "weekly-win-5", 1);
+    if (input.difficulty === "dificil") {
+      await bumpMission(ctx, profile.id, "daily-win-hard", 1);
+    }
+  }
+  const unlocked: string[] = [];
+  const checks: Array<[string, boolean]> = [
+    ["first-win", wins >= 1],
+    ["wins-10", wins >= 10],
+    ["wins-50", wins >= 50],
+    ["pot-100", ballsPotted >= 100],
+    ["pot-500", ballsPotted >= 500],
+    ["win-hard", input.won && input.difficulty === "dificil"],
+    ["win-9ball", input.won && input.mode === "9ball"],
+    ["rich-5000", coins >= 5000],
+  ];
+  for (const [id, ok] of checks) {
+    if (ok && (await unlockAchievement(ctx, profile.id, id))) {
+      unlocked.push(id);
+    }
+  }
+  // Match history (Versão 2.22): the row is written with the
+  // rewards THIS match actually paid, after every guard above has
+  // passed — a rejected recordMatch never reaches the history.
+  await db.insert(schema.matchHistory).values({
+    profileId: profile.id,
+    mode: input.mode,
+    won: input.won ? 1 : 0,
+    difficulty: input.difficulty,
+    opponentName: input.opponentName ?? "",
+    ballsPotted: input.ballsPotted,
+    coinsEarned,
+    xpEarned,
+    // Prova de torneio (Versão 2.46): a fase e o torneio desta
+    // partida, quando houver — updateTournament só coroa campeão
+    // com uma final vencida registrada aqui.
+    tournamentId: input.tournamentId ?? null,
+    tournamentStage: input.tournamentStage ?? null,
+  });
+  // Rank Global (Versão 2.31): the same accepted match feeds the
+  // current season's boards — wins for the Vitórias board, the XP
+  // it really paid for the Nível board
+  await bumpSeasonStats(ctx, profile.id, input.won, xpEarned);
+  return { coinsEarned, gemsEarned, xpEarned, newLevel: level, leveledUp, unlocked };
+}
+
+
+// ------------------------------------------------------- partidas ao vivo --
+// Versão 2.45: multiplayer de verdade. Quando o par se forma (fila ou
+// convite), o servidor cria a sessão ao vivo (createLiveSessionForPair,
+// chamada em tryPairQueue e acceptInvite) e a partida passa a ser
+// autoritativa no servidor — as regras vivem em server/src/live.ts.
+// Transporte: polling curto sobre POST /actions, estado versionado
+// (a versão só muda quando o JOGO muda — o heartbeat do poll não a
+// mexe, senão o baseVersion do submitLiveShot viveria desatualizado).
+
+const liveBallSchema = z.object({
+  n: z.number().int().min(0).max(15),
+  x: z.number(),
+  z: z.number(),
+  active: z.boolean(),
+});
+const liveShotParamsSchema = z.object({
+  angle: z.number(),
+  power: z.number(),
+  spinX: z.number(),
+  spinY: z.number(),
+  speedFactor: z.number(),
+});
+const liveShotResultSchema = z.object({
+  potted: z.array(z.number().int().min(1).max(15)).max(15),
+  cuePotted: z.boolean(),
+  firstHit: z.number().int().min(1).max(15).nullable(),
+  anyHit: z.boolean(),
+  railAfterHit: z.boolean(),
+  balls: z.array(liveBallSchema).length(16),
+});
+const liveRewardsSchema = z.object({
+  coinsEarned: z.number(),
+  gemsEarned: z.number(),
+  xpEarned: z.number(),
+  newLevel: z.number(),
+  leveledUp: z.boolean(),
+  unlocked: z.array(z.string()),
+});
+const liveSessionViewSchema = z.object({
+  sessionId: z.number(),
+  status: z.enum(["waiting", "playing", "finished", "abandoned"]),
+  mode: z.enum(["8ball", "9ball"]),
+  version: z.number(),
+  turnProfileId: z.number(),
+  turnSecondsLeft: z.number(),
+  mySeat: z.number(),
+  opponent: invitePerson.nullable(),
+  balls: z.array(liveBallSchema),
+  groups: z.tuple([
+    z.enum(["solids", "stripes"]).nullable(),
+    z.enum(["solids", "stripes"]).nullable(),
+  ]),
+  pottedBy: z.tuple([z.array(z.number()), z.array(z.number())]),
+  turnSeat: z.number(),
+  ballInHandSeat: z.number().nullable(),
+  winnerSeat: z.number().nullable(),
+  winReason: z.string(),
+  foulMessage: z.string(),
+  message: z.string(),
+  lastShot: z
+    .object({
+      seat: z.number(),
+      angle: z.number(),
+      power: z.number(),
+      spinX: z.number(),
+      spinY: z.number(),
+      speedFactor: z.number(),
+      at: z.number(),
+    })
+    .nullable(),
+  shotCount: z.number(),
+  opponentGone: z.boolean(),
+  opponentLeft: z.boolean(),
+  myRewards: liveRewardsSchema.nullable(),
+});
+
+type LiveSessionRow = typeof schema.liveSessions.$inferSelect;
+type LiveSessionView = z.infer<typeof liveSessionViewSchema>;
+
+function parseLiveState(row: LiveSessionRow): LiveState {
+  const parsed = JSON.parse(row.state) as LiveState;
+  if (!parsed || !Array.isArray(parsed.balls) || parsed.balls.length !== 16) {
+    throw new Error("A sessão ao vivo está com o estado corrompido.");
+  }
+  return parsed;
+}
+
+function liveSeatOf(row: LiveSessionRow, profileId: number): LiveSeat {
+  return row.playerAId === profileId ? 0 : 1;
+}
+
+function liveProfileOf(row: LiveSessionRow, seat: LiveSeat): number {
+  return seat === 0 ? row.playerAId : row.playerBId;
+}
+
+function assertLivePlayer(row: LiveSessionRow, profileId: number): LiveSeat {
+  if (row.playerAId !== profileId && row.playerBId !== profileId) {
+    throw new Error("Você não joga nesta partida.");
+  }
+  return liveSeatOf(row, profileId);
+}
+
+async function findActiveLiveSessionForPair(
+  ctx: Ctx,
+  aId: number,
+  bId: number,
+  mode: LiveMode,
+): Promise<LiveSessionRow | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.liveSessions)
+    .where(
+      and(
+        eq(schema.liveSessions.pairKey, livePairKey(aId, bId, mode)),
+        inArray(schema.liveSessions.status, ["waiting", "playing"]),
+      ),
+    )
+    .orderBy(desc(schema.liveSessions.id))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+async function findActiveLiveSession(ctx: Ctx, profileId: number): Promise<LiveSessionRow | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.liveSessions)
+    .where(
+      and(
+        or(
+          eq(schema.liveSessions.playerAId, profileId),
+          eq(schema.liveSessions.playerBId, profileId),
+        ),
+        inArray(schema.liveSessions.status, ["waiting", "playing"]),
+      ),
+    )
+    .orderBy(desc(schema.liveSessions.id))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** A partida encerrada mais recente do perfil, dentro da janela em
+ * que o resultado continua visível. Sem isso, o jogador que perdeu
+ * (que só descobre o fim pelo poll) nunca veria o placar nem as
+ * recompensas — o poll voltaria null. */
+async function findRecentFinishedLiveSession(
+  ctx: Ctx,
+  profileId: number,
+  now: number,
+): Promise<LiveSessionRow | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.liveSessions)
+    .where(
+      and(
+        or(
+          eq(schema.liveSessions.playerAId, profileId),
+          eq(schema.liveSessions.playerBId, profileId),
+        ),
+        eq(schema.liveSessions.status, "finished"),
+        gt(schema.liveSessions.updatedAt, new Date(now - LIVE_RESULT_TTL_MS)),
+      ),
+    )
+    .orderBy(desc(schema.liveSessions.updatedAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+async function loadLiveSession(ctx: Ctx, sessionId: number): Promise<LiveSessionRow> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.liveSessions)
+    .where(eq(schema.liveSessions.id, sessionId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) throw new Error("Partida ao vivo não encontrada.");
+  return row;
+}
+
+/** Grava o novo estado com concorrência otimista: só grava se a
+ * versão no banco ainda for `expectedVersion`. Devolve a linha
+ * atualizada, ou null quando outro escritor passou na frente. */
+async function saveLiveSession(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  state: LiveState,
+  patch: {
+    status?: "waiting" | "playing" | "finished" | "abandoned";
+    turnProfileId?: number;
+    turnDeadlineMs?: number;
+    winnerProfileId?: number | null;
+  },
+  expectedVersion: number,
+): Promise<LiveSessionRow | null> {
+  const db = ctx.db<typeof schema>();
+  const updated = await db
+    .update(schema.liveSessions)
+    .set({
+      state: JSON.stringify(state),
+      status: patch.status ?? row.status,
+      turnProfileId: patch.turnProfileId ?? row.turnProfileId,
+      turnDeadlineMs: patch.turnDeadlineMs ?? row.turnDeadlineMs,
+      winnerProfileId: patch.winnerProfileId ?? row.winnerProfileId,
+      version: row.version + 1,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(schema.liveSessions.id, row.id),
+        eq(schema.liveSessions.version, expectedVersion),
+      ),
+    )
+    .returning();
+  return updated[0] ?? null;
+}
+
+/** Grava presença (heartbeat / saída) SEM mexer na versão: a versão
+ * só muda quando o JOGO muda. */
+async function touchLiveSession(ctx: Ctx, row: LiveSessionRow, state: LiveState): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db
+    .update(schema.liveSessions)
+    .set({ state: JSON.stringify(state), updatedAt: new Date() })
+    .where(eq(schema.liveSessions.id, row.id));
+}
+
+/** Cria a sessão do par (idempotente: devolve a ativa se já existir).
+ * playerA é sempre o menor id — o seat é determinístico dos dois
+ * lados. A saída é de quem quebrou (`breakerId`), com bola na mão e
+ * sem prazo até posicionar a branca. */
+async function createLiveSessionForPair(
+  ctx: Ctx,
+  aId: number,
+  bId: number,
+  mode: LiveMode,
+  breakerId: number,
+): Promise<LiveSessionRow | null> {
+  const db = ctx.db<typeof schema>();
+  const existing = await findActiveLiveSessionForPair(ctx, aId, bId, mode);
+  if (existing) return existing;
+  const now = Date.now();
+  const playerAId = Math.min(aId, bId);
+  const playerBId = Math.max(aId, bId);
+  const breakerSeat: LiveSeat = breakerId === playerAId ? 0 : 1;
+  const state = initialLiveState(mode, breakerSeat, now);
+  const inserted = await db
+    .insert(schema.liveSessions)
+    .values({
+      pairKey: livePairKey(aId, bId, mode),
+      mode,
+      playerAId,
+      playerBId,
+      status: "playing",
+      turnProfileId: breakerId,
+      version: 1,
+      turnDeadlineMs: 0,
+      winnerProfileId: null,
+      state: JSON.stringify(state),
+    })
+    .returning();
+  const row = inserted[0] ?? null;
+  if (!row) return null;
+  // Corrida: dois criadores ao mesmo tempo geram duas sessões — fica
+  // a mais antiga e as outras são abandonadas (nenhuma tacada
+  // aconteceu ainda, então nada se perde).
+  const actives = await db
+    .select()
+    .from(schema.liveSessions)
+    .where(
+      and(
+        eq(schema.liveSessions.pairKey, livePairKey(aId, bId, mode)),
+        inArray(schema.liveSessions.status, ["waiting", "playing"]),
+      ),
+    )
+    .orderBy(schema.liveSessions.id);
+  if (actives.length > 1) {
+    const keep = actives[0]!;
+    for (const extra of actives.slice(1)) {
+      await db
+        .update(schema.liveSessions)
+        .set({ status: "abandoned", updatedAt: new Date() })
+        .where(eq(schema.liveSessions.id, extra.id));
+    }
+    if (keep.id !== row.id) return keep;
+  }
+  return row;
+}
+
+/** Encerra a sessão e liquida os DOIS jogadores (vitória/derrota com
+ * as mesmas contas do recordMatch). A reivindicação do encerramento é
+ * atômica (versão + status): só um chamador liquida — o outro relê a
+ * sessão já encerrada. Se o processo morresse entre a reivindicação
+ * e a liquidação, a partida ficaria encerrada sem recompensas (janela
+ * de milissegundos, sem reparo automático nesta versão). */
+async function finishLiveSession(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  state: LiveState,
+  winnerProfileId: number,
+  reason: string,
+): Promise<LiveSessionRow> {
+  const db = ctx.db<typeof schema>();
+  const winnerSeat: LiveSeat = winnerProfileId === row.playerAId ? 0 : 1;
+  const loserSeat: LiveSeat = winnerSeat === 0 ? 1 : 0;
+  const loserId = liveProfileOf(row, loserSeat);
+  state.winnerSeat = winnerSeat;
+  state.winReason = reason;
+  state.message = reason;
+  const claimed = await db
+    .update(schema.liveSessions)
+    .set({
+      state: JSON.stringify(state),
+      status: "finished",
+      winnerProfileId,
+      version: row.version + 1,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(schema.liveSessions.id, row.id),
+        eq(schema.liveSessions.version, row.version),
+        inArray(schema.liveSessions.status, ["waiting", "playing"]),
+      ),
+    )
+    .returning();
+  const claimedRow = claimed[0];
+  if (!claimedRow) return loadLiveSession(ctx, row.id);
+  if (!state.settled) {
+    const nowMs = Date.now();
+    const winner = await loadProfile(ctx, winnerProfileId);
+    const loser = await loadProfile(ctx, loserId);
+    const wRewards = await applyMatchResult(
+      ctx,
+      winner,
+      {
+        mode: row.mode,
+        won: true,
+        difficulty: difficultyForLevel(loser.level),
+        ballsPotted: state.pottedBy[winnerSeat].length,
+        opponentName: loser.name,
+      },
+      nowMs,
+    );
+    const lRewards = await applyMatchResult(
+      ctx,
+      loser,
+      {
+        mode: row.mode,
+        won: false,
+        difficulty: difficultyForLevel(winner.level),
+        ballsPotted: state.pottedBy[loserSeat].length,
+        opponentName: winner.name,
+      },
+      nowMs,
+    );
+    state.settled = true;
+    state.settledRewards = { [winnerProfileId]: wRewards, [loserId]: lRewards };
+    await db
+      .update(schema.liveSessions)
+      .set({ state: JSON.stringify(state), updatedAt: new Date() })
+      .where(eq(schema.liveSessions.id, row.id));
+    claimedRow.state = JSON.stringify(state);
+  }
+  // A fila dos dois é liberada para procurarem outra partida.
+  await db
+    .delete(schema.matchmakingQueue)
+    .where(
+      or(
+        eq(schema.matchmakingQueue.profileId, row.playerAId),
+        eq(schema.matchmakingQueue.profileId, row.playerBId),
+      ),
+    )
+    .catch(() => undefined);
+  return claimedRow;
+}
+
+/** Regras preguiçosas, aplicadas em todo poll: abandono/ausência
+ * encerra a partida (vitória de quem ficou), e o prazo do turno
+ * estourado vira falta (turno passa com bola na mão). */
+async function enforceLiveSession(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  now: number,
+): Promise<{ row: LiveSessionRow; state: LiveState }> {
+  let state = parseLiveState(row);
+  let cur = row;
+  if (cur.status === "finished" || cur.status === "abandoned") return { row: cur, state };
+  const goneSeat = ((): LiveSeat | null => {
+    for (const seat of [0, 1] as LiveSeat[]) {
+      if (state.leftAt[seat] > 0 && now - state.leftAt[seat] > LIVE_ABANDON_MS) return seat;
+      if (state.leftAt[seat] === 0 && state.lastSeen[seat] > 0 && now - state.lastSeen[seat] > LIVE_STALE_MS) {
+        return seat;
+      }
+    }
+    return null;
+  })();
+  if (goneSeat !== null) {
+    const winnerSeat: LiveSeat = goneSeat === 0 ? 1 : 0;
+    const finished = await finishLiveSession(
+      ctx,
+      cur,
+      state,
+      liveProfileOf(cur, winnerSeat),
+      "O adversário abandonou a partida.",
+    );
+    return { row: finished, state: parseLiveState(finished) };
+  }
+  if (cur.turnDeadlineMs > 0 && now > cur.turnDeadlineMs && state.winnerSeat === null) {
+    state = applyTimeoutFoul(state);
+    const saved = await saveLiveSession(
+      ctx,
+      cur,
+      state,
+      {
+        turnProfileId: liveProfileOf(cur, state.turnSeat),
+        turnDeadlineMs: state.ballInHandSeat !== null ? 0 : nextTurnDeadline(now),
+      },
+      cur.version,
+    );
+    if (saved) return { row: saved, state: parseLiveState(saved) };
+    const fresh = await loadLiveSession(ctx, cur.id);
+    return { row: fresh, state: parseLiveState(fresh) };
+  }
+  return { row: cur, state };
+}
+
+/** Visão pública da sessão para um jogador: o estado canônico (por
+ * seat) mais o seat dele, para o cliente mapear para o motor local
+ * (onde o jogador é sempre o índice 0). */
+async function liveSessionView(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  state: LiveState,
+  callerId: number,
+): Promise<LiveSessionView> {
+  const mySeat = liveSeatOf(row, callerId);
+  const oppSeat: LiveSeat = mySeat === 0 ? 1 : 0;
+  const oppId = liveProfileOf(row, oppSeat);
+  const opponent = await publicPerson(ctx, oppId);
+  const now = Date.now();
+  return {
+    sessionId: row.id,
+    status: row.status,
+    mode: row.mode,
+    version: row.version,
+    turnProfileId: row.turnProfileId,
+    turnSecondsLeft:
+      row.turnDeadlineMs > 0 ? Math.max(0, Math.ceil((row.turnDeadlineMs - now) / 1000)) : -1,
+    mySeat,
+    opponent,
+    balls: state.balls,
+    groups: state.groups,
+    pottedBy: state.pottedBy,
+    turnSeat: state.turnSeat,
+    ballInHandSeat: state.ballInHandSeat,
+    winnerSeat: state.winnerSeat,
+    winReason: state.winReason,
+    foulMessage: state.foulMessage,
+    message: state.message,
+    lastShot: state.lastShot,
+    shotCount: state.shotCount,
+    opponentGone:
+      state.leftAt[oppSeat] > 0 || (state.lastSeen[oppSeat] > 0 && now - state.lastSeen[oppSeat] > LIVE_STALE_MS),
+    opponentLeft: state.leftAt[oppSeat] > 0,
+    myRewards: state.settledRewards?.[callerId] ?? null,
+  };
+}
+
+/** Marca a saída de um jogador da sessão ativa dele (para o relógio
+ * de abandono começar a contar). Usado pelo leaveMatchmaking. */
+async function markLiveSessionLeft(ctx: Ctx, profileId: number): Promise<void> {
+  const row = await findActiveLiveSession(ctx, profileId);
+  if (!row) return;
+  const state = parseLiveState(row);
+  const seat = liveSeatOf(row, profileId);
+  if (state.leftAt[seat] > 0) return;
+  state.leftAt[seat] = Date.now();
+  await touchLiveSession(ctx, row, state);
+}
+
 export const Actions = {
   listProfiles: defineAction({
     description: "Lists locally registered GG Bilhar player profiles.",
@@ -1915,8 +2989,11 @@ export const Actions = {
         .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Digite um e-mail válido."),
       password: z.string().min(4).max(72),
       avatar: z.string().min(1).max(40).optional(),
+      // Aparelho que criou a conta (quando o cliente informa). Serve
+      // só para a detecção de evasão de ban — ver o handler.
+      deviceId: z.string().min(1).max(64).optional(),
     }),
-    response: z.object({ profileId: z.number() }),
+    response: z.object({ profileId: z.number(), sessionToken: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const AVATAR_KEYS = ["astro", "fox", "shark", "robot", "queen", "skull", "cat", "lion"];
@@ -1931,9 +3008,10 @@ export const Actions = {
       }
       const passwordHash = await hashPassword(args.password);
       const startingCoins = await getSetting(ctx, "startingCoins");
+      const deviceId = (args.deviceId ?? "").trim().slice(0, 64);
       const inserted = await db
         .insert(schema.profiles)
-        .values({ name: args.name, email: args.email, passwordHash, avatar, coins: startingCoins })
+        .values({ name: args.name, email: args.email, passwordHash, avatar, coins: startingCoins, deviceId })
         .returning({ id: schema.profiles.id });
       const row = inserted[0];
       if (!row) throw new Error("Não foi possível criar o perfil.");
@@ -1953,8 +3031,49 @@ export const Actions = {
         "Bônus de boas-vindas",
         startingCoins,
       );
+      // Versão 2.47 — evasão de ban: conta nova no mesmo aparelho de
+      // uma conta banida. O e-mail não precisa ser checado aqui: ele já
+      // é único, então a mesma pessoa não cria segunda conta com o
+      // mesmo e-mail. Regras:
+      // - aparelho de conta com ban PERMANENTE: a conta nova leva ban
+      //   temporário de 7 dias na hora + registro de evasão (o dono
+      //   pode tornar permanente no Admin se confirmar que é a mesma
+      //   pessoa). O token devolvido é vazio: a conta nasce banida.
+      // - aparelho de conta com ban temporário EM VIGOR: só registra
+      //   como evasão suspeita para revisão — aparelho compartilhado
+      //   (família, mesmo celular) não pode ser punido sem evidência.
+      let evasionBanned = false;
+      if (deviceId) {
+        const sameDevice = await db
+          .select()
+          .from(schema.profiles)
+          .where(and(eq(schema.profiles.deviceId, deviceId), ne(schema.profiles.id, row.id)));
+        for (const other of sameDevice) {
+          if (other.bannedPermanent === 1) {
+            await applyPunishment(
+              ctx, row.id, "ban_temporario",
+              "Evasão de banimento: conta nova no aparelho de uma conta banida permanentemente",
+              JSON.stringify({ aparelhoDe: other.id, tipoOrigem: "ban_permanente" }),
+              "sistema", Date.now() + BAN_TEMP_MS,
+            );
+            await logSecurityEvent(
+              ctx, row.id, "evasao_ban",
+              `Conta nova (perfil ${row.id}) criada no aparelho da conta banida permanentemente (perfil ${other.id}). Ban temporário de 7 dias aplicado — revisar no Admin.`,
+            );
+            evasionBanned = true;
+            break;
+          }
+          if (other.bannedUntil > Date.now()) {
+            await logSecurityEvent(
+              ctx, row.id, "evasao_suspeita",
+              `Conta nova (perfil ${row.id}) criada no aparelho de uma conta com ban temporário em vigor (perfil ${other.id}). Só registrado para revisão — aparelho pode ser compartilhado.`,
+            );
+            break;
+          }
+        }
+      }
       ctx.invalidateQueries();
-      return { profileId: row.id };
+      return { profileId: row.id, sessionToken: evasionBanned ? "" : await createSession(ctx, row.id) };
     },
   }),
 
@@ -1971,7 +3090,7 @@ export const Actions = {
         .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Digite um e-mail válido."),
       password: z.string().min(1).max(72),
     }),
-    response: z.object({ profileId: z.number() }),
+    response: z.object({ profileId: z.number(), sessionToken: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const rows = await db
@@ -1992,8 +3111,11 @@ export const Actions = {
       if (passwordHash !== row.passwordHash) {
         throw new Error("E-mail ou senha incorretos. Confira os dados e tente de novo.");
       }
+      // Versão 2.47: conta banida não entra — nem com a senha certa.
+      // O ban temporário vencido se limpa sozinho aqui (enforceBan).
+      await enforceBan(ctx, row);
       ctx.invalidateQueries();
-      return { profileId: row.id };
+      return { profileId: row.id, sessionToken: await createSession(ctx, row.id) };
     },
   }),
 
@@ -2064,9 +3186,46 @@ export const Actions = {
   getState: defineAction({
     description:
       "Returns the full game state for a profile: wallet, inventory, missions, achievements and ledger.",
-    request: z.object({ profileId: z.number().int().positive() }),
+    request: z.object({
+      profileId: z.number().int().positive(),
+      // Versão 2.47 (A13): quem chama pode se identificar. Sem esses
+      // campos, a leitura continua liberada como antes (perfis legados
+      // sem senha/token precisam entrar sem token). Com eles, vale:
+      // - chamador == alvo: o token, se enviado, tem que ser válido;
+      //   token inválido só é registrado (sessão expirada não pode
+      //   travar o jogo de quem já está dentro).
+      // - chamador != alvo: só o dono (Admin) com sessão válida pode
+      //   ler os dados de outro perfil; qualquer outro é recusado.
+      callerProfileId: z.number().int().positive().optional(),
+      sessionToken: z.string().min(8).max(128).optional(),
+    }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
+      if (args.callerProfileId !== undefined) {
+        if (args.callerProfileId !== args.profileId) {
+          const isOwner = await isOwnerProfile(ctx, args.callerProfileId);
+          const tokenOk = await verifySession(ctx, args.callerProfileId, args.sessionToken);
+          if (!isOwner || !tokenOk) {
+            await logSecurityEvent(
+              ctx,
+              args.callerProfileId,
+              "leitura_outro_perfil",
+              `getState do perfil ${args.profileId} pedido pelo perfil ${args.callerProfileId} sem sessão válida de dono.`,
+            );
+            throw new Error("Você só pode ver os dados do seu próprio perfil.");
+          }
+        } else if (args.sessionToken) {
+          const tokenOk = await verifySession(ctx, args.callerProfileId, args.sessionToken);
+          if (!tokenOk) {
+            await logSecurityEvent(
+              ctx,
+              args.callerProfileId,
+              "sessao_invalida_leitura",
+              "getState com sessionToken inválido ou expirado (leitura liberada como legado; entre de novo para renovar a sessão).",
+            );
+          }
+        }
+      }
       return buildState(ctx, args.profileId);
     },
   }),
@@ -2438,6 +3597,7 @@ export const Actions = {
       if (item.slot === "table") patch.equippedTable = args.itemId;
       if (item.slot === "effect") patch.equippedEffect = args.itemId;
       if (item.slot === "frame") patch.equippedFrame = args.itemId;
+      if (item.slot === "balls") patch.equippedBalls = args.itemId;
       if (item.slot === "avatar") {
         patch.avatar = args.itemId.replace("avatar-", "");
       }
@@ -2534,6 +3694,11 @@ export const Actions = {
           "bolas_impossiveis",
           `recordMatch ${args.mode === "9ball" ? "9 Ball" : "8 Ball"} recusado pelas regras AntiXit V2: ${verdict.reasons.join(", ")} (bolas informadas: ${args.ballsPotted}).${riskNote(["impossible_ball_count", "invalid_payload"])}`,
         );
+        // Versão 2.47: placar impossível é infração leve (1 strike).
+        await recordInfraction(
+          ctx, profile.id, "leve", "placar_impossivel",
+          JSON.stringify({ acao: "recordMatch", mode: args.mode, won: args.won, ballsPotted: args.ballsPotted, motivos: verdict.reasons }),
+        );
         throw new Error(
           `${ANTIXIT.name}: resultado impossível para o modo ${args.mode === "9ball" ? "9 Ball" : "8 Ball"}.`,
         );
@@ -2547,10 +3712,9 @@ export const Actions = {
       // Tripla ability (the pad itself is ±1, scaled by the Efeito
       // stat to at most ~1.3). So: non-finite values, power outside
       // [0, 1], angle outside [0, 2π) or |spin| beyond 1.85 can never
-      // come from the real engine — those are logged as a manipulation
-      // attempt with the invalid_shot signal. Following the AntiXit
-      // rule, the signal flags the match for review in the Painel
-      // Admin; it does not silently confiscate an honest result.
+      // come from the real engine. Versão 2.47 (A4c): a partida é
+      // NEGADA e vira strike leve — antes ela era registrada e paga,
+      // só marcada para revisão.
       if (args.shots && args.shots.length > 0) {
         const bad: string[] = [];
         for (const s of args.shots) {
@@ -2570,162 +3734,89 @@ export const Actions = {
             ctx,
             profile.id,
             "tacada_invalida",
-            `recordMatch trouxe ${bad.length} tacada(s) com parâmetros impossíveis pro motor do jogo (${bad.slice(0, 3).join(" · ")}). A partida foi registrada e marcada pra revisão.${riskNote(["invalid_shot"])}`,
+            `recordMatch trouxe ${bad.length} tacada(s) com parâmetros impossíveis pro motor do jogo (${bad.slice(0, 3).join(" · ")}). Partida recusada.${riskNote(["invalid_shot"])}`,
+          );
+          // Versão 2.47 (A4c): tacada impossível no registro agora é
+          // NEGADA + strike leve — antes a partida era registrada e
+          // paga, só marcada para revisão. Os parâmetros julgados aqui
+          // nunca saem do motor de verdade (força fora de [0,1], ângulo
+          // fora de [0,2π), efeito além de 1.85).
+          await recordInfraction(
+            ctx, profile.id, "leve", "tacada_impossivel",
+            JSON.stringify({ acao: "recordMatch", tacadasInvalidas: bad.slice(0, 3) }),
+          );
+          throw new Error(
+            `${ANTIXIT.name}: a partida trouxe tacada(s) com parâmetros impossíveis para o motor do jogo.`,
           );
         }
       }
-      const diffBonus =
-        args.difficulty === "dificil" ? 120 : args.difficulty === "medio" ? 60 : 0;
-      const winBase = await getSetting(ctx, "winCoins");
-      let coinsEarned = 0;
-      let xpEarned = 20 + args.ballsPotted * 4;
-      if (args.won) {
-        coinsEarned = winBase + diffBonus;
-        xpEarned += 60 + diffBonus / 2;
-      }
-      if (args.tournamentId && args.tournamentStage && args.won) {
-        // GG AntiXit: the stage bonus is only paid when the
-        // tournament is real, belongs to this profile, is still
-        // active, and this exact stage was never paid before — the
-        // old code paid +150/+300 to ANY caller naming a stage.
-        const tRows = await db
-          .select()
-          .from(schema.tournaments)
-          .where(eq(schema.tournaments.id, args.tournamentId))
-          .limit(1);
-        const t = tRows[0];
-        let paidStages: string[] = [];
-        try {
-          const v = JSON.parse(t?.paidStages ?? "[]") as unknown;
-          if (Array.isArray(v)) paidStages = v.filter((s): s is string => typeof s === "string");
-        } catch {
-          paidStages = [];
-        }
-        const bonus =
-          args.tournamentStage === "final"
-            ? 0 // final prize paid by updateTournament (champion)
-            : args.tournamentStage === "semis"
-              ? 300
-              : 150;
-        if (
-          t &&
-          t.profileId === profile.id &&
-          t.status === "active" &&
-          !paidStages.includes(args.tournamentStage) &&
-          bonus > 0
-        ) {
-          coinsEarned += bonus;
-          paidStages.push(args.tournamentStage);
-          await db
-            .update(schema.tournaments)
-            .set({ paidStages: JSON.stringify(paidStages) })
-            .where(eq(schema.tournaments.id, t.id));
-        } else if (bonus > 0) {
+      // 4) Sinais suspeitos (Versão 2.47, C2): a partida é ACEITA, mas
+      // vira strike leve + registro para revisão no Admin. Uma vitória
+      // isolada e plausível não dá para provar como falsa — o que dá
+      // para medir é a coerência da telemetria e a velocidade das
+      // vitórias. 3 strikes = ban de 7 dias, então farmar vitórias
+      // inventadas em sequência cobra o preço sozinho.
+      // - coerência tacadas × bolas: uma tacada encaçapa no máximo 5
+      //   bolas (o break real raramente passa de 4); bolas demais para
+      //   o nº de tacadas relatadas não fecha. Sem nenhuma tacada
+      //   relatada e com bolas encaçapadas, também não fecha: o motor
+      //   sempre registra as tacadas.
+      // - velocidade: 6ª partida em 10 minutos (partida de verdade
+      //   contra a IA leva minutos; a cada 20 s, que é o intervalo
+      //   mínimo do servidor, só um script sustenta esse ritmo).
+      if (args.shots && args.ballsPotted > 0) {
+        const incoerente =
+          args.shots.length === 0 || args.ballsPotted > args.shots.length * 5;
+        if (incoerente) {
           await logSecurityEvent(
             ctx,
             profile.id,
-            "bonus_torneio_invalido",
-            `Bônus de ${args.tournamentStage} recusado: torneio ${args.tournamentId} ${!t ? "inexistente" : t.profileId !== profile.id ? "de outro jogador" : t.status !== "active" ? `com status ${t.status}` : "com a fase já paga"}${riskNote(["repeated_reward"])}`,
+            "partida_suspeita",
+            `recordMatch com ${args.ballsPotted} bola(s) para ${args.shots.length} tacada(s) relatada(s) — coerência não fecha. Partida aceita e marcada para revisão.${riskNote(["integrity_warning"])}`,
+          );
+          await recordInfraction(
+            ctx, profile.id, "leve", "telemetria_incoerente",
+            JSON.stringify({ acao: "recordMatch", mode: args.mode, won: args.won, ballsPotted: args.ballsPotted, tacadas: args.shots.length }),
           );
         }
       }
-      let level = profile.level;
-      let xp = profile.xp + xpEarned;
-      let leveledUp = false;
-      while (xp >= xpForNextLevel(level)) {
-        xp -= xpForNextLevel(level);
-        level += 1;
-        leveledUp = true;
-      }
-      // leveling up also pays gems (amount editable in the admin panel)
-      const gemsEarned =
-        (level - profile.level) * (await getSetting(ctx, "levelUpGems"));
-      const gems = profile.gems + gemsEarned;
-      const coins = profile.coins + coinsEarned;
-      const wins = profile.wins + (args.won ? 1 : 0);
-      const losses = profile.losses + (args.won ? 0 : 1);
-      const ballsPotted = profile.ballsPotted + args.ballsPotted;
-      await db
-        .update(schema.profiles)
-        .set({
-          coins,
-          gems,
-          level,
-          xp,
-          wins,
-          losses,
-          matches: profile.matches + 1,
-          ballsPotted,
-          // GG AntiXit V2: the atomic reservation at the top of this
-          // handler already stamped lastMatchAt with this same nowMs;
-          // the write is repeated here so the accepted match's stamp
-          // stays explicit in the profile update
-          lastMatchAt: nowMs,
-        })
-        .where(eq(schema.profiles.id, profile.id));
-      if (coinsEarned > 0) {
-        await addLedger(
+      const recentMatches = await db
+        .select({ id: schema.matchHistory.id })
+        .from(schema.matchHistory)
+        .where(
+          and(
+            eq(schema.matchHistory.profileId, profile.id),
+            gt(schema.matchHistory.createdAt, new Date(nowMs - 10 * 60 * 1000)),
+          ),
+        );
+      if (recentMatches.length >= 5) {
+        await logSecurityEvent(
           ctx,
           profile.id,
-          coinsEarned,
-          args.won
-            ? `Vitória (${args.mode === "8ball" ? "8 Ball" : "9 Ball"})`
-            : "Recompensa de partida",
-          coins,
+          "partida_suspeita",
+          `recordMatch é a ${recentMatches.length + 1}ª partida em 10 minutos — ritmo de script. Partida aceita e marcada para revisão.${riskNote(["rapid_match"])}`,
+        );
+        await recordInfraction(
+          ctx, profile.id, "leve", "vitorias_em_sequencia",
+          JSON.stringify({ acao: "recordMatch", partidasUltimos10min: recentMatches.length + 1 }),
         );
       }
-      // Passe de Elite: every finished match feeds the season pass track.
-      const pass = await loadPass(ctx, profile.id);
-      const passGain = (args.won ? 100 : 40) + args.ballsPotted * 5;
-      await db
-        .update(schema.passProgress)
-        .set({ points: pass.points + passGain })
-        .where(eq(schema.passProgress.id, pass.id));
-      await bumpMission(ctx, profile.id, "daily-play-1", 1);
-      await bumpMission(ctx, profile.id, "daily-pot-5", args.ballsPotted);
-      await bumpMission(ctx, profile.id, "weekly-pot-40", args.ballsPotted);
-      if (args.won) {
-        await bumpMission(ctx, profile.id, "daily-win-1", 1);
-        await bumpMission(ctx, profile.id, "weekly-win-5", 1);
-        if (args.difficulty === "dificil") {
-          await bumpMission(ctx, profile.id, "daily-win-hard", 1);
-        }
-      }
-      const unlocked: string[] = [];
-      const checks: Array<[string, boolean]> = [
-        ["first-win", wins >= 1],
-        ["wins-10", wins >= 10],
-        ["wins-50", wins >= 50],
-        ["pot-100", ballsPotted >= 100],
-        ["pot-500", ballsPotted >= 500],
-        ["win-hard", args.won && args.difficulty === "dificil"],
-        ["win-9ball", args.won && args.mode === "9ball"],
-        ["rich-5000", coins >= 5000],
-      ];
-      for (const [id, ok] of checks) {
-        if (ok && (await unlockAchievement(ctx, profile.id, id))) {
-          unlocked.push(id);
-        }
-      }
-      // Match history (Versão 2.22): the row is written with the
-      // rewards THIS match actually paid, after every guard above has
-      // passed — a rejected recordMatch never reaches the history.
-      await db.insert(schema.matchHistory).values({
-        profileId: profile.id,
-        mode: args.mode,
-        won: args.won ? 1 : 0,
-        difficulty: args.difficulty,
-        opponentName: args.opponentName ?? "",
-        ballsPotted: args.ballsPotted,
-        coinsEarned,
-        xpEarned,
-      });
-      // Rank Global (Versão 2.31): the same accepted match feeds the
-      // current season's boards — wins for the Vitórias board, the XP
-      // it really paid for the Nível board
-      await bumpSeasonStats(ctx, profile.id, args.won, xpEarned);
+      const result = await applyMatchResult(
+        ctx,
+        profile,
+        {
+          mode: args.mode,
+          won: args.won,
+          difficulty: args.difficulty,
+          ballsPotted: args.ballsPotted,
+          opponentName: args.opponentName,
+          tournamentId: args.tournamentId,
+          tournamentStage: args.tournamentStage,
+        },
+        nowMs,
+      );
       ctx.invalidateQueries();
-      return { coinsEarned, gemsEarned, xpEarned, newLevel: level, leveledUp, unlocked };
+      return result;
     },
   }),
 
@@ -2827,6 +3918,10 @@ export const Actions = {
           profile.id,
           "chave_torneio_invalida",
           `enterTournament com chave fora do formato 4/2/1 ou sem o jogador nas quartas${riskNote(["invalid_payload"])}`,
+        );
+        await recordInfraction(
+          ctx, profile.id, "leve", "chave_torneio_invalida",
+          JSON.stringify({ acao: "enterTournament", quartas: quarters.length, semis: semis.length, finais: finals.length }),
         );
         throw new Error(`${ANTIXIT.name}: a chave do torneio precisa ter 4 quartas, 2 semifinais e 1 final, com você nas quartas.`);
       }
@@ -2941,6 +4036,42 @@ export const Actions = {
           );
           throw new Error(`${ANTIXIT.name}: o título de campeão exige vencer a final no chaveamento.`);
         }
+        // GG AntiXit V2 (Versão 2.46): o chaveamento é enviado pelo
+        // cliente e pode ser fabricado — a prova é a final VENCIDA
+        // registrada no histórico de partidas (recordMatch), que só
+        // existe depois de uma partida real com as travas de taxa e
+        // de placar. Sem ela, não há título nem prêmio.
+        const finalWin = await db
+          .select({ id: schema.matchHistory.id })
+          .from(schema.matchHistory)
+          .where(
+            and(
+              eq(schema.matchHistory.profileId, profile.id),
+              eq(schema.matchHistory.tournamentId, t.id),
+              eq(schema.matchHistory.tournamentStage, "final"),
+              eq(schema.matchHistory.won, 1),
+            ),
+          )
+          .limit(1);
+        if (!finalWin[0]) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "campeao_sem_final",
+            `updateTournament tentou coroar campeão sem final vencida no histórico (torneio ${t.id})${riskNote(["invalid_payload"])}`,
+          );
+          // Versão 2.47: coroação fabricada é infração GRAVE (ban de 7
+          // dias, ou permanente em caso de reincidência). O chaveamento
+          // veio com o jogador como vencedor da final, mas não existe
+          // final vencida no histórico do servidor.
+          await recordInfraction(
+            ctx, profile.id, "grave", "coroacao_fabricada",
+            JSON.stringify({ acao: "updateTournament", torneio: t.id }),
+          );
+          throw new Error(
+            `${ANTIXIT.name}: o título de campeão exige vencer a final — jogue a final até o fim antes de coroar.`,
+          );
+        }
         prizePaid = t.prize;
         gemsPaid = 100;
         const coins = profile.coins + prizePaid;
@@ -2964,11 +4095,18 @@ export const Actions = {
   watchAd: defineAction({
     description:
       "Registers one fully watched AdMob rewarded ad view (Assistir e Ganhar block, unit ca-app-pub-6698872499975353/6614266260 — separate from the roulette block) for the Assistir e Ganhar rewards track: each view counts 1 toward the coin/gem tiers and the final Fire Dragon skin.",
-    request: z.object({ profileId: z.number().int().positive() }),
+    request: z.object({
+      profileId: z.number().int().positive(),
+      // Versão 2.47 (C5): quanto tempo o anúncio ficou na tela, em ms,
+      // medido pelo cliente. O anúncio premiado (simulado ou real) dura
+      // no mínimo 5 s. Sem esse campo, a view é aceita como legado (o
+      // cliente atual não o enviava) e só valem o intervalo de 5 s e o
+      // teto 15/12h. Com o campo e abaixo de 5000 ms, a view é negada +
+      // strike leve: ninguém assiste um anúncio premiado em menos de 5 s.
+      watchedMs: z.number().int().min(0).max(300_000).optional(),
+    }),
     response: z.object({ adViews: z.number() }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
       // GG AntiXit V2: one view per real ad watched — the rewarded
       // ad runs to the end on screen, so views stamped faster than
       // that are a script minting views to farm the Assistir e
@@ -2976,6 +4114,20 @@ export const Actions = {
       // check itself is the pure isRateLimited rule from the V2
       // module.
       const nowMs = Date.now();
+      const profile = await loadProfile(ctx, args.profileId);
+      if (args.watchedMs !== undefined && args.watchedMs < ANTIXIT.adMinIntervalMs) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "anuncio_curto_demais",
+          `watchAd com watchedMs=${args.watchedMs} (mínimo ${ANTIXIT.adMinIntervalMs} ms de anúncio na tela)${riskNote(["rapid_match"])}`,
+        );
+        await recordInfraction(
+          ctx, profile.id, "leve", "anuncio_sem_assistir",
+          JSON.stringify({ acao: "watchAd", watchedMs: args.watchedMs }),
+        );
+        throw new Error(`${ANTIXIT.name}: o anúncio precisa ficar na tela até o fim antes de contar a visualização.`);
+      }
       if (isRateLimited(profile.lastAdAt, nowMs, ANTIXIT.adMinIntervalMs)) {
         await logSecurityEvent(
           ctx,
@@ -2985,13 +4137,100 @@ export const Actions = {
         );
         throw new Error(`${ANTIXIT.name}: assista ao anúncio até o fim antes de registrar outra visualização.`);
       }
-      const adViews = profile.adViews + 1;
-      await db
-        .update(schema.profiles)
-        .set({ adViews, lastAdAt: nowMs })
-        .where(eq(schema.profiles.id, profile.id));
+      // GG AntiXit V2 (Versão 2.46): teto de 15 anúncios por janela de
+      // 12h, igual ao teto da roleta. Sem teto, o intervalo de 5s
+      // sozinho permite farmar o track inteiro sem parar — 6 "anúncios"
+      // em 30s. A gravação é condicional (só avança se a janela e a
+      // contagem ainda forem as lidas) e tenta de novo até 3 vezes em
+      // caso de corrida, como a reserva atômica do recordMatch.
+      const adViews = await creditAdView(ctx, profile.id, nowMs);
       ctx.invalidateQueries();
       return { adViews };
+    },
+  }),
+
+  // SSV de anúncios (Versão 2.47, C5): o servidor do AdMob/Unity
+  // confirma a visualização de servidor para servidor, com assinatura.
+  // É o ÚNICO caminho que prova que um anúncio foi assistido de verdade
+  // — o watchAd do cliente nunca vai provar isso sozinho. Como funciona:
+  // - o relay (ou o próprio AdMob/Unity, quando configurado) chama esta
+  //   ação com provider, placement, reward, timestamp (epoch em segundos)
+  //   e signature = HMAC-SHA256 hex da chave do servidor sobre
+  //   `provider|profileId|placementId|reward|timestamp`;
+  // - sem a chave no servidor (ADMOB_SSV_KEY / UNITY_SSV_SECRET no
+  //   Render), a ação devolve configured:false e NÃO credita nada;
+  // - com a chave, a assinatura é conferida, o timestamp tem que estar
+  //   a no máximo 10 min do agora, e o hash da assinatura é guardado em
+  //   ad_ssv_receipts (único): replay do mesmo callback é recusado.
+  // O que FALTA para ligar de verdade (documentado no README-BANIMENTO):
+  // criar a chave no painel do AdMob (SSV) / Unity (segredo do callback),
+  // pôr no Render e apontar o callback do provedor para um relay que
+  // chame esta ação com a assinatura no formato acima. O esquema nativo
+  // do AdMob (chaves públicas do Google) e o da Unity (formato próprio
+  // de callback) NÃO estão implementados — o formato aqui é o do relay
+  // GG, não o nativo dos provedores.
+  verifyAdReward: defineAction({
+    description:
+      "Verifies a server-to-server rewarded-ad callback (AdMob/Unity SSV) by HMAC signature and credits one Assistir e Ganhar view. Returns configured:false and credits nothing while the provider key is not set on the server.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      provider: z.enum(["admob", "unity"]),
+      placementId: z.string().min(1).max(80),
+      reward: z.string().min(1).max(40),
+      timestamp: z.number().int().positive(),
+      signature: z.string().min(16).max(128),
+    }),
+    response: z.object({
+      configured: z.boolean(),
+      credited: z.boolean(),
+      adViews: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const key =
+        args.provider === "admob"
+          ? (process.env.ADMOB_SSV_KEY ?? "").trim()
+          : (process.env.UNITY_SSV_SECRET ?? "").trim();
+      if (!key) {
+        return { configured: false, credited: false, adViews: profile.adViews };
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (Math.abs(nowSec - args.timestamp) > 600) {
+        throw new Error("Callback de anúncio expirado (timestamp fora da janela de 10 minutos).");
+      }
+      const payload = `${args.provider}|${args.profileId}|${args.placementId}|${args.reward}|${args.timestamp}`;
+      const expected = createHmac("sha256", key).update(payload, "utf8").digest("hex");
+      const sigBuf = Buffer.from(args.signature, "utf8");
+      const expBuf = Buffer.from(expected, "utf8");
+      const valid =
+        sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
+      if (!valid) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "ssv_assinatura_invalida",
+          `verifyAdReward (${args.provider}) com assinatura inválida para placement ${args.placementId}.`,
+        );
+        await recordInfraction(
+          ctx, profile.id, "leve", "ssv_falsificado",
+          JSON.stringify({ acao: "verifyAdReward", provider: args.provider, placementId: args.placementId }),
+        );
+        throw new Error("Assinatura do callback de anúncio inválida.");
+      }
+      const signatureHash = createHash("sha256").update(args.signature, "utf8").digest("hex");
+      try {
+        await db.insert(schema.adSsvReceipts).values({
+          profileId: profile.id,
+          provider: args.provider,
+          signatureHash,
+        });
+      } catch {
+        throw new Error("Este callback de anúncio já foi usado.");
+      }
+      const adViews = await creditAdView(ctx, profile.id, Date.now());
+      ctx.invalidateQueries();
+      return { configured: true, credited: true, adViews };
     },
   }),
 
@@ -3091,6 +4330,18 @@ export const Actions = {
     request: z.object({
       profileId: z.number().int().positive(),
       deviceId: z.string().min(8).max(64),
+      // Versão 2.47 (A10c): o deviceId vem do cliente e pode ser
+      // inventado — a sessão válida é o mínimo que dá para exigir sem
+      // quebrar perfis legados (o login devolve o token; perfis antigos
+      // ganham um ao entrar). Sem token, a chamada continua liberada
+      // como legado; com token inválido, é recusada. Isso NÃO fecha o
+      // furo do deviceId inventado (uma conta real com token válido
+      // ainda inventa outro id) — fechar de verdade exige atestado do
+      // aparelho (Play Integrity), fora do escopo. O que muda: o
+      // aparelho passa a ficar registrado no perfil (para a detecção de
+      // evasão de ban) e a tentativa de reutilizar um aparelho que já
+      // pagou o bônus vira strike leve + registro de aparelho suspeito.
+      sessionToken: z.string().min(8).max(128).optional(),
     }),
     response: z.object({
       credited: z.boolean(),
@@ -3100,6 +4351,18 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId);
+      if (args.sessionToken) {
+        const tokenOk = await verifySession(ctx, profile.id, args.sessionToken);
+        if (!tokenOk) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "bonus_app_sessao_invalida",
+            "claimAppReward com sessionToken inválido ou expirado.",
+          );
+          throw new Error("Sessão inválida. Entre de novo e tente outra vez.");
+        }
+      }
       const byProfile = await db
         .select()
         .from(schema.appRewards)
@@ -3114,6 +4377,16 @@ export const Actions = {
         .where(eq(schema.appRewards.deviceId, args.deviceId))
         .limit(1);
       if (byDevice[0]) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "bonus_app_aparelho_repetido",
+          `claimAppReward com aparelho ${args.deviceId} que já pagou o bônus para o perfil ${byDevice[0].profileId}.`,
+        );
+        await recordInfraction(
+          ctx, profile.id, "leve", "bonus_app_aparelho_repetido",
+          JSON.stringify({ acao: "claimAppReward", aparelhoJaUsadoPor: byDevice[0].profileId }),
+        );
         return { credited: false, gems: profile.gems, alreadyClaimed: true };
       }
       // record the claim FIRST: the unique indexes on profile_id and
@@ -3129,7 +4402,12 @@ export const Actions = {
       const gems = profile.gems + APP_REWARD_GEMS;
       await db
         .update(schema.profiles)
-        .set({ gems })
+        .set({
+          gems,
+          // Versão 2.47: o aparelho do bônus fica no perfil — é o que
+          // permite detectar evasão de ban por aparelho depois.
+          ...(profile.deviceId ? {} : { deviceId: args.deviceId }),
+        })
         .where(eq(schema.profiles.id, profile.id));
       // ledger line: the delta is diamonds, and balanceAfter carries
       // the NEW gem balance (coin lines carry the coin balance — the
@@ -3258,38 +4536,54 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
-      const row = await loadRouletteState(ctx, profile.id);
-      const now = Date.now();
-      let creditedMs = 0;
-      if (row.lastTickAt > 0) {
-        const elapsed = now - row.lastTickAt;
-        if (elapsed >= 5_000) creditedMs = Math.min(elapsed, ROULETTE_TICK_CAP_MS);
+      // GG AntiXit V2 (Versão 2.46): a gravação é condicional — o UPDATE
+      // só avança se lastTickAt ainda for o valor lido no início. Antes,
+      // o caminho era ler → calcular → gravar sem trava: 10 ticks em
+      // paralelo na virada da hora podiam ler o mesmo lastTickAt e
+      // creditar a mesma hora várias vezes. Com a trava, só o primeiro
+      // vence; os outros releem o estado já atualizado e devolvem
+      // granted 0. Até 3 tentativas, como no watchAd.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const profile = await loadProfile(ctx, args.profileId);
+        const row = await loadRouletteState(ctx, profile.id);
+        const now = Date.now();
+        let creditedMs = 0;
+        if (row.lastTickAt > 0) {
+          const elapsed = now - row.lastTickAt;
+          if (elapsed >= 5_000) creditedMs = Math.min(elapsed, ROULETTE_TICK_CAP_MS);
+        }
+        const totalSeconds = row.playSeconds + Math.floor(creditedMs / 1000);
+        const granted = Math.floor(totalSeconds / ROULETTE_HOUR_SECONDS);
+        const playSeconds = totalSeconds - granted * ROULETTE_HOUR_SECONDS;
+        const claimed = await db
+          .update(schema.rouletteState)
+          .set({
+            lastTickAt: now,
+            playSeconds,
+            ...(granted > 0
+              ? { spins: sql`${schema.rouletteState.spins} + ${granted}` }
+              : {}),
+          })
+          .where(
+            and(
+              eq(schema.rouletteState.profileId, profile.id),
+              eq(schema.rouletteState.lastTickAt, row.lastTickAt),
+            ),
+          )
+          .returning({ spins: schema.rouletteState.spins });
+        if (claimed[0]) {
+          if (granted > 0) ctx.invalidateQueries();
+          return {
+            spins: claimed[0].spins,
+            playSecondsIntoHour: playSeconds,
+            granted,
+          };
+        }
       }
-      const totalSeconds = row.playSeconds + Math.floor(creditedMs / 1000);
-      const granted = Math.floor(totalSeconds / ROULETTE_HOUR_SECONDS);
-      const playSeconds = totalSeconds - granted * ROULETTE_HOUR_SECONDS;
-      await db
-        .update(schema.rouletteState)
-        .set({
-          lastTickAt: now,
-          playSeconds,
-          ...(granted > 0
-            ? { spins: sql`${schema.rouletteState.spins} + ${granted}` }
-            : {}),
-        })
-        .where(eq(schema.rouletteState.profileId, profile.id));
-      const after = await db
-        .select({ spins: schema.rouletteState.spins })
-        .from(schema.rouletteState)
-        .where(eq(schema.rouletteState.profileId, profile.id))
-        .limit(1);
-      if (granted > 0) ctx.invalidateQueries();
-      return {
-        spins: after[0]?.spins ?? row.spins + granted,
-        playSecondsIntoHour: playSeconds,
-        granted,
-      };
+      // A corrida foi perdida 3 vezes: devolve o estado atual sem
+      // creditar nada — o próximo tick do cliente acerta o relógio.
+      const row = await loadRouletteState(ctx, args.profileId);
+      return { spins: row.spins, playSecondsIntoHour: row.playSeconds, granted: 0 };
     },
   }),
 
@@ -3638,10 +4932,11 @@ export const Actions = {
   adminUpdatePassConfig: defineAction({
     description:
       "Admin: saves the Elite Pass configuration — name, season label, banner and every tier's free/elite rewards (coins, gems, item). The pass screen and reward claims use it right away.",
-    request: z.object({ callerProfileId: z.number().int().positive(), config: passConfigSchema }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), config: passConfigSchema }),
     response: z.object({ config: passConfigSchema }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       for (const tier of args.config.tiers) {
         for (const reward of [tier.free, tier.elite]) {
           if (reward.itemId && !ITEM_PRICES[reward.itemId]) {
@@ -3922,7 +5217,8 @@ export const Actions = {
   getInfinitePayStatus: defineAction({
     description:
       "Admin: InfinitePay automatic-delivery status — whether the hosting environment carries the Checkout API key (the key itself is never returned), the configured handle and the optional webhook/redirect URLs, and whether orders run in automatic or manual mode.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       apiKeyConfigured: z.boolean(),
       handle: z.string(),
@@ -3938,7 +5234,7 @@ export const Actions = {
       redirectUrl: string;
       mode: "automatico" | "manual";
     }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const env = await ctx.executePrivileged(Privileged.infinitePayStatus, {});
       const config = await getInfinitePayConfig(ctx);
       return {
@@ -4004,6 +5300,7 @@ export const Actions = {
       if (!mine) {
         return {
           status: "idle",
+          sessionId: null,
           level: profile.level,
           minLevel: Math.max(1, profile.level - MATCH_LEVEL_WINDOW),
           maxLevel: profile.level + MATCH_LEVEL_WINDOW,
@@ -4056,6 +5353,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
+      // marca a saída na sessão ao vivo (se houver) para o relógio de
+      // abandono começar a contar
+      await markLiveSessionLeft(ctx, args.profileId);
       await freeQueuePartner(ctx, args.profileId);
       await db
         .delete(schema.matchmakingQueue)
@@ -4216,6 +5516,14 @@ export const Actions = {
         .limit(1);
       const myRow = mine[0];
       if (!myRow) throw new Error("Não foi possível entrar na partida do convite.");
+      // Versão 2.45 (ao vivo): o convite aceito ganha a sessão — o
+      // convidador (inviter) sai com a bola.
+      await createLiveSessionForPair(ctx, inviter.id, guest.id, invite.mode, inviter.id).catch((e) => {
+        console.error(
+          "[gg-bilhar] não consegui criar a sessão ao vivo do convite:",
+          e instanceof Error ? e.message : String(e),
+        );
+      });
       ctx.invalidateQueries();
       return matchmakingState(ctx, myRow);
     },
@@ -4275,13 +5583,279 @@ export const Actions = {
     },
   }),
 
+
+  getLiveSession: defineAction({
+    description:
+      "Partida ao vivo: devolve o estado atual da sessão ativa do perfil (ou null se não houver). Aplica as regras preguiçosas (abandono/ausência e prazo do turno) e marca a presença do jogador.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({ session: liveSessionViewSchema.nullable() }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView | null }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await findActiveLiveSession(ctx, profile.id);
+      if (!row) {
+        // sem sessão ativa: devolve o resultado recente, se houver —
+        // é assim que o perdedor vê o placar e as recompensas
+        const finished = await findRecentFinishedLiveSession(ctx, profile.id, Date.now());
+        if (!finished) return { session: null };
+        return { session: await liveSessionView(ctx, finished, parseLiveState(finished), profile.id) };
+      }
+      const now = Date.now();
+      const enforced = await enforceLiveSession(ctx, row, now);
+      const state = enforced.state;
+      // heartbeat: presença sem mexer na versão — e limpar a marca de
+      // saída quando o jogador volta
+      const mySeat = liveSeatOf(enforced.row, profile.id);
+      state.lastSeen[mySeat] = now;
+      if (state.leftAt[mySeat] > 0) state.leftAt[mySeat] = 0;
+      await touchLiveSession(ctx, enforced.row, state);
+      return { session: await liveSessionView(ctx, enforced.row, state, profile.id) };
+    },
+  }),
+
+  submitLiveShot: defineAction({
+    description:
+      "Partida ao vivo: o jogador da vez envia a tacada (parâmetros + resultado calculado no cliente). O servidor valida o turno, a versão do estado e o resultado (AntiXit), aplica as regras da mesa e devolve o estado novo. Tacada fora do turno, resultado inventado ou estado desatualizado são recusados.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+      baseVersion: z.number().int().positive(),
+      shot: liveShotParamsSchema,
+      result: liveShotResultSchema,
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const now = Date.now();
+      const enforced = await enforceLiveSession(ctx, row, now);
+      const cur = enforced.row;
+      const state = enforced.state;
+      if (cur.status !== "playing") throw new Error("A partida já terminou.");
+      if (state.turnSeat !== seat) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "tacada_ao_vivo_fora_do_turno",
+          JSON.stringify({ sessionId: cur.id, turnSeat: state.turnSeat }),
+        );
+        throw new Error("Não é a sua vez de jogar.");
+      }
+      if (args.baseVersion !== cur.version) {
+        throw new Error("O estado da partida mudou — recarregue e jogue de novo.");
+      }
+      if (state.ballInHandSeat !== null) {
+        throw new Error("Posicione a bola branca antes de tacar.");
+      }
+      const params = {
+        angle: args.shot.angle,
+        power: args.shot.power,
+        spinX: args.shot.spinX,
+        spinY: args.shot.spinY,
+        speedFactor: args.shot.speedFactor,
+      };
+      const check = validateLiveShot(
+        state,
+        seat,
+        params,
+        {
+          potted: args.result.potted,
+          cuePotted: args.result.cuePotted,
+          firstHit: args.result.firstHit,
+          anyHit: args.result.anyHit,
+          railAfterHit: args.result.railAfterHit,
+          balls: args.result.balls,
+        },
+        cur.mode,
+      );
+      if (!check.ok) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "tacada_ao_vivo_recusada",
+          JSON.stringify({ sessionId: cur.id, code: check.code, reason: check.reason }),
+        );
+        // Versão 2.47 (C3): teleporte é infração GRAVE (ban de 7 dias,
+        // ou permanente em caso de reincidência). Os outros códigos
+        // (turno, parâmetro, caídas) continuam só com negação + registro
+        // — um erro de sincronização do cliente não pode banir ninguém.
+        if (check.code === "tacada_sem_movimento" || check.code === "bola_teleportada") {
+          await recordInfraction(
+            ctx, profile.id, "grave", "teleporte_ao_vivo",
+            JSON.stringify({ acao: "submitLiveShot", sessao: cur.id, codigo: check.code, motivo: check.reason }),
+          );
+        }
+        throw new Error(check.reason);
+      }
+      // Resultado fisicamente suspeito (tacada com bolas demais):
+      // aceita, mas registra para revisão — a regra já validou o resto.
+      if (args.result.potted.length >= LIVE_SUSPICIOUS_POTTED) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "tacadas_suspeitas",
+          JSON.stringify({
+            sessionId: cur.id,
+            potted: args.result.potted.length,
+            shotCount: state.shotCount + 1,
+          }),
+        );
+      }
+      const beforeWinner = state.winnerSeat;
+      const next = resolveLiveShot(
+        state,
+        seat,
+        {
+          potted: args.result.potted,
+          cuePotted: args.result.cuePotted,
+          firstHit: args.result.firstHit,
+          anyHit: args.result.anyHit,
+          railAfterHit: args.result.railAfterHit,
+          balls: args.result.balls,
+        },
+        cur.mode,
+      );
+      const shotAt = now;
+      next.lastShot = { seat, ...params, at: shotAt };
+      next.shotCount = state.shotCount + 1;
+      if (next.winnerSeat !== null && beforeWinner === null) {
+        const winnerId = liveProfileOf(cur, next.winnerSeat);
+        const finished = await finishLiveSession(ctx, cur, next, winnerId, next.winReason);
+        return { session: await liveSessionView(ctx, finished, parseLiveState(finished), profile.id) };
+      }
+      const saved = await saveLiveSession(
+        ctx,
+        cur,
+        next,
+        {
+          turnProfileId: liveProfileOf(cur, next.turnSeat),
+          turnDeadlineMs: next.ballInHandSeat !== null ? 0 : nextTurnDeadline(shotAt),
+        },
+        cur.version,
+      );
+      if (!saved) throw new Error("O estado da partida mudou — recarregue e jogue de novo.");
+      return { session: await liveSessionView(ctx, saved, next, profile.id) };
+    },
+  }),
+
+  confirmLivePlacement: defineAction({
+    description:
+      "Partida ao vivo: o jogador com bola na mão confirma onde quer colocar a branca. O servidor valida a posição (dentro da mesa e sem tocar outra bola) e abre o turno de 30 s.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+      x: z.number(),
+      z: z.number(),
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const now = Date.now();
+      const enforced = await enforceLiveSession(ctx, row, now);
+      const cur = enforced.row;
+      const state = enforced.state;
+      if (cur.status !== "playing") throw new Error("A partida já terminou.");
+      if (state.ballInHandSeat !== seat) throw new Error("Você não tem bola na mão agora.");
+      if (!isPlacementFree(state, args.x, args.z)) {
+        throw new Error("Não dá para colocar a branca aí — a posição está fora da mesa ou encostada em outra bola.");
+      }
+      const cue = state.balls.find((b) => b.n === 0);
+      if (cue) {
+        cue.x = args.x;
+        cue.z = args.z;
+        cue.active = true;
+      }
+      state.ballInHandSeat = null;
+      state.message = "";
+      const saved = await saveLiveSession(
+        ctx,
+        cur,
+        state,
+        { turnProfileId: profile.id, turnDeadlineMs: nextTurnDeadline(now) },
+        cur.version,
+      );
+      if (!saved) throw new Error("O estado da partida mudou — recarregue e jogue de novo.");
+      return { session: await liveSessionView(ctx, saved, state, profile.id) };
+    },
+  }),
+
+  liveTimeout: defineAction({
+    description:
+      "Partida ao vivo: o jogador avisa que o prazo do turno do oponente estourou. O servidor aplica a falta (turno passa com bola na mão) e devolve o estado novo.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      assertLivePlayer(row, profile.id);
+      const enforced = await enforceLiveSession(ctx, row, Date.now());
+      return { session: await liveSessionView(ctx, enforced.row, enforced.state, profile.id) };
+    },
+  }),
+
+  leaveLiveSession: defineAction({
+    description:
+      "Partida ao vivo: o jogador sai da sessão (o relógio de abandono começa a contar; voltar dentro do tempo retoma a partida).",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args): Promise<{ ok: boolean }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const state = parseLiveState(row);
+      if (row.status === "playing" || row.status === "waiting") {
+        if (state.leftAt[seat] === 0) {
+          state.leftAt[seat] = Date.now();
+          await touchLiveSession(ctx, row, state);
+        }
+      }
+      return { ok: true };
+    },
+  }),
+
+  ensureLiveSession: defineAction({
+    description:
+      "Partida ao vivo: garante que o par (perfil + oponente, mesmo modo) tenha uma sessão ativa — devolve a existente ou cria uma nova, com quem chama saindo com a bola. Plano B para o caso de o emparelhamento não ter criado a sessão.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      opponentProfileId: z.number().int().positive(),
+      mode: z.enum(["8ball", "9ball"]),
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const opponent = await loadProfile(ctx, args.opponentProfileId);
+      let row = await findActiveLiveSessionForPair(ctx, profile.id, opponent.id, args.mode);
+      if (!row) {
+        row = await createLiveSessionForPair(ctx, profile.id, opponent.id, args.mode, profile.id);
+      }
+      if (!row) throw new Error("Não foi possível criar a partida ao vivo.");
+      const enforced = await enforceLiveSession(ctx, row, Date.now());
+      const state = enforced.state;
+      const mySeat = liveSeatOf(enforced.row, profile.id);
+      state.lastSeen[mySeat] = Date.now();
+      if (state.leftAt[mySeat] > 0) state.leftAt[mySeat] = 0;
+      await touchLiveSession(ctx, enforced.row, state);
+      return { session: await liveSessionView(ctx, enforced.row, state, profile.id) };
+    },
+  }),
+
   adminUpsertItem: defineAction({
     description:
       "Admin: creates a new shop item or saves edits to an existing one (name, price, rarity, stats, ability, colors). Takes effect in the shop and in matches immediately.",
-    request: z.object({ callerProfileId: z.number().int().positive(), item: shopItemSchema }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), item: shopItemSchema }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const data = JSON.stringify(args.item);
       const existing = await db
@@ -4307,10 +5881,11 @@ export const Actions = {
   adminRemoveItem: defineAction({
     description:
       "Admin: removes an item from the shop (players who already own it keep it in their inventory).",
-    request: z.object({ callerProfileId: z.number().int().positive(), itemId: z.string().min(1).max(60) }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), itemId: z.string().min(1).max(60) }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const existing = await db
         .select()
@@ -4334,10 +5909,11 @@ export const Actions = {
 
   adminListProfiles: defineAction({
     description: "Admin: lists every player profile with wallet, level and career stats for the admin panel.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({ profiles: z.array(profileShape) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -4354,15 +5930,16 @@ export const Actions = {
     description: "Admin: sets a profile's virtual coin and/or gem balance to exact values.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
       profileId: z.number().int().positive(),
       coins: z.number().int().min(0).max(999999999).optional(),
       gems: z.number().int().min(0).max(999999999).optional(),
     }),
     response: z.object({ coins: z.number(), gems: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const coins = args.coins ?? profile.coins;
       const gems = args.gems ?? profile.gems;
       await db
@@ -4387,15 +5964,16 @@ export const Actions = {
     description: "Admin: adds or removes virtual coins and/or gems on a profile (balance never goes below zero).",
     request: z.object({
       callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
       profileId: z.number().int().positive(),
       coinsDelta: z.number().int().min(-999999999).max(999999999),
       gemsDelta: z.number().int().min(-999999999).max(999999999),
     }),
     response: z.object({ coins: z.number(), gems: z.number() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const coins = Math.max(0, profile.coins + args.coinsDelta);
       const gems = Math.max(0, profile.gems + args.gemsDelta);
       await db
@@ -4420,6 +5998,7 @@ export const Actions = {
     description: "Admin: edits a profile's name, level, XP and career stats (wins, losses, matches, balls potted).",
     request: z.object({
       callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
       profileId: z.number().int().positive(),
       name: z.string().trim().min(2).max(18).optional(),
       level: z.number().int().min(1).max(999).optional(),
@@ -4431,9 +6010,9 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const patch: Partial<ProfileRow> = {};
       if (args.name !== undefined) patch.name = args.name;
       if (args.level !== undefined) patch.level = args.level;
@@ -4457,14 +6036,15 @@ export const Actions = {
     description: "Admin: gives a shop item to a profile's inventory for free.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
       profileId: z.number().int().positive(),
       itemId: z.string().min(1).max(60),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const def = await resolveItemDef(ctx, args.itemId);
       if (!def) throw new Error("Item desconhecido ou removido da loja.");
       const owned = await db
@@ -4491,14 +6071,15 @@ export const Actions = {
     description: "Admin: takes an item out of a profile's inventory; if it was equipped, the starter item of that slot is equipped instead.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
       profileId: z.number().int().positive(),
       itemId: z.string().min(1).max(60),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db
         .delete(schema.inventory)
         .where(
@@ -4512,6 +6093,7 @@ export const Actions = {
       if (profile.equippedTable === args.itemId) patch.equippedTable = "table-blue";
       if (profile.equippedEffect === args.itemId) patch.equippedEffect = "fx-none";
       if (profile.equippedFrame === args.itemId) patch.equippedFrame = "frame-none";
+      if (profile.equippedBalls === args.itemId) patch.equippedBalls = "balls-classic";
       if (profile.avatar === args.itemId.replace("avatar-", "") && args.itemId.startsWith("avatar-")) {
         patch.avatar = "astro";
       }
@@ -4528,12 +6110,13 @@ export const Actions = {
 
   adminResetProfile: defineAction({
     description: "Admin: resets a profile to a fresh start — level 1, zeroed stats, starting coins, starter items only, missions and achievements cleared.",
-    request: z.object({ callerProfileId: z.number().int().positive(), profileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), profileId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const startingCoins = await getSetting(ctx, "startingCoins");
       await db
         .update(schema.profiles)
@@ -4553,6 +6136,7 @@ export const Actions = {
           equippedTable: "table-blue",
           equippedEffect: "fx-none",
           equippedFrame: "frame-none",
+          equippedBalls: "balls-classic",
         })
         .where(eq(schema.profiles.id, profile.id));
       await db
@@ -4592,12 +6176,13 @@ export const Actions = {
 
   adminDeleteProfile: defineAction({
     description: "Admin: permanently deletes a player profile and all of its game data.",
-    request: z.object({ callerProfileId: z.number().int().positive(), profileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), profileId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db.delete(schema.inventory).where(eq(schema.inventory.profileId, profile.id));
       await db.delete(schema.ledger).where(eq(schema.ledger.profileId, profile.id));
       await db
@@ -4620,7 +6205,8 @@ export const Actions = {
 
   adminGetSettings: defineAction({
     description: "Admin: returns the editable game economy settings (starting coins, daily reward, win reward, gems per level, Elite Pass price in gems and in BRL centavos) plus the owner's links (the Elite Pass payment link and the Assistir e Ganhar advertiser link), the AdMob IDs of the Assistir e Ganhar rewarded block (its own unit ID, separate from the roulette block; the App ID is the app's shared one), the Unity Ads IDs (Game ID and the 'BP_Rewarded_Android' rewarded placement ID — the second rewarded network) and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — never the API key).",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       startingCoins: z.number(),
       dailyReward: z.number(),
@@ -4641,7 +6227,7 @@ export const Actions = {
       passConfig: passConfigSchema,
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const ip = await getInfinitePayConfig(ctx);
       return {
         ...(await getAllSettings(ctx)),
@@ -4661,6 +6247,7 @@ export const Actions = {
     description: "Admin: saves game economy settings, the owner's links (Elite Pass payment link, Assistir e Ganhar advertiser link), the AdMob unit ID/name of the Assistir e Ganhar rewarded block, the Unity Ads Game ID and rewarded placement ID, and the InfinitePay automatic-delivery configuration (handle, optional webhook and redirect URLs — the API key itself lives only in the hosting environment and is never saved here); they apply to new profiles, the daily reward and match rewards right away.",
     request: z.object({
       callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
       startingCoins: z.number().int().min(0).max(1000000).optional(),
       dailyReward: z.number().int().min(0).max(1000000).optional(),
       winCoins: z.number().int().min(0).max(1000000).optional(),
@@ -4700,7 +6287,7 @@ export const Actions = {
       infinitePayRedirectUrl: z.string(),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const entries: Array<[string, number | undefined]> = [
         ["startingCoins", args.startingCoins],
@@ -4776,10 +6363,11 @@ export const Actions = {
   adminGetRechargePacks: defineAction({
     description:
       "Admin: returns the real-money recharge packs currently on sale (BRL prices in centavos), as edited in the Painel Admin or the built-in defaults.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({ packs: z.array(rechargePackSchema) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       return { packs: await getRechargePacks(ctx) };
     },
   }),
@@ -4787,10 +6375,11 @@ export const Actions = {
   adminSaveRechargePacks: defineAction({
     description:
       "Admin: replaces the real-money recharge packs on sale; the new prices apply in the Área de Recarga immediately.",
-    request: z.object({ callerProfileId: z.number().int().positive(), packs: z.array(rechargePackSchema).min(1).max(24) }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), packs: z.array(rechargePackSchema).min(1).max(24) }),
     response: z.object({ packs: z.array(rechargePackSchema) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const ids = new Set(args.packs.map((p) => p.id));
       if (ids.size !== args.packs.length) {
         throw new Error("Dois pacotes com o mesmo id — corrija antes de salvar.");
@@ -4812,13 +6401,14 @@ export const Actions = {
   applyOwnerPaymentLinks: defineAction({
     description:
       "Applies the owner's InfinitePay payment links to the recharge packs and the Elite Pass (the same values the Painel Admin Recarga tab edits), without changing any price or amount.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       packs: z.array(rechargePackSchema),
       elitePassPayLink: z.string(),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const linksByPackId: Record<string, string> = {
         "brl-gemas-60":
           "https://link.infinitepay.io/tiago-guilherme-467/VC0yLTItUg-ILfqtUGPox-2,90",
@@ -4857,7 +6447,8 @@ export const Actions = {
   adminListOrders: defineAction({
     description:
       "Admin: lists the most recent real-money recharge orders with player name, amount in BRL centavos, payment status and whether the order runs on the automatic InfinitePay checkout (autoCheckout) or on a manual payment link.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       orders: z.array(
         z.object({
@@ -4877,7 +6468,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -4913,10 +6504,11 @@ export const Actions = {
   adminConfirmOrder: defineAction({
     description:
       "Admin: marks a recharge order as paid and credits what it bought (diamantes, moedas or the Elite Pass). Manual fallback — with the InfinitePay API connected, paid orders credit automatically via payment_check and this stays as the owner's override for manual-link orders.",
-    request: z.object({ callerProfileId: z.number().int().positive(), orderId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), orderId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -4939,10 +6531,11 @@ export const Actions = {
 
   adminCancelOrder: defineAction({
     description: "Admin: cancels a recharge order that is still awaiting payment (nothing was credited).",
-    request: z.object({ callerProfileId: z.number().int().positive(), orderId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), orderId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -4973,10 +6566,11 @@ export const Actions = {
   adminGetRoulette: defineAction({
     description:
       "Admin: returns the Roleta de Prêmios configuration — the prize table (kind, amount, chance percentage and color per segment), the roulette advertiser link and the AdMob IDs (App ID and the 'Roleta Premiada' rewarded unit ID) — for editing in the Painel Admin.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: rouletteConfigSchema,
     async handler(ctx, args): Promise<RouletteConfig> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       return getRouletteConfig(ctx);
     },
   }),
@@ -4984,10 +6578,11 @@ export const Actions = {
   adminUpdateRoulette: defineAction({
     description:
       "Admin: saves the Roleta de Prêmios configuration — every prize's kind, amount, chance percentage and color, the roulette advertiser link and the AdMob IDs (App ID and rewarded unit ID for the 'Roleta Premiada' block). Applies instantly to the wheel, the draw and the ads. Prize ids must be unique and at least one chance must be above zero.",
-    request: rouletteConfigSchema.extend({ callerProfileId: z.number().int().positive() }),
+    request: rouletteConfigSchema.extend({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: rouletteConfigSchema,
     async handler(ctx, args): Promise<RouletteConfig> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const ids = new Set(args.prizes.map((p) => p.id));
       if (ids.size !== args.prizes.length) {
         throw new Error("Cada prêmio da roleta precisa de um id diferente.");
@@ -5012,7 +6607,8 @@ export const Actions = {
   adminAntiXitSimulations: defineAction({
     description:
       "Admin: runs the GG AntiXit invasion simulation battery — synthetic cheat payloads (impossible ball counts, out-of-range shot parameters, rate-limit probes, risk-signal scoring) judged by the pure AntiXit rules. Read-only: nothing is recorded, paid or blocked in real data.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       passed: z.number(),
       total: z.number(),
@@ -5027,7 +6623,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       // Each case feeds a synthetic attack (or an honest control) to
       // the SAME pure rules the live guards call, and checks the
       // verdict matches the expected behaviour. No database writes:
@@ -5044,6 +6640,46 @@ export const Actions = {
           run: () => {
             const v = validateMatchRequest({ mode: "9ball", ballsPotted: 15, difficulty: "medio", won: true });
             return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Vitória no 9 Ball com 0 bolas encaçapadas",
+          expected: "bloquear",
+          run: () => {
+            const v = validateMatchRequest({ mode: "9ball", ballsPotted: 0, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Vitória no 8 Ball com 9 bolas (o jogador só encaçapa 8: 7 do grupo + a 8)",
+          expected: "bloquear",
+          run: () => {
+            const v = validateMatchRequest({ mode: "8ball", ballsPotted: 9, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Derrota no 9 Ball com 9 bolas (quem encaçapa a 9 vence)",
+          expected: "bloquear",
+          run: () => {
+            const v = validateMatchRequest({ mode: "9ball", ballsPotted: 9, difficulty: "medio", won: false });
+            return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          name: "Vitória honesta de 8 Ball com 8 bolas (7 do grupo + a 8)",
+          expected: "liberar",
+          run: () => {
+            const v = validateMatchRequest({ mode: "8ball", ballsPotted: 8, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.ok ? "payload plausível" : v.reasons.join(", ") };
+          },
+        },
+        {
+          name: "Vitória honesta de 8 Ball com 0 bolas (adversário encaçapou a 8 antes da hora)",
+          expected: "liberar",
+          run: () => {
+            const v = validateMatchRequest({ mode: "8ball", ballsPotted: 0, difficulty: "medio", won: true });
+            return { blocked: !v.ok, detail: v.ok ? "payload plausível" : v.reasons.join(", ") };
           },
         },
         {
@@ -5144,7 +6780,8 @@ export const Actions = {
   adminSecurityEvents: defineAction({
     description:
       "Admin: returns the GG AntiXit V2 security log — every blocked cheat attempt (scripted match farming, concurrent record replay, ad spam, replayed tournament bonuses, fake champion claims) with its risk score, newest first.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       total: z.number(),
       events: z.array(
@@ -5159,7 +6796,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.securityEvents);
       const rows = await db
@@ -5191,6 +6828,150 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------------- banimento (Admin) --
+  // Versão 2.47: o dono bane/desbane manualmente e lê o histórico de
+  // punições. Banir apaga as sessões do perfil (o token guardado no
+  // aparelho morre) e o loadProfile passa a recusar login e ações com
+  // "Conta banida". O dono nunca pode ser banido (nem por ele mesmo).
+  adminBanProfile: defineAction({
+    description:
+      "Admin: bans a profile manually — temporary (default 7 days) or permanent — with a reason. A banned profile cannot log in or perform actions until the ban expires or the Admin unbans it.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      profileId: z.number().int().positive(),
+      type: z.enum(["temporario", "permanente"]),
+      reason: z.string().trim().min(3).max(200),
+      days: z.number().int().min(1).max(365).optional(),
+    }),
+    response: z.object({ ok: z.literal(true), type: z.string(), bannedUntil: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; type: string; bannedUntil: number }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      if (args.profileId === args.callerProfileId) {
+        throw new Error("Você não pode banir a sua própria conta.");
+      }
+      if (await isOwnerProfile(ctx, args.profileId)) {
+        throw new Error("A conta do dono não pode ser banida.");
+      }
+      const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
+      const type: PunishmentType =
+        args.type === "permanente" ? "ban_permanente" : "ban_temporario";
+      const expiresAt =
+        type === "ban_temporario"
+          ? Date.now() + (args.days ?? 7) * 24 * 60 * 60 * 1000
+          : 0;
+      await applyPunishment(
+        ctx, target.id, type, `Ban manual: ${args.reason}`,
+        JSON.stringify({ acao: "adminBanProfile", tipo: args.type, dias: args.days ?? 7 }),
+        "admin", expiresAt,
+      );
+      await logSecurityEvent(
+        ctx, target.id, "ban_manual",
+        `Admin baniu o perfil ${target.id} (${target.name}): ${type === "ban_permanente" ? "permanente" : `temporário por ${args.days ?? 7} dias`} — ${args.reason}`,
+      );
+      ctx.invalidateQueries();
+      return { ok: true, type, bannedUntil: expiresAt };
+    },
+  }),
+
+  adminUnbanProfile: defineAction({
+    description:
+      "Admin: lifts a profile's ban (temporary or permanent). Strikes are reset; the ban history stays recorded, so a new infraction after an unban still counts as reoffending.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      profileId: z.number().int().positive(),
+      reason: z.string().trim().min(3).max(200).optional(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      const db = ctx.db<typeof schema>();
+      const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
+      await db
+        .update(schema.profiles)
+        .set({ bannedUntil: 0, bannedPermanent: 0, strikes: 0 })
+        .where(eq(schema.profiles.id, target.id));
+      await db
+        .update(schema.punishments)
+        .set({ active: 0 })
+        .where(
+          and(
+            eq(schema.punishments.profileId, target.id),
+            eq(schema.punishments.active, 1),
+          ),
+        );
+      await logSecurityEvent(
+        ctx, target.id, "desban_manual",
+        `Admin desbaniu o perfil ${target.id} (${target.name})${args.reason ? ` — ${args.reason}` : ""}.`,
+      );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminListPunishments: defineAction({
+    description:
+      "Admin: lists punishments (strikes and bans) — all of them, or one player's history when profileId is given — newest first, with the player's name and whether the ban is still active.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      profileId: z.number().int().positive().optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    }),
+    response: z.object({
+      total: z.number(),
+      punishments: z.array(
+        z.object({
+          id: z.number(),
+          profileId: z.number(),
+          profileName: z.string(),
+          type: z.string(),
+          reason: z.string(),
+          evidence: z.string(),
+          appliedBy: z.string(),
+          active: z.number(),
+          expiresAt: z.number(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
+      const db = ctx.db<typeof schema>();
+      const all = await db
+        .select()
+        .from(schema.punishments)
+        .orderBy(desc(schema.punishments.id));
+      const filtered = args.profileId
+        ? all.filter((r) => r.profileId === args.profileId)
+        : all;
+      const limit = args.limit ?? 60;
+      const rows = filtered.slice(0, limit);
+      const punishments = [];
+      for (const r of rows) {
+        const p = await db
+          .select()
+          .from(schema.profiles)
+          .where(eq(schema.profiles.id, r.profileId))
+          .limit(1);
+        punishments.push({
+          id: r.id,
+          profileId: r.profileId,
+          profileName: p[0]?.name ?? `Perfil ${r.profileId} (removido)`,
+          type: r.type,
+          reason: r.reason,
+          evidence: r.evidence,
+          appliedBy: r.appliedBy,
+          active: r.active,
+          expiresAt: r.expiresAt,
+          createdAt: r.createdAt.toISOString(),
+        });
+      }
+      return { total: filtered.length, punishments };
+    },
+  }),
+
   // ------------------------------------------------------------ supabase --
   // Versão 2.39: the owner's Supabase project is configured (URL +
   // publishable key in server/src/supabase.ts) and its Postgres schema is
@@ -5201,7 +6982,8 @@ export const Actions = {
   getSupabaseStatus: defineAction({
     description:
       "Admin: live Supabase integration status — project URL and publishable key, Auth/REST health checks against the owner's project, the active database mode (local until the hosting environment provides DATABASE_URL) and the prepared Postgres migration info.",
-    request: z.object({ callerProfileId: z.number().int().positive() }),
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128) }),
     response: z.object({
       mode: z.enum(["local", "supabase"]),
       supabaseUrl: z.string(),
@@ -5231,7 +7013,7 @@ export const Actions = {
       postgresTables: number;
       checkedAt: string;
     }> {
-      await requireAdmin(ctx, args.callerProfileId);
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken);
       const health = await checkSupabaseHealth();
       // Booleans only: whether the hosting environment carries the
       // variables — the connection string itself never leaves the host.

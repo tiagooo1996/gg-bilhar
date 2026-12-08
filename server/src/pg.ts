@@ -50,12 +50,12 @@
 //   candidatos falharem.
 //
 // Migrations: na subida, o servidor aplica supabase/migrations/
-// 0001–0004.sql na ordem, com UM cliente do pool. Os arquivos são
+// 0001–0009.sql na ordem, com UM cliente do pool. Os arquivos são
 // idempotentes (IF NOT EXISTS / ADD COLUMN IF NOT EXISTS), então
 // rodar de novo com o banco pronto não muda nada — é só uma rede de
 // segurança: se o dono já rodou a migration no SQL Editor do
 // Supabase, aqui não acontece nada; se não rodou, o servidor cria as
-// 21 tabelas sozinho na primeira subida. RLS é ativado pelos arquivos,
+// 25 tabelas sozinho na primeira subida. RLS é ativado pelos arquivos,
 // sem policies: o servidor conecta como dono das tabelas e não é
 // afetado pelo RLS.
 //
@@ -78,6 +78,12 @@ const PG_MIGRATION_FILES = [
   "0002_profile_login_email_senha.sql",
   "0003_purchase_orders_infinitepay.sql",
   "0004_app_reward.sql",
+  "0005_live_sessions.sql",
+  "0006_sessions.sql",
+  "0007_match_history_tournament.sql",
+  "0008_ad_window.sql",
+  "0009_punishments.sql",
+  "0010_equipped_balls.sql",
 ] as const;
 
 export interface PgConnection {
@@ -435,7 +441,7 @@ export async function createPgConnection(databaseUrl: string): Promise<PgConnect
   }
 }
 
-/** Aplica as migrations do Supabase (0001–0004) com um cliente do
+/** Aplica as migrations do Supabase (0001–0010) com um cliente do
  * pool. Idempotente: pode rodar toda vez que o servidor sobe. */
 export async function applyPgMigrations(pool: Pool, root: string): Promise<void> {
   const client = await pool.connect();
@@ -461,7 +467,8 @@ export async function countPgGameTables(pool: Pool): Promise<number> {
        'game_settings', 'pass_progress', 'purchase_orders',
        'matchmaking_queue', 'game_invites', 'security_events',
        'match_history', 'friends', 'season_stats', 'season_rewards',
-       'temp_items', 'roulette_state', 'tournaments', 'app_rewards')`,
+       'temp_items', 'roulette_state', 'tournaments', 'app_rewards',
+       'live_sessions', 'sessions', 'punishments', 'ad_ssv_receipts')`,
   );
   return Number(rows[0]?.count ?? 0);
 }

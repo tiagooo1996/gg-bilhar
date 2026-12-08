@@ -386,6 +386,66 @@ function buildPreviewShape(shape: CueShape, glow?: string): THREE.Group {
   return g;
 }
 
+/** Pré-visualização de um conjunto de bolas (categoria "bolas"): as 15
+ * bolas numeradas nas cores do conjunto, em triângulo como no rack,
+ * mais a bola branca. Render DOM (não WebGL): mostra cada número com
+ * nitidez e usa exatamente as cores que o engine usa na mesa. */
+export function BallSetDots({ item, size = 30 }: { item: ShopItem; size?: number }) {
+  const colors = item.ballColors ?? {};
+  const disc = item.ballDisc ?? "#f8f7f2";
+  const rows = [[1], [2, 3], [4, 5, 6], [7, 8, 9, 10], [11, 12, 13, 14, 15]];
+  const dot = (n: number) => {
+    const color = colors[n] ?? "#888";
+    const striped = n >= 9;
+    return (
+      <span
+        key={n}
+        className="inline-flex shrink-0 items-center justify-center rounded-full font-black"
+        style={{
+          width: size,
+          height: size,
+          fontSize: size * 0.5,
+          color: "#141419",
+          background: striped
+            ? `linear-gradient(180deg, #f8f7f2 20%, ${color} 20%, ${color} 80%, #f8f7f2 80%)`
+            : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%), ${color}`,
+          border: "1px solid rgba(0,0,0,0.5)",
+          boxShadow: "inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 1px 3px rgba(0,0,0,0.5)",
+        }}
+        role="img"
+        aria-label={`Bola ${n}`}
+      >
+        <span
+          className="flex items-center justify-center rounded-full"
+          style={{ width: size * 0.62, height: size * 0.62, background: disc, lineHeight: 1 }}
+        >
+          {n}
+        </span>
+      </span>
+    );
+  };
+  return (
+    <div className="flex w-full flex-col items-center justify-center gap-1.5 py-2" role="img" aria-label={`Conjunto de bolas ${item.name}`}>
+      <span
+        className="inline-flex shrink-0 items-center justify-center rounded-full"
+        style={{
+          width: size,
+          height: size,
+          background: "radial-gradient(circle at 32% 28%, #ffffff, #d8d8de 70%)",
+          border: "1px solid rgba(0,0,0,0.5)",
+          boxShadow: "inset -2px -3px 4px rgba(0,0,0,0.25), 0 1px 3px rgba(0,0,0,0.5)",
+        }}
+        aria-label="Bola branca"
+      />
+      {rows.map((row, i) => (
+        <div key={i} className="flex items-center justify-center gap-1.5">
+          {row.map(dot)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ItemPreview({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   // Versão 2.31: if WebGL cannot start (or the context is lost — the

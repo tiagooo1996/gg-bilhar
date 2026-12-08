@@ -9,7 +9,7 @@
 // call them; the module's own test-suite (tests/antixit.test.mjs in
 // the delivered module) pins the exact same semantics.
 
-export const ANTIXIT_VERSION = "2.0.0";
+export const ANTIXIT_VERSION = "2.1.0";
 
 export const LIMITS = Object.freeze({
   matchMinIntervalMs: 20_000,
@@ -43,6 +43,22 @@ export function validateMatchRequest(input: {
   }
   if (mode === "8ball" && ballsPotted > LIMITS.max8BallPotted) {
     reasons.push("bolas_impossiveis_8ball");
+  }
+  // GG Bilhar v2.47 (sistema de banimento): ballsPotted é SÓ o que o
+  // próprio jogador encaçapou (o motor só credita as bolas do grupo
+  // dele + a 8; a bola do adversário nunca entra na lista dele). No 8
+  // Ball o máximo de um jogador é 8 (7 do grupo + a 8); no 9 Ball, 9
+  // (1–9). Quem PERDE o 9 Ball nunca encaçapou a 9 — ela é a bola que
+  // decide — então derrota com 9 bolas é impossível; no 8 Ball a
+  // derrota com 8 continua possível (encaçar a 8 antes da hora).
+  if (mode === "8ball" && ballsPotted > 8) {
+    reasons.push("bolas_demais_8ball");
+  }
+  if (mode === "9ball" && won === false && ballsPotted > 8) {
+    reasons.push("bolas_demais_9ball_derrota");
+  }
+  if (mode === "9ball" && won === true && ballsPotted < 1) {
+    reasons.push("vitoria_9ball_sem_bolas");
   }
   if (
     difficulty !== "facil" &&

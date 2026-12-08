@@ -120,6 +120,48 @@
       "when": 1796683695794,
       "tag": "0017_app_reward",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796689766952,
+      "tag": "0018_live_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796690000000,
+      "tag": "0019_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796690000001,
+      "tag": "0020_match_history_tournament",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796690000002,
+      "tag": "0021_ad_window",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796690000003,
+      "tag": "0022_punishments",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1796690000004,
+      "tag": "0023_equipped_balls",
+      "breakpoints": true
     }
   ]
 }

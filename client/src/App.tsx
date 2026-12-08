@@ -89,6 +89,8 @@ RARITY_COLORS,
 RARITY_LABELS,
 applyCatalogSync,
 avatarByKey,
+ballSetColors,
+ballSetDisc,
 getShopItems,
 itemById,
 type CueStats,
@@ -99,8 +101,17 @@ import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImag
 import mesaHero from "./assets/mesa-preta-premium.webp";
 import logoImg from "./assets/logo-gg-bilhar.webp";
 import { AdminScreen } from "./Admin";
-import { PoolGame, type AbilityState, type Difficulty, type GameMode, type HudState, type MatchConfig } from "./game/engine";
-import { ItemPreview, ItemPreviewLazy } from "./game/ItemPreview";
+import {
+  PoolGame,
+  type AbilityState,
+  type Difficulty,
+  type GameMode,
+  type HudState,
+  type LiveEngineState,
+  type LiveShotSettled,
+  type MatchConfig,
+} from "./game/engine";
+import { BallSetDots, ItemPreview, ItemPreviewLazy } from "./game/ItemPreview";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -126,6 +137,7 @@ export function AvatarBadge({
   size = 44,
   frame = "transparent",
   photoUrl,
+  crown = false,
 }: {
   avatarKey: string;
   size?: number;
@@ -133,11 +145,15 @@ export function AvatarBadge({
   /** The player's own uploaded photo; when set it replaces the preset
    * avatar art everywhere the badge is shown. */
   photoUrl?: string;
+  /** Moldura com coroa (ex.: Moldura Dourada da Coroa): uma coroinha
+   * dourada sobre o anel, sem emoji — ícone Lucide. */
+  crown?: boolean;
 }) {
   const a = avatarByKey(avatarKey);
   const Icon = a.icon;
+  let badge: React.ReactNode;
   if (photoUrl) {
-    return (
+    badge = (
       <img
         src={photoUrl}
         alt="Foto de perfil do jogador"
@@ -151,12 +167,9 @@ export function AvatarBadge({
         }}
       />
     );
-  }
-  // image avatars (the Passe Dragon 7-star sphere): the owner's own
-  // artwork as the profile picture, round-cropped like a photo
-  const avatarImg = AVATAR_IMAGES[avatarKey];
-  if (avatarImg) {
-    return (
+  } else if (AVATAR_IMAGES[avatarKey]) {
+    const avatarImg = AVATAR_IMAGES[avatarKey]!;
+    badge = (
       <img
         src={avatarImg}
         alt={`Avatar ${a.label}`}
@@ -170,21 +183,36 @@ export function AvatarBadge({
         }}
       />
     );
+  } else {
+    badge = (
+      <div
+        className="flex shrink-0 items-center justify-center rounded-full text-white"
+        style={{
+          width: size,
+          height: size,
+          background: a.bg,
+          border: `2.5px solid ${frame}`,
+          boxShadow: "inset 0 -6px 12px rgba(0,0,0,0.35), inset 0 4px 8px rgba(255,255,255,0.18)",
+        }}
+        aria-label={`Avatar ${a.label}`}
+      >
+        <Icon size={Math.round(size * 0.58)} strokeWidth={2.2} aria-hidden />
+      </div>
+    );
   }
+  if (!crown) return badge;
+  // a coroa senta sobre o topo do anel, centralizada
   return (
-    <div
-      className="flex shrink-0 items-center justify-center rounded-full text-white"
-      style={{
-        width: size,
-        height: size,
-        background: a.bg,
-        border: `2.5px solid ${frame}`,
-        boxShadow: "inset 0 -6px 12px rgba(0,0,0,0.35), inset 0 4px 8px rgba(255,255,255,0.18)",
-      }}
-      aria-label={`Avatar ${a.label}`}
-    >
-      <Icon size={Math.round(size * 0.58)} strokeWidth={2.2} aria-hidden />
-    </div>
+    <span className="relative inline-flex shrink-0" style={{ paddingTop: Math.round(size * 0.16) }}>
+      {badge}
+      <Crown
+        size={Math.round(size * 0.42)}
+        className="absolute top-0 left-1/2 -translate-x-1/2 text-[#f5c542]"
+        fill="#f5c542"
+        strokeWidth={2}
+        aria-label="Moldura da Coroa"
+      />
+    </span>
   );
 }
 
@@ -222,8 +250,8 @@ async function processPhotoFile(
   }
 }
 
-function BallDot({ n, size = 18 }: { n: number; size?: number }) {
-  const color = BALL_COLORS[n] ?? "#888";
+function BallDot({ n, size = 18, colors = BALL_COLORS, disc = "#f8f7f2" }: { n: number; size?: number; colors?: Record<number, string>; disc?: string }) {
+  const color = colors[n] ?? "#888";
   const striped = n >= 9;
   return (
     <span
@@ -244,7 +272,7 @@ function BallDot({ n, size = 18 }: { n: number; size?: number }) {
     >
       <span
         className="flex items-center justify-center rounded-full"
-        style={{ width: size * 0.64, height: size * 0.64, background: "#f8f7f2", lineHeight: 1 }}
+        style={{ width: size * 0.64, height: size * 0.64, background: disc, lineHeight: 1 }}
       >
         {n}
       </span>
@@ -347,7 +375,7 @@ function Toast({ msg }: { msg: string | null }) {
 }
 
 // ------------------------------------------------------------------- splash --
-function Splash({ onEnter }: { onEnter: (id: number) => void }) {
+function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => void }) {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"menu" | "register" | "login">("menu");
   const [name, setName] = useState("");
@@ -365,7 +393,7 @@ function Splash({ onEnter }: { onEnter: (id: number) => void }) {
       api.createProfile({ name: name.trim(), email: regEmail.trim(), password: regPassword }),
     onSuccess: (r) => {
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
-      onEnter(r.profileId);
+      onEnter(r.profileId, r.sessionToken);
     },
     onError: (e) => setRegError(e instanceof Error ? e.message : "Erro ao cadastrar."),
   });
@@ -374,7 +402,7 @@ function Splash({ onEnter }: { onEnter: (id: number) => void }) {
     mutationFn: async () => api.loginProfile({ email: loginEmail.trim(), password: loginPassword }),
     onSuccess: (r) => {
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
-      onEnter(r.profileId);
+      onEnter(r.profileId, r.sessionToken);
     },
     onError: (e) => setLoginError(e instanceof Error ? e.message : "Erro ao entrar."),
   });
@@ -617,6 +645,35 @@ function Splash({ onEnter }: { onEnter: (id: number) => void }) {
 export interface LaunchInfo {
   config: MatchConfig;
   tournament?: { id: number; stage: "quarters" | "semis" | "final" };
+  /** Versão 2.45 (ao vivo): partida contra outro celular — o servidor
+   * é a fonte da verdade da mesa; sem isso, a partida é contra a IA. */
+  live?: { sessionId: number };
+}
+
+/** A sessão ao vivo do servidor, como o cliente a recebe. */
+type LiveSessionView = NonNullable<ApiResponse<typeof api, "getLiveSession">["session"]>;
+
+/** Traduz a sessão do servidor (seats por id de perfil: o menor id é
+ * o seat 0) para os seats do motor (o jogador local é sempre o 0). */
+function toEngineLiveState(session: LiveSessionView): LiveEngineState {
+  const me = session.mySeat as 0 | 1;
+  const other = (me === 0 ? 1 : 0) as 0 | 1;
+  const mapSeat = (seat: number | null): 0 | 1 | null => (seat === null ? null : seat === me ? 0 : 1);
+  return {
+    balls: session.balls.map((b) => ({ n: b.n, x: b.x, z: b.z, active: b.active })),
+    groups: [session.groups[me], session.groups[other]],
+    pottedBy: [
+      [...session.pottedBy[me]],
+      [...session.pottedBy[other]],
+    ],
+    turnSeat: (session.turnSeat === me ? 0 : 1) as 0 | 1,
+    ballInHandSeat: mapSeat(session.ballInHandSeat),
+    winnerSeat: mapSeat(session.winnerSeat),
+    winReason: session.winReason,
+    foulMessage: session.foulMessage,
+    message: session.message,
+    shotCount: session.shotCount,
+  };
 }
 
 /** Stat bars for a cue/skin: Precisão, Força, Efeito, Controle (+ Sorte
@@ -936,6 +993,10 @@ function GameScreen({
 }) {
   const { profile } = state;
   const cfg = launch.config;
+  // Versão 2.45 (ao vivo): a partida é contra outro celular — o
+  // servidor valida as tacadas e manda o estado da mesa; nada de IA
+  // nem de recordMatch local (o servidor já liquidou os dois lados)
+  const isLive = !!launch.live;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<PoolGame | null>(null);
@@ -1021,6 +1082,15 @@ function GameScreen({
   // when the equipped cue has no active ability to put there)
   const [zoomed, setZoomed] = useState(false);
   const recordedRef = useRef(false);
+  // Versão 2.45 (ao vivo): o último estado do servidor, a versão dele
+  // (para o baseVersion do submit), a última tacada do adversário já
+  // reproduzida e as travas de envio único
+  const liveVersionRef = useRef(0);
+  const liveSessionRef = useRef<LiveSessionView | null>(null);
+  const liveShotAtRef = useRef(0);
+  const liveReplayingRef = useRef(false);
+  const liveSubmittingRef = useRef(false);
+  const liveTimeoutSentRef = useRef(false);
   const [rewards, setRewards] = useState<ApiResponse<typeof api, "recordMatch"> | null>(null);
   const [finalWinner, setFinalWinner] = useState<0 | 1 | null>(null);
   const dragRef = useRef<{ lastX: number; lastY: number } | null>(null);
@@ -1048,20 +1118,111 @@ function GameScreen({
     onError: () => toast("Não foi possível salvar o resultado da partida."),
   });
 
-  const handleGameOver = (winner: 0 | 1, pottedByPlayer: number) => {
+  const handleGameOver = async (winner: 0 | 1, pottedByPlayer: number) => {
     setFinalWinner(winner);
+    if (isLive) {
+      // ao vivo, o servidor já liquidou os dois lados quando a
+      // partida terminou — as recompensas chegam pelo poll/submit
+      const s = liveSessionRef.current;
+      if (s?.myRewards) setRewards(s.myRewards);
+      return;
+    }
     if (recordedRef.current) return;
     recordedRef.current = true;
     if (cfg.opponent === "local") {
       // local pass-and-play: no coins/XP are paid to a single profile
       setRewards({ coinsEarned: 0, gemsEarned: 0, xpEarned: 0, newLevel: profile.level, leveledUp: false, unlocked: [] });
     } else {
-      recordMut.mutate({ won: winner === 0, potted: pottedByPlayer });
+      // GG AntiXit V2 (Versão 2.46): a partida é registrada ANTES de
+      // atualizar o torneio — updateTournament só coroa campeão com a
+      // final vencida já no histórico (recordMatch). Sem o await, a
+      // coroação chegava antes do registro e o campeão legítimo era
+      // recusado. Se o registro falhar, o torneio ainda é atualizado
+      // (o jogador vê o resultado) e o servidor recusa a coroação
+      // sem prova, com mensagem clara.
+      try {
+        await recordMut.mutateAsync({ won: winner === 0, potted: pottedByPlayer });
+      } catch {
+        // onError do mutation já mostra o aviso; segue para o torneio
+      }
     }
     if (launch.tournament) onTournamentResult(winner === 0);
   };
   const gameOverRef = useRef(handleGameOver);
   gameOverRef.current = handleGameOver;
+
+  // --- Versão 2.45 (ao vivo): envio da tacada local, replay da tacada
+  // do adversário, confirmação da bola na mão e saída da sessão
+  const handleLiveShotSettled = async (shot: LiveShotSettled) => {
+    if (!launch.live || liveSubmittingRef.current) return;
+    liveSubmittingRef.current = true;
+    try {
+      const { session } = await api.submitLiveShot({
+        profileId: profile.id,
+        sessionId: launch.live.sessionId,
+        baseVersion: liveVersionRef.current,
+        shot: shot.params,
+        result: { ...shot.result, balls: shot.balls },
+      });
+      liveVersionRef.current = session.version;
+      liveSessionRef.current = session;
+      engineRef.current?.applyLiveState(toEngineLiveState(session));
+      if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "A tacada não foi aceita pelo servidor.");
+      // ressincroniza com o estado do servidor (a tacada local é desfeita)
+      try {
+        const { session } = await api.getLiveSession({ profileId: profile.id });
+        if (session) {
+          liveVersionRef.current = session.version;
+          liveSessionRef.current = session;
+          engineRef.current?.applyLiveState(toEngineLiveState(session));
+        }
+      } catch {
+        // o poll continua tentando
+      }
+    } finally {
+      liveSubmittingRef.current = false;
+    }
+  };
+  const liveShotRef = useRef(handleLiveShotSettled);
+  liveShotRef.current = handleLiveShotSettled;
+
+  const handleLiveRemoteSettled = () => {
+    liveReplayingRef.current = false;
+    const session = liveSessionRef.current;
+    if (session) engineRef.current?.applyLiveState(toEngineLiveState(session));
+  };
+  const liveRemoteRef = useRef(handleLiveRemoteSettled);
+  liveRemoteRef.current = handleLiveRemoteSettled;
+
+  const confirmLivePlacement = async () => {
+    const eng = engineRef.current;
+    if (!eng || !launch.live) return;
+    const pos = eng.getPlacePos();
+    try {
+      const { session } = await api.confirmLivePlacement({
+        profileId: profile.id,
+        sessionId: launch.live.sessionId,
+        x: pos.x,
+        z: pos.z,
+      });
+      liveVersionRef.current = session.version;
+      liveSessionRef.current = session;
+      eng.applyLiveState(toEngineLiveState(session));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não deu para confirmar a posição.");
+    }
+  };
+
+  // sair da partida ao vivo avisa o servidor (o relógio de abandono
+  // começa a contar; voltar dentro do tempo retoma a partida)
+  const exitMatch = () => {
+    if (isLive && launch.live) {
+      void api.leaveLiveSession({ profileId: profile.id, sessionId: launch.live.sessionId }).catch(() => undefined);
+    }
+    onExit();
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1081,6 +1242,8 @@ function GameScreen({
         (winner, potted) => gameOverRef.current(winner, potted),
         (msg) => setEngineError(msg),
         () => setEngineReady(true),
+        (shot) => liveShotRef.current?.(shot),
+        () => liveRemoteRef.current?.(),
       );
     } catch (err) {
       // the constructor rethrows scene-build failures; without this catch the
@@ -1112,6 +1275,66 @@ function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
 
+  // Versão 2.45 (ao vivo): poll de 1s da sessão — o servidor é a
+  // fonte da verdade. Uma tacada nova do adversário (versão +1) é
+  // reproduzida no motor (remoteStrike) e só então o estado autoritativo
+  // entra; qualquer outro avanço (posicionamento, falta por tempo,
+  // abandono, fim) entra direto via applyLiveState. Pulo de versão
+  // maior que 1 (posicionamento + tacada entre dois polls) não tem
+  // replay — entra direto, sem animação, para nunca dessincronizar.
+  useEffect(() => {
+    if (!isLive || !engineReady) return;
+    let stopped = false;
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        const { session } = await api.getLiveSession({ profileId: profile.id });
+        if (stopped || !session) return;
+        liveSessionRef.current = session;
+        if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
+        // o relógio do turno vem do servidor (-1 = sem prazo, bola na mão)
+        if (session.turnProfileId === profile.id) {
+          const secs = session.turnSecondsLeft >= 0 ? session.turnSecondsLeft : 30;
+          timeLeftRef.current = secs;
+          setTimeLeft(secs);
+        }
+        if (session.version === liveVersionRef.current) return;
+        const jump = session.version - liveVersionRef.current;
+        const lastShot = session.lastShot;
+        if (
+          lastShot &&
+          lastShot.seat !== session.mySeat &&
+          lastShot.at > liveShotAtRef.current &&
+          jump === 1 &&
+          !liveReplayingRef.current &&
+          engineRef.current
+        ) {
+          liveShotAtRef.current = lastShot.at;
+          liveVersionRef.current = session.version;
+          liveReplayingRef.current = true;
+          engineRef.current.remoteStrike({
+            angle: lastShot.angle,
+            power: lastShot.power,
+            spinX: lastShot.spinX,
+            spinY: lastShot.spinY,
+            speedFactor: lastShot.speedFactor,
+          });
+          return;
+        }
+        liveVersionRef.current = session.version;
+        engineRef.current?.applyLiveState(toEngineLiveState(session));
+      } catch {
+        // o poll continua na próxima batida
+      }
+    };
+    tick();
+    const iv = setInterval(tick, 1000);
+    return () => {
+      stopped = true;
+      clearInterval(iv);
+    };
+  }, [isLive, engineReady, gameKey]);
+
   // turn timer (Versão 2.25: 30s per play — the owner set the number:
   // "tem q ser 30 segundo cada, se passa disso perde a vez"). Every
   // new aim starts a fresh 30 (the reset effect keys on turn + aiming,
@@ -1127,6 +1350,9 @@ function GameScreen({
   }, [hud?.turn, hud?.aiming, gameKey]);
   useEffect(() => {
     if (!hud?.aiming || hud.gameOver || paused || !myTurn) return;
+    // ao vivo o relógio é do servidor (o poll atualiza timeLeft e
+    // aplica a falta) — o motor local não passa o turno sozinho
+    if (isLive) return;
     const iv = setInterval(() => {
       timeLeftRef.current -= 1;
       if (timeLeftRef.current <= 0) {
@@ -1139,6 +1365,26 @@ function GameScreen({
     }, 1000);
     return () => clearInterval(iv);
   }, [hud?.aiming, hud?.gameOver, hud?.turn, paused, myTurn]);
+
+  // Versão 2.45 (ao vivo): quando o relógio do servidor zera na minha
+  // vez, avisa o servidor para aplicar a falta (o poll aplicaria de
+  // qualquer jeito na próxima batida — isso só adianta o relógio)
+  useEffect(() => {
+    if (!isLive || !launch.live || !myTurn || !hud?.aiming || hud.gameOver || paused) return;
+    if (timeLeft > 0 || liveTimeoutSentRef.current) return;
+    liveTimeoutSentRef.current = true;
+    void api
+      .liveTimeout({ profileId: profile.id, sessionId: launch.live.sessionId })
+      .then(({ session }) => {
+        liveVersionRef.current = session.version;
+        liveSessionRef.current = session;
+        engineRef.current?.applyLiveState(toEngineLiveState(session));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        liveTimeoutSentRef.current = false;
+      });
+  }, [isLive, myTurn, hud?.aiming, hud?.gameOver, paused, timeLeft]);
 
   // a fresh (re)match clears the quick-chat and camera zoom leftovers
   useEffect(() => {
@@ -1369,14 +1615,14 @@ function GameScreen({
           >
             {Array.from({ length: tray.slots }, (_, i) => {
               const n = tray.shown[i];
-              return n === undefined ? <EmptySlot key={i} size={ballSize} /> : <BallDot key={i} n={n} size={ballSize} />;
+              return n === undefined ? <EmptySlot key={i} size={ballSize} /> : <BallDot key={i} n={n} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />;
             })}
             {tray.showEight && (
               <span
                 className="inline-flex shrink-0 items-center justify-center rounded-full"
                 style={{ boxShadow: "0 0 0 2px var(--gold), 0 0 10px rgba(245,197,66,0.65)", borderRadius: "9999px" }}
               >
-                <BallDot n={8} size={ballSize} />
+                <BallDot n={8} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />
               </span>
             )}
           </div>
@@ -1410,7 +1656,7 @@ function GameScreen({
             border: "2px solid rgba(130,180,255,0.75)",
             boxShadow: "0 4px 12px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.35)",
           }}
-          onClick={onExit}
+          onClick={exitMatch}
         >
           <ArrowLeft size={22} strokeWidth={2.6} aria-hidden />
         </button>
@@ -1443,7 +1689,7 @@ function GameScreen({
               border: "1.5px solid rgba(110,170,255,0.6)",
               boxShadow: "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.25)",
             }}
-            onClick={onExit}
+            onClick={exitMatch}
           >
             <X size={20} strokeWidth={2.6} aria-hidden />
           </button>
@@ -1546,7 +1792,7 @@ function GameScreen({
               <div className="gg-panel max-w-sm p-5 text-center">
                 <p className="font-black text-red-400">Erro no motor 3D</p>
                 <p className="mt-2 text-sm text-[var(--dim)]">{engineError}</p>
-                <button type="button" className="gg-btn-primary mt-4 px-4 py-2" onClick={onExit}>
+                <button type="button" className="gg-btn-primary mt-4 px-4 py-2" onClick={exitMatch}>
                   Voltar ao lobby
                 </button>
               </div>
@@ -1737,7 +1983,13 @@ function GameScreen({
           <button
             type="button"
             className="gg-btn-gold gg-pop w-full px-5 py-2.5 text-sm"
-            onClick={() => engineRef.current?.confirmPlacement()}
+            onClick={() => {
+              if (isLive) {
+                void confirmLivePlacement();
+                return;
+              }
+              engineRef.current?.confirmPlacement();
+            }}
           >
             <Hand size={16} className="mr-1 inline" /> Confirmar posição
           </button>
@@ -1854,7 +2106,7 @@ function GameScreen({
                 <div className="flex flex-col items-center">
                   <button
                     type="button"
-                    onClick={onExit}
+                    onClick={exitMatch}
                     className="w-[68%] rounded-xl px-4 py-3 text-[20px] font-black text-white italic"
                     style={{
                       background: "linear-gradient(180deg, #fb4d6d, #e11d48 55%, #be123c)",
@@ -1930,22 +2182,24 @@ function GameScreen({
                   nos detalhes.
                 </p>
                 <div className="my-3.5 border-t border-white/25" aria-hidden />
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-[15px] font-black text-white"
-                  style={{
-                    background: "linear-gradient(180deg, #2ea3f2, #0b6bcb)",
-                    border: "1.5px solid rgba(147,197,253,0.85)",
-                    boxShadow: "0 4px 10px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.4)",
-                    textShadow: "0 1px 2px rgba(3,44,99,0.6)",
-                  }}
-                  onClick={() => {
-                    setPaused(false);
-                    setGameKey((k) => k + 1);
-                  }}
-                >
-                  <RotateCcw size={17} aria-hidden /> Reiniciar partida
-                </button>
+                {!isLive && (
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-[15px] font-black text-white"
+                    style={{
+                      background: "linear-gradient(180deg, #2ea3f2, #0b6bcb)",
+                      border: "1.5px solid rgba(147,197,253,0.85)",
+                      boxShadow: "0 4px 10px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.4)",
+                      textShadow: "0 1px 2px rgba(3,44,99,0.6)",
+                    }}
+                    onClick={() => {
+                      setPaused(false);
+                      setGameKey((k) => k + 1);
+                    }}
+                  >
+                    <RotateCcw size={17} aria-hidden /> Reiniciar partida
+                  </button>
+                )}
                 {equippedCueItem.stats && (
                   <div className="mt-3 rounded-xl p-3 text-left" style={{ background: "rgba(3,44,99,0.45)" }}>
                     <p className="text-xs font-black text-[var(--gold)]">{equippedCueItem.name}</p>
@@ -2025,10 +2279,10 @@ function GameScreen({
               <p className="mt-4 text-sm font-semibold text-[var(--dim)]">Salvando resultado…</p>
             )}
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <button type="button" className="gg-btn-ghost px-4 py-3" onClick={onExit}>
+              <button type="button" className="gg-btn-ghost px-4 py-3" onClick={exitMatch}>
                 {launch.tournament ? "Ver torneio" : "Lobby"}
               </button>
-              {!launch.tournament && (
+              {!launch.tournament && !isLive && (
                 <button
                   type="button"
                   className="gg-btn-primary px-4 py-3"
@@ -2074,6 +2328,8 @@ function buildMatchConfig(
     opponentName: opponent === "ai" ? (AI_NAMES[difficulty] ?? "IA") : "Jogador 2",
     feltColor: table.felt ?? "#1577d2",
     railColor: table.rail ?? "#3a2a1c",
+    ballColors: ballSetColors(profile.equippedBalls),
+    ballDisc: ballSetDisc(profile.equippedBalls),
     cueColors: cue.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
     cueGlow: cue.cueGlow,
     cueShape: cue.cueShape,
@@ -2155,10 +2411,14 @@ function Lobby({
 
   const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, profile.xpNext)) * 100));
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
+  const frameCrown = itemById(profile.equippedFrame).crown ?? false;
   const pendingMissions = state.missions.filter((m) => m.progress >= m.target && !m.claimed).length;
 
   // Big rendered ball used by the play cards: glossy sphere, white number
   // disc, soft floor shadow — the same ball language as the match plates.
+  // Colours come from the equipped ball set (gold set → gold ball).
+  const lobbyBallColors = ballSetColors(profile.equippedBalls);
+  const lobbyBallDisc = ballSetDisc(profile.equippedBalls);
   const bigBall = (ballN: number, size: number) => (
     <span
       className="flex shrink-0 items-center justify-center rounded-full font-black"
@@ -2170,15 +2430,15 @@ function Lobby({
         background:
           ballN === 8
             ? "radial-gradient(circle at 32% 26%, #5a5a66, #101014 62%)"
-            : `radial-gradient(circle at 32% 26%, rgba(255,255,255,0.75), rgba(255,255,255,0) 52%), ${BALL_COLORS[ballN]}`,
+            : `radial-gradient(circle at 32% 26%, rgba(255,255,255,0.75), rgba(255,255,255,0) 52%), ${lobbyBallColors[ballN]}`,
         border: "2px solid rgba(255,255,255,0.4)",
         boxShadow: "0 10px 22px rgba(0,0,0,0.55), inset -6px -10px 16px rgba(0,0,0,0.4), inset 4px 6px 10px rgba(255,255,255,0.25)",
       }}
       aria-hidden
     >
       <span
-        className="flex items-center justify-center rounded-full bg-[#f8f7f2]"
-        style={{ width: size * 0.52, height: size * 0.52 }}
+        className="flex items-center justify-center rounded-full"
+        style={{ width: size * 0.52, height: size * 0.52, background: lobbyBallDisc }}
       >
         {ballN}
       </span>
@@ -2216,7 +2476,7 @@ function Lobby({
           <Logo inline />
         </div>
         <div className="flex items-center gap-3">
-          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} photoUrl={profile.photoUrl} />
+          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} crown={frameCrown} photoUrl={profile.photoUrl} />
           <p className="min-w-0 flex-1 truncate text-lg leading-tight font-black">{profile.name}</p>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
@@ -2733,6 +2993,16 @@ function OnlineScreen({
     }
   }, [pollQ.data]);
 
+  // Versão 2.45 (ao vivo): com o par formado a sessão já existe — o
+  // heartbeat mantém a presença fresca enquanto o jogador decide
+  // entrar na partida (sem ele, 75s parado marcaria abandono)
+  useQuery({
+    queryKey: ["live-heartbeat", profile.id],
+    queryFn: () => api.getLiveSession({ profileId: profile.id }),
+    enabled: phase === "matched",
+    refetchInterval: phase === "matched" ? 5000 : false,
+  });
+
   // leaving the screen while in the queue cancels the search for real —
   // the server frees the partner (if any) back to waiting
   useEffect(() => {
@@ -2766,20 +3036,33 @@ function OnlineScreen({
     void api.leaveMatchmaking({ profileId: profile.id }).catch(() => undefined);
   };
 
-  const startAgainst = (opp: OnlineOpponent, m: GameMode) => {
+  const [liveStarting, setLiveStarting] = useState(false);
+  const startAgainst = async (opp: OnlineOpponent, m: GameMode) => {
     inQueueRef.current = false;
-    void api.leaveMatchmaking({ profileId: profile.id }).catch(() => undefined);
-    // the matched player's level also calibrates how strong the opponent
-    // plays: up to Nv. 8 plays like Fácil, up to 14 like Médio, above
-    // that like Difícil (the AI persona levels are 6 / 12 / 15)
-    const difficulty: Difficulty = opp.level <= 8 ? "facil" : opp.level <= 14 ? "medio" : "dificil";
-    const config = buildMatchConfig(profile, m, "ai", difficulty);
-    config.opponentName = opp.name;
-    config.online = true;
-    config.opponentAvatarKey = opp.avatar;
-    config.opponentPhotoUrl = opp.photoUrl || undefined;
-    config.opponentLevel = opp.level;
-    startMatch({ config });
+    // Versão 2.45 (ao vivo): a partida é contra o jogador de verdade —
+    // garante a sessão ao vivo do par (cria se o emparelhamento não
+    // criou) e entra nela. NÃO sai da fila aqui: leaveMatchmaking
+    // marcaria a saída na sessão e liberaria o parceiro.
+    setLiveStarting(true);
+    try {
+      const { session } = await api.ensureLiveSession({
+        profileId: profile.id,
+        opponentProfileId: opp.profileId,
+        mode: m,
+      });
+      const config = buildMatchConfig(profile, m, "ai", "medio");
+      config.opponentName = opp.name;
+      config.online = true;
+      config.opponentAvatarKey = opp.avatar;
+      config.opponentPhotoUrl = opp.photoUrl || undefined;
+      config.opponentLevel = opp.level;
+      config.live = true;
+      startMatch({ config, live: { sessionId: session.sessionId } });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível abrir a partida ao vivo.");
+    } finally {
+      setLiveStarting(false);
+    }
   };
 
   const play = () => {
@@ -2887,9 +3170,8 @@ function OnlineScreen({
           de diferença, sempre.
         </p>
         <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed font-semibold text-[var(--dim)]">
-          O pareamento é entre jogadores reais. A sincronização ao vivo entre aparelhos ainda está a
-          caminho: nesta versão, quem joga a partida é a IA do jogo, com o nome, a foto e o nível do
-          jogador encontrado.
+          O pareamento é entre jogadores reais e a partida é ao vivo: cada um joga no seu celular,
+          com as tacadas sincronizadas em tempo real.
         </p>
 
         {/* mode picker — locked while a search or a pair is in progress */}
@@ -2960,8 +3242,13 @@ function OnlineScreen({
               </span>
             </div>
             <div className="mt-3 flex justify-center gap-2">
-              <button type="button" className="gg-btn-gold inline-flex items-center gap-1.5 px-5 py-2.5 text-sm" onClick={play}>
-                <Play size={15} fill="currentColor" aria-hidden /> Jogar partida
+              <button
+                type="button"
+                className="gg-btn-gold inline-flex items-center gap-1.5 px-5 py-2.5 text-sm disabled:opacity-45"
+                onClick={play}
+                disabled={liveStarting}
+              >
+                <Play size={15} fill="currentColor" aria-hidden /> {liveStarting ? "Abrindo partida…" : "Jogar partida"}
               </button>
               <button type="button" className="gg-btn-ghost px-4 py-2.5 text-sm" onClick={cancelSearch}>
                 Cancelar
@@ -2982,8 +3269,8 @@ function OnlineScreen({
           <strong className="text-white">Convite de amigo não tem limite de nível.</strong>
         </p>
         <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed font-semibold text-[var(--dim)]">
-          Nesta versão, quem joga a partida é a IA do jogo com o nome, a foto e o nível do seu amigo — a
-          sincronização ao vivo entre aparelhos ainda está a caminho.
+          A partida é ao vivo: cada um joga no seu celular, com as tacadas sincronizadas em tempo
+          real.
         </p>
 
         {!invite && (
@@ -3086,8 +3373,9 @@ function OnlineScreen({
                 type="button"
                 className="gg-btn-gold inline-flex items-center gap-1.5 px-5 py-2.5 text-sm"
                 onClick={() => invite.guest && startAgainst(invite.guest, invite.mode ?? "8ball")}
+                disabled={liveStarting}
               >
-                <Play size={15} fill="currentColor" aria-hidden /> Jogar partida
+                <Play size={15} fill="currentColor" aria-hidden /> {liveStarting ? "Abrindo partida…" : "Jogar partida"}
               </button>
               <button type="button" className="gg-btn-ghost px-4 py-2.5 text-sm" onClick={() => setInvite(null)}>
                 Fechar
@@ -3395,7 +3683,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           ? profile.equippedEffect === item.id
           : item.category === "molduras"
             ? profile.equippedFrame === item.id
-            : profile.equippedCue === item.id;
+            : item.category === "bolas"
+              ? profile.equippedBalls === item.id
+              : profile.equippedCue === item.id;
 
   const buy = useMutation({
     mutationFn: async (item: ShopItem) => api.buyItem({ profileId: profile.id, itemId: item.id }),
@@ -3426,6 +3716,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     { id: "tacos", label: "Tacos" },
     { id: "peles", label: "Skins" },
     { id: "mesas", label: "Mesas" },
+    { id: "bolas", label: "Bolas" },
     { id: "avatares", label: "Avatares" },
     { id: "efeitos", label: "Efeitos" },
     { id: "molduras", label: "Molduras" },
@@ -3474,6 +3765,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       );
     }
     if (item.category === "mesas") return <ItemPreviewLazy item={item} height={140} />;
+    if (item.category === "bolas") {
+      return (
+        <div className="flex h-[140px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} size={26} />
+        </div>
+      );
+    }
     if (item.category === "efeitos") {
       return (
         <div className="flex h-[140px] items-center justify-center">
@@ -3490,7 +3788,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     }
     return (
       <div className="flex h-[140px] items-center justify-center">
-        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} photoUrl={profile.photoUrl} />
+        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
   };
@@ -3643,6 +3941,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </p>
         </div>
       )}
+      {selected && selected.category === "bolas" && (
+        <div className="gg-panel mt-3 p-3">
+          <p className="mb-1 text-center text-xs font-black tracking-wide text-[var(--dim)] uppercase">
+            Pré-visualização — {selected.name}
+          </p>
+          <BallSetDots item={selected} size={30} />
+        </div>
+      )}
       {selected && (selected.category === "tacos" || (selected.category === "peles" && !ITEM_IMAGES[selected.id]) || (selected.category === "mesas" && !ITEM_IMAGES[selected.id])) && (
         <div className="gg-panel mt-3 p-3">
           <p className="mb-1 text-center text-xs font-black tracking-wide text-[var(--dim)] uppercase">
@@ -3672,11 +3978,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                   ? "Skin de taco"
                   : selected.category === "mesas"
                     ? "Mesa"
-                    : selected.category === "avatares"
-                      ? "Avatar"
-                      : selected.category === "efeitos"
-                        ? "Efeito de tacada"
-                        : "Moldura"}
+                    : selected.category === "bolas"
+                      ? "Conjunto de bolas"
+                      : selected.category === "avatares"
+                        ? "Avatar"
+                        : selected.category === "efeitos"
+                          ? "Efeito de tacada"
+                          : "Moldura"}
             </span>
             {selected.rank && (
               <span
@@ -4067,8 +4375,19 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
 
+  // Versão 2.47 (C5): quando o anúncio começou a ser exibido — o
+  // watchAd do servidor recebe o tempo na tela e nega views com menos
+  // de 5 s. Medido aqui no aparelho (nativo ou intervalo de 5 s).
+  const adStartedAtRef = useRef(0);
+
   const watch = useMutation({
-    mutationFn: async () => api.watchAd({ profileId: profile.id }),
+    mutationFn: async () =>
+      api.watchAd({
+        profileId: profile.id,
+        watchedMs: adStartedAtRef.current
+          ? Math.max(0, Date.now() - adStartedAtRef.current)
+          : undefined,
+      }),
     onSuccess: (r) => {
       setAdOpen(false);
       toast(`Anúncio Premiado assistido! Visualizações: ${r.adViews} de 30`);
@@ -4086,6 +4405,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
   // visualização só é creditada pelo watchAd do servidor, depois
   // de assistir até o fim, nos três caminhos.
   const startAd = async () => {
+    adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
       const okAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : false;
@@ -4895,7 +5215,9 @@ function RechargeScreen({
           ? profile.equippedEffect === item.id
           : item.category === "molduras"
             ? profile.equippedFrame === item.id
-            : profile.equippedCue === item.id;
+            : item.category === "bolas"
+              ? profile.equippedBalls === item.id
+              : profile.equippedCue === item.id;
 
   // ------------------------------------------- recarga com dinheiro real --
   // BRL-priced packs, ready for the payment provider: buying creates an
@@ -5048,9 +5370,16 @@ function RechargeScreen({
         </div>
       );
     }
+    if (item.category === "bolas") {
+      return (
+        <div className="flex h-[110px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} size={20} />
+        </div>
+      );
+    }
     return (
       <div className="flex h-[110px] items-center justify-center">
-        <AvatarBadge avatarKey={profile.avatar} size={72} frame={item.frameCss ?? "transparent"} photoUrl={profile.photoUrl} />
+        <AvatarBadge avatarKey={profile.avatar} size={72} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
   };
@@ -5703,6 +6032,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, profile.xpNext)) * 100));
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
+  const frameCrown = itemById(profile.equippedFrame).crown ?? false;
 
   const uploadPhoto = useMutation({
     mutationFn: async (file: File) => {
@@ -5746,7 +6076,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title="Meu Perfil" onBack={back} />
       <div className="gg-panel mt-4 flex flex-col items-center p-5">
-        <AvatarBadge avatarKey={profile.avatar} size={92} frame={frameCss} photoUrl={profile.photoUrl} />
+        <AvatarBadge avatarKey={profile.avatar} size={92} frame={frameCss} crown={frameCrown} photoUrl={profile.photoUrl} />
         {/* your own photo: pick from the gallery or take one with the
             camera — it replaces the preset avatar in the profile, the
             lobby header and the match plates */}
@@ -5944,6 +6274,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         {[
           ["Taco", profile.equippedCue],
           ["Mesa", profile.equippedTable],
+          ["Bolas", profile.equippedBalls],
           ["Efeito de tacada", profile.equippedEffect],
           ["Moldura", profile.equippedFrame],
         ].map(([label, id]) => (
@@ -6543,6 +6874,8 @@ function TournamentsScreen({
         opponentName,
         feltColor: table.felt ?? "#1577d2",
         railColor: table.rail ?? "#3a2a1c",
+        ballColors: ballSetColors(profile.equippedBalls),
+        ballDisc: ballSetDisc(profile.equippedBalls),
         cueColors: cue.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
         cueGlow: cue.cueGlow,
         cueShape: cue.cueShape,
@@ -6679,7 +7012,15 @@ export function App() {
 
   const stateQ = useQuery({
     queryKey: ["state", profileId],
-    queryFn: () => api.getState({ profileId: profileId! }),
+    queryFn: () =>
+      api.getState({
+        profileId: profileId!,
+        // Versão 2.47 (A13): o cliente se identifica — o servidor nega
+        // leitura de OUTRO perfil sem sessão válida do dono. Sem token
+        // (perfil legado), a leitura continua liberada.
+        callerProfileId: profileId!,
+        sessionToken: localStorage.getItem("gg-session") ?? undefined,
+      }),
     enabled: profileId != null,
   });
 
@@ -6737,7 +7078,13 @@ export function App() {
     if (!isNativeApp()) return;
     appRewardTriedRef.current = true;
     void api
-      .claimAppReward({ profileId, deviceId: getDeviceId() })
+      .claimAppReward({
+        profileId,
+        deviceId: getDeviceId(),
+        // Versão 2.47 (A10c): o bônus exige sessão válida quando o
+        // cliente tem uma — o deviceId sozinho pode ser inventado.
+        sessionToken: localStorage.getItem("gg-session") ?? undefined,
+      })
       .then((r) => {
         if (r.credited) {
           toast("Você ganhou 30 diamantes por jogar no app!");
@@ -6750,13 +7097,17 @@ export function App() {
       });
   }, [profileId, queryClient]);
 
-  const enterProfile = (id: number) => {
+  const enterProfile = (id: number, sessionToken?: string) => {
     localStorage.setItem("gg-profile", String(id));
+    // Sessão de login (Versão 2.46): o token prova que este aparelho
+    // entrou com a senha do dono — as ações de Admin exigem ele.
+    if (sessionToken) localStorage.setItem("gg-session", sessionToken);
     setProfileId(id);
     setScreen("lobby");
   };
   const switchProfile = () => {
     localStorage.removeItem("gg-profile");
+    localStorage.removeItem("gg-session");
     setProfileId(null);
     setLaunch(null);
     setScreen("lobby");

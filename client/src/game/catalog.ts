@@ -140,7 +140,10 @@ export type CueDesign =
   | "arcane-art"
   | "ocean-art"
   | "diamond-art"
-  | "ice-eternal";
+  | "ice-eternal"
+  // Novos tacos (lote 2026-12-08): aurora boreal e eclipse dourado
+  | "aurora-art"
+  | "eclipse-art";
 
 /** The 12 elemental skins share the generic glow-effect pipeline in the
  * engine (trail, strike burst, contact sparks and pocket explosion all in
@@ -171,7 +174,7 @@ export const ELEMENTAL_SHAPES: CueShape[] = [
 export interface ShopItem {
   id: string;
   name: string;
-  category: "tacos" | "mesas" | "avatares" | "efeitos" | "molduras" | "peles";
+  category: "tacos" | "mesas" | "avatares" | "efeitos" | "molduras" | "peles" | "bolas";
   rarity: Rarity;
   price: number;
   blurb: string;
@@ -200,6 +203,14 @@ export interface ShopItem {
   avatarKey?: string;
   fxColor?: string;
   frameCss?: string;
+  // moldura com coroa (ex.: Moldura Dourada da Coroa): o AvatarBadge
+  // desenha uma coroinha dourada sobre o anel quando equipada
+  crown?: boolean;
+  // conjuntos de bolas (categoria "bolas"): mapa de cores 1–15 usado
+  // pelo engine e pelos pratos/placas; ballDisc é a cor do disco do
+  // número (branco no clássico/neon, dourado no conjunto dourado)
+  ballColors?: Record<number, string>;
+  ballDisc?: string;
   // Passe Dragon display models: the owner's medal / gem-frame GLBs,
   // shown as a real 3D still in the item preview (see models.ts)
   modelKey?: "saiyanicon" | "gemframe";
@@ -245,11 +256,28 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "cue-red", name: "Taco Vermelho Chamas", category: "tacos", rarity: "epico", price: 5000, blurb: "Corpo negro com chamas vermelhas vivas pintadas de ponta a ponta.", cueColors: { shaft: "#171114", wrap: "#0d0a0c", tip: "#3b82f6" }, cueGlow: "#ef4444", cueDesign: "red-flames",
     stats: { precisao: 76, forca: 93, efeito: 84, controle: 74 },
     ability: { kind: "chama-tripla", name: "Chama Vermelha", desc: "Próxima tacada com efeito triplo e rastro de chamas vermelhas.", uses: 2, cooldownSec: 15, spinMult: 3, color: "#ef4444" } },
+  // Lote 2026-12-08: dois tacos novos desenhados fora do jogo
+  { id: "cue-aurora", name: "Taco Aurora Boreal", category: "tacos", rarity: "epico", price: 6500, blurb: "Verde-azulado e violeta como o céu do norte, com ondas de aurora brilhando ao longo do taco.", cueColors: { shaft: "#0f766e", wrap: "#1e1b4b", tip: "#e0f2fe" }, cueGlow: "#2dd4bf", cueDesign: "aurora-art",
+    stats: { precisao: 90, forca: 84, efeito: 90, controle: 88 },
+    ability: { kind: "mira-neon", name: "Aurora da Mira", desc: "Mostra a trajetória completa da tacada por 9 segundos, sob a luz da aurora.", uses: 2, cooldownSec: 18, durationSec: 9, color: "#2dd4bf" } },
+  { id: "cue-eclipse", name: "Taco Eclipse Dourado", category: "tacos", rarity: "lendario", price: 900, currency: "gems", blurb: "Preto profundo com filigranas de ouro e a lua do eclipse brilhando na ponta.", cueColors: { shaft: "#171114", wrap: "#0d0a0c", tip: "#f5c542" }, cueGlow: "#f5c542", cueDesign: "eclipse-art",
+    stats: { precisao: 93, forca: 94, efeito: 88, controle: 92 },
+    ability: { kind: "tacada-ouro", name: "Eclipse de Ouro", desc: "+35% de força na próxima tacada, sem perder precisão.", uses: 1, cooldownSec: 20, powerMult: 1.35, color: "#f5c542" } },
   // mesas
   { id: "table-blue", name: "Mesa Azul (Padrão)", category: "mesas", rarity: "comum", price: 0, blurb: "Feltro azul royal e trilhos de madeira polida: a mesa clássica dos salões.", felt: "#1577d2", rail: "#6b4423" },
   { id: "table-green", name: "Mesa Verde Clássica", category: "mesas", rarity: "raro", price: 1500, blurb: "O verde tradicional dos salões de sinuca.", felt: "#0e7a3d", rail: "#6b4423" },
   { id: "table-black", name: "Mesa Preta Premium", category: "mesas", rarity: "epico", price: 4500, blurb: "Feltro preto premium com coroa dourada no centro.", felt: "#15151c", rail: "#2a2a33" },
   { id: "table-neon", name: "Mesa Roxo Neon", category: "mesas", rarity: "epico", price: 5000, blurb: "Feltro violeta profundo com bordas escuras.", felt: "#4c1d95", rail: "#1e1033" },
+  // Lote 2026-12-08: mesas desenhadas fora do jogo. A Neon Roxa é
+  // DIFERENTE da "Mesa Roxo Neon" que já existia (felt neon vivo +
+  // trilhos dourados, em vez de violeta profundo + bordas escuras).
+  { id: "table-neon-roxa", name: "Mesa Neon Roxa", category: "mesas", rarity: "epico", price: 5500, blurb: "Feltro roxo neon vivo com trilhos dourados brilhando em volta da mesa.", felt: "#7c3aed", rail: "#c9a227" },
+  { id: "table-madeira-clara", name: "Mesa Madeira Clara", category: "mesas", rarity: "raro", price: 1800, blurb: "Feltro verde clássico com trilhos de carvalho claro.", felt: "#0e7a3d", rail: "#c89b62" },
+  // Conjuntos de bolas (categoria nova "bolas", lote 2026-12-08). O
+  // clássico é o conjunto inicial de todo jogador (preço 0).
+  { id: "balls-classic", name: "Bolas Clássicas", category: "bolas", rarity: "comum", price: 0, blurb: "O conjunto clássico de sempre: cores tradicionais, números bem legíveis.", ballColors: { 1: "#f6c90e", 2: "#1d4ed8", 3: "#dc2626", 4: "#7c3aed", 5: "#f97316", 6: "#16a34a", 7: "#991b1b", 8: "#111114", 9: "#f6c90e", 10: "#1d4ed8", 11: "#dc2626", 12: "#7c3aed", 13: "#f97316", 14: "#16a34a", 15: "#991b1b" } },
+  { id: "balls-neon", name: "Bolas Neon", category: "bolas", rarity: "epico", price: 2600, blurb: "As 15 bolas em cores neon vivas que brilham na mesa escura.", ballColors: { 1: "#ffe600", 2: "#00c2ff", 3: "#ff2d55", 4: "#b967ff", 5: "#ff7a00", 6: "#00ff85", 7: "#ff0055", 8: "#0a0a0f", 9: "#ffe600", 10: "#00c2ff", 11: "#ff2d55", 12: "#b967ff", 13: "#ff7a00", 14: "#00ff85", 15: "#ff0055" } },
+  { id: "balls-douradas", name: "Bolas Douradas", category: "bolas", rarity: "lendario", price: 600, currency: "gems", blurb: "Conjunto premium dourado e preto: lisas douradas, 8 preta e listradas pretas com disco dourado.", ballColors: { 1: "#f5c542", 2: "#f5c542", 3: "#f5c542", 4: "#f5c542", 5: "#f5c542", 6: "#f5c542", 7: "#f5c542", 8: "#111114", 9: "#111114", 10: "#111114", 11: "#111114", 12: "#111114", 13: "#111114", 14: "#111114", 15: "#111114" }, ballDisc: "#f5c542" },
   // avatares
   { id: "avatar-astro", name: "Avatar Astronauta", category: "avatares", rarity: "comum", price: 0, blurb: "Pronto para decolar na mesa.", avatarKey: "astro" },
   { id: "avatar-fox", name: "Avatar Raposa", category: "avatares", rarity: "raro", price: 700, blurb: "Esperto e rápido no contra-ataque.", avatarKey: "fox" },
@@ -268,6 +296,9 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "frame-neon", name: "Moldura Neon", category: "molduras", rarity: "raro", price: 1300, blurb: "Anel roxo neon em volta do avatar.", frameCss: "#a855f7" },
   { id: "frame-gold", name: "Moldura Dourada", category: "molduras", rarity: "epico", price: 1500, blurb: "Anel de ouro metálico.", frameCss: "#f5c542" },
   { id: "frame-diamond", name: "Moldura Diamante", category: "molduras", rarity: "lendario", price: 8000, blurb: "Brilho de diamante para poucos.", frameCss: "#a5f3fc" },
+  // Lote 2026-12-08: a moldura desenhada tem COROA — é um item novo,
+  // distinto da "Moldura Dourada" simples que já existia (frame-gold).
+  { id: "frame-coroa-dourada", name: "Moldura Dourada da Coroa", category: "molduras", rarity: "lendario", price: 500, currency: "gems", blurb: "Anel de ouro metálico com uma coroa dourada no topo do avatar.", frameCss: "#f5c542", crown: true },
   // Skins — cue skins in the style of the reference prints: ranked,
   // some priced in gems, one event-exclusive and one ad-track final reward.
   // They equip into the cue slot; in the 3D match the cue takes their colors.
@@ -610,3 +641,14 @@ export const BALL_COLORS: Record<number, string> = {
   14: "#16a34a",
   15: "#991b1b",
 };
+
+/** Cores e disco do número do conjunto de bolas equipado — o engine, os
+ * pratos da partida e a pré-visualização da loja leem daqui, nunca do
+ * BALL_COLORS fixo. Item desconhecido cai no clássico. */
+export function ballSetColors(itemId: string | undefined | null): Record<number, string> {
+  return itemById(itemId ?? "balls-classic").ballColors ?? BALL_COLORS;
+}
+
+export function ballSetDisc(itemId: string | undefined | null): string {
+  return itemById(itemId ?? "balls-classic").ballDisc ?? "#f8f7f2";
+}

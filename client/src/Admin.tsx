@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   Clapperboard,
   Coins,
+  Crown,
   Database,
   Gem,
   Gift,
@@ -48,7 +49,7 @@ import {
   type ShopItem,
   type SkinRank,
 } from "./game/catalog";
-import { ItemPreview } from "./game/ItemPreview";
+import { BallSetDots, ItemPreview } from "./game/ItemPreview";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -57,6 +58,18 @@ type CatalogSync = ApiResponse<typeof api, "getCatalogSync">;
 type SupabaseStatus = ApiResponse<typeof api, "getSupabaseStatus">;
 
 const fmt = (n: number) => n.toLocaleString("pt-BR");
+
+// Sessão de login (Versão 2.46): o token guardado no login prova que
+// quem chama é o dono — o id do perfil sozinho não basta mais, porque
+// qualquer um pode adivinhar um id. Todas as chamadas de Admin passam
+// por aqui.
+function adminAuth(callerId: number) {
+  return {
+    callerProfileId: callerId,
+    sessionToken: localStorage.getItem("gg-session") ?? "",
+  };
+}
+
 const intOf = (s: string) => {
   const n = Number.parseInt(s, 10);
   return Number.isFinite(n) ? n : 0;
@@ -176,7 +189,13 @@ function ProfileEditor({
 
   const stateQ = useQuery({
     queryKey: ["state", profile.id],
-    queryFn: () => api.getState({ profileId: profile.id }),
+    queryFn: () =>
+      api.getState({
+        profileId: profile.id,
+        // Versão 2.47 (A13): o cliente se identifica — ver App.tsx.
+        callerProfileId: profile.id,
+        sessionToken: localStorage.getItem("gg-session") ?? undefined,
+      }),
   });
   const owned = new Set(stateQ.data?.ownedItems ?? []);
   const grantable = getShopItems().filter((i) => !owned.has(i.id));
@@ -190,7 +209,7 @@ function ProfileEditor({
 
   const setWallet = useMutation({
     mutationFn: async () =>
-      api.adminSetWallet({ callerProfileId: callerId, profileId: profile.id, coins: intOf(coinsSet), gems: intOf(gemsSet) }),
+      api.adminSetWallet({ ...adminAuth(callerId), profileId: profile.id, coins: intOf(coinsSet), gems: intOf(gemsSet) }),
     onSuccess: (r) => {
       toast(`Saldo de ${profile.name} definido: ${fmt(r.coins)} moedas e ${fmt(r.gems)} gemas.`);
       refresh();
@@ -200,7 +219,7 @@ function ProfileEditor({
   const adjust = useMutation({
     mutationFn: async (sign: 1 | -1) =>
       api.adminAdjustWallet({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         profileId: profile.id,
         coinsDelta: sign * Math.abs(intOf(adjCoins)),
         gemsDelta: sign * Math.abs(intOf(adjGems)),
@@ -214,7 +233,7 @@ function ProfileEditor({
   const updateProfile = useMutation({
     mutationFn: async () =>
       api.adminUpdateProfile({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         profileId: profile.id,
         name: name.trim(),
         level: intOf(level),
@@ -231,7 +250,7 @@ function ProfileEditor({
     onError: fail,
   });
   const grant = useMutation({
-    mutationFn: async (itemId: string) => api.adminGrantItem({ callerProfileId: callerId, profileId: profile.id, itemId }),
+    mutationFn: async (itemId: string) => api.adminGrantItem({ ...adminAuth(callerId), profileId: profile.id, itemId }),
     onSuccess: (_r, itemId) => {
       toast(`Item entregue para ${profile.name}.`);
       setGrantId("");
@@ -241,7 +260,7 @@ function ProfileEditor({
     onError: fail,
   });
   const revoke = useMutation({
-    mutationFn: async (itemId: string) => api.adminRevokeItem({ callerProfileId: callerId, profileId: profile.id, itemId }),
+    mutationFn: async (itemId: string) => api.adminRevokeItem({ ...adminAuth(callerId), profileId: profile.id, itemId }),
     onSuccess: () => {
       toast("Item removido do inventário.");
       refresh();
@@ -249,7 +268,7 @@ function ProfileEditor({
     onError: fail,
   });
   const reset = useMutation({
-    mutationFn: async () => api.adminResetProfile({ callerProfileId: callerId, profileId: profile.id }),
+    mutationFn: async () => api.adminResetProfile({ ...adminAuth(callerId), profileId: profile.id }),
     onSuccess: () => {
       toast(`${profile.name} foi reiniciado do zero.`);
       setConfirmReset(false);
@@ -258,7 +277,7 @@ function ProfileEditor({
     onError: fail,
   });
   const del = useMutation({
-    mutationFn: async () => api.adminDeleteProfile({ callerProfileId: callerId, profileId: profile.id }),
+    mutationFn: async () => api.adminDeleteProfile({ ...adminAuth(callerId), profileId: profile.id }),
     onSuccess: () => {
       toast(`Perfil ${profile.name} excluído.`);
       refresh();
@@ -318,7 +337,7 @@ function ProfileEditor({
             type="button"
             className="gg-btn-ghost px-2.5 py-1.5 text-xs"
             onClick={() =>
-              void api.adminAdjustWallet({ callerProfileId: callerId, profileId: profile.id, coinsDelta: v, gemsDelta: 0 })
+              void api.adminAdjustWallet({ ...adminAuth(callerId), profileId: profile.id, coinsDelta: v, gemsDelta: 0 })
                 .then(() => {
                   toast(`+${fmt(v)} moedas para ${profile.name}.`);
                   refresh();
@@ -335,7 +354,7 @@ function ProfileEditor({
             type="button"
             className="gg-btn-ghost px-2.5 py-1.5 text-xs"
             onClick={() =>
-              void api.adminAdjustWallet({ callerProfileId: callerId, profileId: profile.id, coinsDelta: 0, gemsDelta: v })
+              void api.adminAdjustWallet({ ...adminAuth(callerId), profileId: profile.id, coinsDelta: 0, gemsDelta: v })
                 .then(() => {
                   toast(`+${fmt(v)} gemas para ${profile.name}.`);
                   refresh();
@@ -516,6 +535,7 @@ const CATEGORY_LABELS: Record<ShopItem["category"], string> = {
   tacos: "Tacos",
   peles: "Skins",
   mesas: "Mesas",
+  bolas: "Bolas",
   avatares: "Avatares",
   efeitos: "Efeitos",
   molduras: "Molduras",
@@ -560,9 +580,10 @@ function ItemEditor({
         if (item.eventOnly) payload.eventOnly = true;
         if (item.rewardOnly) payload.rewardOnly = true;
       }
-      if (isCue || item.category === "tacos") {
-        if (item.currency) payload.currency = "gems";
-      }
+      // A moeda valia só para tacos/peles — editar um item em gemas de
+      // outra categoria (ex.: Mesa Diamante, Bolas Douradas) virava o
+      // preço para moedas sem avisar. Agora vale para todas.
+      if (item.currency) payload.currency = "gems";
       if (isCue) {
         payload.cueColors = item.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" };
         if (item.cueGlow) payload.cueGlow = item.cueGlow;
@@ -575,13 +596,18 @@ function ItemEditor({
         payload.felt = item.felt ?? "#1577d2";
         payload.rail = item.rail ?? "#3a2a1c";
       }
+      if (item.category === "bolas") {
+        payload.ballColors = item.ballColors ?? {};
+        if (item.ballDisc) payload.ballDisc = item.ballDisc;
+      }
       if (item.category === "avatares") payload.avatarKey = item.avatarKey ?? "astro";
       if (item.category === "efeitos") payload.fxColor = item.fxColor ?? "";
       if (item.category === "molduras") {
         payload.frameCss = item.frameCss ?? "transparent";
+        if (item.crown) payload.crown = true;
         if (item.modelKey) payload.modelKey = item.modelKey;
       }
-      return api.adminUpsertItem({ callerProfileId: callerId, item: payload });
+      return api.adminUpsertItem({ ...adminAuth(callerId), item: payload });
     },
     onSuccess: () => {
       toast(`"${item.name}" salvo — já está valendo na loja e nas partidas.`);
@@ -592,7 +618,7 @@ function ItemEditor({
   });
 
   const remove = useMutation({
-    mutationFn: async () => api.adminRemoveItem({ callerProfileId: callerId, itemId: item.id }),
+    mutationFn: async () => api.adminRemoveItem({ ...adminAuth(callerId), itemId: item.id }),
     onSuccess: () => {
       toast(`"${item.name}" saiu da loja. Quem já tinha, mantém no inventário.`);
       refresh();
@@ -641,8 +667,14 @@ function ItemEditor({
           )}
         </div>
       )}
+      {item.category === "bolas" && (
+        <div className="mt-3 flex justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} size={26} />
+        </div>
+      )}
       {item.category === "molduras" && (
-        <div className="mt-3 flex justify-center">
+        <div className="mt-3 flex flex-col items-center justify-center">
+          {item.crown && <Crown size={26} className="text-[#f5c542]" fill="#f5c542" aria-label="Moldura com coroa" />}
           <AvatarMini avatarKey="astro" size={76} />
         </div>
       )}
@@ -676,6 +708,9 @@ function ItemEditor({
                   if (category === "mesas" && !item.felt) {
                     patch.felt = "#1577d2";
                     patch.rail = "#3a2a1c";
+                  }
+                  if (category === "bolas" && !item.ballColors) {
+                    patch.ballColors = { 1: "#f6c90e", 2: "#1d4ed8", 3: "#dc2626", 4: "#7c3aed", 5: "#f97316", 6: "#16a34a", 7: "#991b1b", 8: "#111114", 9: "#f6c90e", 10: "#1d4ed8", 11: "#dc2626", 12: "#7c3aed", 13: "#f97316", 14: "#16a34a", 15: "#991b1b" };
                   }
                   if (category === "avatares" && !item.avatarKey) patch.avatarKey = "astro";
                   set(patch);
@@ -890,6 +925,10 @@ function ItemEditor({
       {item.category === "molduras" && (
         <div className="mt-4 space-y-3">
           <ColorField label="Cor do anel da moldura" value={item.frameCss ?? "transparent"} onChange={(v) => set({ frameCss: v })} />
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" checked={item.crown ?? false} onChange={(e) => set({ crown: e.target.checked })} aria-label="Moldura com coroa" />
+            <Crown size={16} className="text-[#f5c542]" aria-hidden /> Coroa dourada sobre o anel
+          </label>
           <label className="block">
             <span className={labelCls}>Modelo 3D da prévia</span>
             <select
@@ -934,7 +973,7 @@ function ItemsTab({ toast, catalog, callerId }: { toast: (m: string) => void; ca
   const overrideIds = new Set((catalog?.overrides ?? []).map((i) => i.id));
 
   const restore = useMutation({
-    mutationFn: async (item: ShopItem) => api.adminUpsertItem({ callerProfileId: callerId, item }),
+    mutationFn: async (item: ShopItem) => api.adminUpsertItem({ ...adminAuth(callerId), item }),
     onSuccess: (_r, item) => {
       toast(`"${item.name}" voltou para a loja.`);
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
@@ -960,7 +999,7 @@ function ItemsTab({ toast, catalog, callerId }: { toast: (m: string) => void; ca
         <Plus size={16} aria-hidden /> Criar item novo
       </button>
       <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Categorias de itens">
-        {(["todos", "tacos", "peles", "mesas", "avatares", "efeitos", "molduras"] as const).map((c) => (
+        {(["todos", "tacos", "peles", "mesas", "bolas", "avatares", "efeitos", "molduras"] as const).map((c) => (
           <button
             key={c}
             type="button"
@@ -1074,13 +1113,13 @@ type PassRewardData = PassConfigData["tiers"][number]["free"];
  * read the saved configuration, never a hardcoded copy. */
 function PassEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
   const [draft, setDraft] = useState<PassConfigData | null>(null);
   const config = draft ?? settingsQ.data?.passConfig ?? null;
   const items = getShopItems();
 
   const save = useMutation({
-    mutationFn: async () => api.adminUpdatePassConfig({ callerProfileId: callerId, config: config! }),
+    mutationFn: async () => api.adminUpdatePassConfig({ ...adminAuth(callerId), config: config! }),
     onSuccess: () => {
       toast("Passe salvo — nome, banner e recompensas já estão valendo.");
       setDraft(null);
@@ -1238,7 +1277,7 @@ function PassEditor({ toast, callerId }: { toast: (m: string) => void; callerId:
  * below keep working as the fallback. */
 function InfinitePayPanel({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const statusQ = useQuery({ queryKey: ["infinitepay-status"], queryFn: () => api.getInfinitePayStatus({ callerProfileId: callerId }) });
+  const statusQ = useQuery({ queryKey: ["infinitepay-status"], queryFn: () => api.getInfinitePayStatus({ ...adminAuth(callerId) }) });
   const [handle, setHandle] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
   const [redirectUrl, setRedirectUrl] = useState<string | null>(null);
@@ -1247,7 +1286,7 @@ function InfinitePayPanel({ toast, callerId }: { toast: (m: string) => void; cal
   const save = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         infinitePayHandle: (handle ?? data?.handle ?? "tiago-guilherme-467").trim(),
         infinitePayWebhookUrl: (webhookUrl ?? data?.webhookUrl ?? "").trim(),
         infinitePayRedirectUrl: (redirectUrl ?? data?.redirectUrl ?? "").trim(),
@@ -1351,9 +1390,9 @@ function InfinitePayPanel({ toast, callerId }: { toast: (m: string) => void; cal
 
 function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const packsQ = useQuery({ queryKey: ["admin-recharge-packs"], queryFn: () => api.adminGetRechargePacks({ callerProfileId: callerId }) });
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
-  const ordersQ = useQuery({ queryKey: ["admin-orders"], queryFn: () => api.adminListOrders({ callerProfileId: callerId }) });
+  const packsQ = useQuery({ queryKey: ["admin-recharge-packs"], queryFn: () => api.adminGetRechargePacks({ ...adminAuth(callerId) }) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
+  const ordersQ = useQuery({ queryKey: ["admin-orders"], queryFn: () => api.adminListOrders({ ...adminAuth(callerId) }) });
   const [rows, setRows] = useState<RechargePackRow[] | null>(null);
   const [eliteBrl, setEliteBrl] = useState<string | null>(null);
   const [elitePayLink, setElitePayLink] = useState<string | null>(null);
@@ -1379,7 +1418,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
   const savePacks = useMutation({
     mutationFn: async () =>
       api.adminSaveRechargePacks({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         packs: packs.map((r) => ({
           id: r.id,
           kind: r.kind,
@@ -1401,7 +1440,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
   const saveEliteBrl = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         elitePassBrl: Math.max(0, reaisToCents(eliteBrl ?? centsToReais(settingsQ.data?.elitePassBrl ?? 2490))),
         elitePassPayLink: (elitePayLink ?? settingsQ.data?.elitePassPayLink ?? "").trim(),
       }),
@@ -1418,7 +1457,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
   const saveAdLink = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         adLink: (adLink ?? settingsQ.data?.adLink ?? "").trim(),
         admobWatchUnitId: (watchUnitId ?? settingsQ.data?.admobWatchUnitId ?? "ca-app-pub-6698872499975353/6614266260").trim(),
         admobWatchName: (watchName ?? settingsQ.data?.admobWatchName ?? "Assistir e Ganhar").trim(),
@@ -1438,7 +1477,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar os anúncios."),
   });
   const confirmOrder = useMutation({
-    mutationFn: async (orderId: number) => api.adminConfirmOrder({ callerProfileId: callerId, orderId }),
+    mutationFn: async (orderId: number) => api.adminConfirmOrder({ ...adminAuth(callerId), orderId }),
     onSuccess: () => {
       toast("Pagamento confirmado — o pedido foi creditado ao jogador.");
       void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
@@ -1448,7 +1487,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao confirmar o pedido."),
   });
   const cancelOrder = useMutation({
-    mutationFn: async (orderId: number) => api.adminCancelOrder({ callerProfileId: callerId, orderId }),
+    mutationFn: async (orderId: number) => api.adminCancelOrder({ ...adminAuth(callerId), orderId }),
     onSuccess: () => {
       toast("Pedido cancelado.");
       void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
@@ -1838,7 +1877,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
 // ------------------------------------------------------------ economy tab --
 function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
   const [startingCoins, setStartingCoins] = useState<string | null>(null);
   const [dailyReward, setDailyReward] = useState<string | null>(null);
   const [winCoins, setWinCoins] = useState<string | null>(null);
@@ -1850,7 +1889,7 @@ function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId:
   const save = useMutation({
     mutationFn: async () =>
       api.adminUpdateSettings({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         startingCoins: intOf(v(startingCoins, data?.startingCoins)),
         dailyReward: intOf(v(dailyReward, data?.dailyReward)),
         winCoins: intOf(v(winCoins, data?.winCoins)),
@@ -1919,11 +1958,11 @@ type RoulettePrizeRow = ApiResponse<typeof api, "adminGetRoulette">["prizes"][nu
 
 function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
-  const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({ callerProfileId: callerId }) });
+  const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({ ...adminAuth(callerId) }) });
   // Unity Ads (Versão 2.43): só leitura nesta aba — os IDs são
   // editados na aba Recarga; aqui o dono confere que a segunda rede
   // está com os IDs certos pro anúncio da roleta.
-  const unityQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ callerProfileId: callerId }) });
+  const unityQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
   const unityGameId = unityQ.data?.unityGameId ?? "800494368";
   const unityPlacementId = unityQ.data?.unityPlacementId ?? "BP_Rewarded_Android";
   const [prizes, setPrizes] = useState<RoulettePrizeRow[] | null>(null);
@@ -1954,7 +1993,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
   const save = useMutation({
     mutationFn: async () =>
       api.adminUpdateRoulette({
-        callerProfileId: callerId,
+        ...adminAuth(callerId),
         prizes: rows,
         adLink: link,
         admobAppId: appId.trim(),
@@ -2207,13 +2246,13 @@ const ANTIXIT_KIND_LABELS: Record<string, string> = {
 };
 
 function AntiXitTab({ callerId }: { callerId: number }) {
-  const eventsQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ callerProfileId: callerId }) });
+  const eventsQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(callerId) }) });
   const events = eventsQ.data?.events ?? [];
   // Invasion simulation battery (Versão 2.22): synthetic cheat payloads
   // judged by the same pure AntiXit rules the live guards call. The
   // action is read-only — running it never touches real data.
   const sim = useMutation({
-    mutationFn: async () => api.adminAntiXitSimulations({ callerProfileId: callerId }),
+    mutationFn: async () => api.adminAntiXitSimulations({ ...adminAuth(callerId) }),
   });
   return (
     <div className="mt-3 space-y-3">
@@ -2320,7 +2359,7 @@ function AntiXitTab({ callerId }: { callerId: number }) {
 // (DATABASE_URL) is a hosting environment variable: it is never typed,
 // shown or stored here — only whether the environment carries it.
 function BancoTab({ callerId }: { callerId: number }) {
-  const statusQ = useQuery({ queryKey: ["supabase-status"], queryFn: () => api.getSupabaseStatus({ callerProfileId: callerId }) });
+  const statusQ = useQuery({ queryKey: ["supabase-status"], queryFn: () => api.getSupabaseStatus({ ...adminAuth(callerId) }) });
   const s: SupabaseStatus | undefined = statusQ.data;
 
   const statusCard = (label: string, value: string, ok: boolean | null, hint?: string) => (
@@ -2459,9 +2498,9 @@ export function AdminScreen({
   // O acesso é verificado no servidor antes de carregar qualquer dado de Admin.
   const accessQ = useQuery({ queryKey: ["admin-access", currentProfileId], queryFn: () => api.checkAdminAccess({ profileId: currentProfileId }) });
   const isAdmin = accessQ.data?.isAdmin === true;
-  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ callerProfileId: currentProfileId }), enabled: isAdmin });
+  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ ...adminAuth(currentProfileId) }), enabled: isAdmin });
   const catalogQ = useQuery({ queryKey: ["catalog"], queryFn: () => api.getCatalogSync({}) });
-  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ callerProfileId: currentProfileId }), enabled: isAdmin });
+  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(currentProfileId) }), enabled: isAdmin });
   const profiles = profilesQ.data?.profiles ?? [];
   const selected = profiles.find((p) => p.id === selectedId) ?? null;
   const totalCoins = profiles.reduce((s, p) => s + p.coins, 0);

@@ -1,0 +1,689 @@
+// GG Bilhar — partidas ao vivo (multiplayer de verdade, Versão 2.45).
+//
+// Até a v2.44, o "online" era só fila + identidade: dois jogadores eram
+// emparelhados e cada um jogava contra a IA com o nome/foto/nível do
+// outro. Este módulo é a sessão ao vivo que faltava — o servidor passa
+// a ser a fonte da verdade da partida:
+//
+// - a sessão nasce quando o par se forma (fila ou convite), com o rack
+//   determinístico gerado AQUI (o rack do cliente embaralha; o do
+//   servidor é fixo, então os dois aparelhos começam da mesma mesa);
+// - a física continua rodando no aparelho de quem tacou (o motor
+//   Three.js do cliente), mas o resultado da tacada só vale depois que
+//   o servidor valida: turno certo, timer, parâmetros AntiXit, e o
+//   estado final da mesa (conservação das bolas, posições dentro da
+//   mesa, sem sobreposição, lista de caídas igual ao diff da mesa).
+//   A física determinística idêntica nos dois aparelhos não é
+//   garantida (sin/cos podem divergir no último bit entre motores JS),
+//   então o servidor APLICA as posições finais validadas e o oponente
+//   as recebe como verdade — a simulação local dele é só o visual da
+//   tacada, com snap para o estado autoritativo no fim;
+// - as REGRAS (grupos, faltas, troca de turno, bola na mão, vitória e
+//   derrota) são resolvidas AQUI, espelhando resolve8/resolve9 do
+//   motor do cliente — nunca no cliente, numa partida ao vivo;
+// - transporte: polling curto sobre POST /actions (o que o servidor
+//   standalone já suporta), estado versionado; sem WebSocket — o plano
+//   free do Render, o webview do APK e o api.ts do cliente já falam
+//   esse protocolo, e o matchmaking já usa poll de 1,5 s.
+//
+// Limites honestos desta versão:
+// - a validação é estrutural + dois testes de física baratos (Versão
+//   2.47): a branca tem que ter se movido, e nenhuma bola pode aparecer
+//   na boca da caçapa sem ter sido tocada — os dois testes que pegam o
+//   teleporte do C3 sem falso positivo (a tacada mais fraca move bola
+//   1,4 m+ de verdade). Um teleporte para o MEIO da mesa, com a branca
+//   se movendo de forma plausível junto, ainda passa: fechar isso exige
+//   simular a física inteira no servidor (ver RELATORIO-BANIMENTO.md).
+// - os casos absurdos (5+ bolas numa tacada, bola teleportada, bola
+//   ressuscitada) são recusados e logados no AntiXit;
+// - habilidades que alteram o RESULTADO (Sorte do Aipo) não se aplicam
+//   ao vivo: a resolução é do servidor, não do motor do cliente. As
+//   baseadas em stats (Força/Efeito nos parâmetros finais) valem, pois
+//   viajam junto com a tacada.
+
+import { evaluateShot } from "./antixit";
+
+// ------------------------------------------------------------- constantes --
+// Geometria da mesa — os MESMOS números do motor do cliente
+// (client/src/game/engine.ts), para servidor e cliente concordarem
+// sobre onde cada bola pode estar.
+export const LIVE_PLAY_W = 2.4;
+export const LIVE_PLAY_H = 1.2;
+export const LIVE_BALL_R = 0.048;
+export const LIVE_MAX_SPEED = 5.4;
+
+/** 30 segundos por turno — a mesma regra do jogo local. */
+export const LIVE_TURN_MS = 30_000;
+/** Quem sai da partida tem 60 s para voltar antes de perder por abandono. */
+export const LIVE_ABANDON_MS = 60_000;
+/** Sem nenhum sinal (poll) por 75 s, o jogador é dado como ausente. */
+export const LIVE_STALE_MS = 75_000;
+/** Uma tacada não pode encaçapar mais que isso (o break real raramente passa de 4). */
+export const LIVE_MAX_POTTED_PER_SHOT = 5;
+/** 4+ bolas numa tacada são tão raras que viram sinal no AntiXit. */
+export const LIVE_SUSPICIOUS_POTTED = 4;
+
+/** Por quanto tempo o resultado de uma partida encerrada continua
+ * visível no poll (para os dois jogadores verem o placar e as
+ * recompensas antes de voltar ao lobby). */
+export const LIVE_RESULT_TTL_MS = 10 * 60_000;
+
+export type LiveMode = "8ball" | "9ball";
+export type LiveSeat = 0 | 1;
+export type LiveGroup = "solids" | "stripes" | null;
+
+export interface LiveBallState {
+  n: number; // 0 = branca
+  x: number;
+  z: number;
+  active: boolean;
+}
+
+export interface LiveShotParams {
+  angle: number;
+  power: number;
+  spinX: number;
+  spinY: number;
+  /** Multiplicador final de velocidade (stats do taco + habilidade). */
+  speedFactor: number;
+}
+
+export interface LiveShotResult {
+  potted: number[];
+  cuePotted: boolean;
+  firstHit: number | null;
+  anyHit: boolean;
+  railAfterHit: boolean;
+  balls: LiveBallState[];
+}
+
+export interface LiveLastShot {
+  seat: LiveSeat;
+  angle: number;
+  power: number;
+  spinX: number;
+  spinY: number;
+  speedFactor: number;
+  at: number;
+}
+
+/** Estado autoritativo da sessão, guardado como JSON na tabela
+ * live_sessions. `groups` e `pottedBy` são indexados por SEAT (0 =
+ * playerA, 1 = playerB); o cliente mapeia o seu seat para o índice 0
+ * do motor local. */
+export interface LiveState {
+  balls: LiveBallState[];
+  groups: [LiveGroup, LiveGroup];
+  pottedBy: [number[], number[]];
+  turnSeat: LiveSeat;
+  ballInHandSeat: LiveSeat | null;
+  winnerSeat: LiveSeat | null;
+  winReason: string;
+  foulMessage: string;
+  lastShot: LiveLastShot | null;
+  shotCount: number;
+  message: string;
+  /** Último poll (heartbeat) de cada seat, epoch ms. */
+  lastSeen: [number, number];
+  /** Quando cada seat saiu da partida (epoch ms, 0 = presente). */
+  leftAt: [number, number];
+  /** A liquidação (moedas/XP/histórico dos dois) já foi aplicada? */
+  settled?: boolean;
+  /** Resumo de recompensas por profileId, depois de liquidado. */
+  settledRewards?: Record<
+    string,
+    {
+      coinsEarned: number;
+      gemsEarned: number;
+      xpEarned: number;
+      newLevel: number;
+      leveledUp: boolean;
+      unlocked: string[];
+    }
+  >;
+}
+
+export type LiveStatus = "waiting" | "playing" | "finished" | "abandoned";
+
+/** Chave do par, igual nos dois sentidos — a sessão de A×B é a mesma
+ * que a de B×A. */
+export function livePairKey(a: number, b: number, mode: LiveMode): string {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  return `${lo}:${hi}:${mode}`;
+}
+
+/** Dificuldade do registro da partida, pela mesma regra do cliente
+ * (nível do oponente: ≤8 fácil, ≤14 médio, acima difícil). */
+export function difficultyForLevel(level: number): "facil" | "medio" | "dificil" {
+  return level <= 8 ? "facil" : level <= 14 ? "medio" : "dificil";
+}
+
+function ballGroup(n: number): "solids" | "stripes" | null {
+  if (n >= 1 && n <= 7) return "solids";
+  if (n >= 9 && n <= 15) return "stripes";
+  return null;
+}
+
+// ------------------------------------------------------------------- rack --
+// Rack determinístico — o MESMO para os dois aparelhos, porque o rack
+// do cliente embaralha (Math.random). Geometria copiada do motor:
+// footX = PLAY_W/4, gap = BALL_R*2 + 0.0012, rowDx = gap * 0.87.
+// 8 Ball: 8 no centro, cantos traseiros um liso (1) e um listrado
+// (9), o resto em ordem fixa. 9 Ball: losango 1-2-3-2-1, 9 no centro.
+
+const FOOT_X = LIVE_PLAY_W / 4;
+const GAP = LIVE_BALL_R * 2 + 0.0012;
+const ROW_DX = GAP * 0.87;
+
+export function buildRack(mode: LiveMode): LiveBallState[] {
+  const balls: LiveBallState[] = [];
+  if (mode === "8ball") {
+    // slots em ordem de linha (ápice primeiro): 15 posições.
+    const slots: number[] = new Array(15).fill(0);
+    slots[4] = 8; // centro do triângulo
+    slots[10] = 1; // canto traseiro: liso
+    slots[14] = 9; // canto traseiro: listrado
+    const rest = [2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15];
+    for (let i = 0; i < 15; i++) {
+      if (slots[i] === 0) slots[i] = rest.shift()!;
+    }
+    let idx = 0;
+    for (let row = 0; row < 5; row++) {
+      for (let j = 0; j <= row; j++) {
+        const n = slots[idx++]!;
+        balls.push({ n, x: FOOT_X + row * ROW_DX, z: (j - row / 2) * GAP, active: true });
+      }
+    }
+  } else {
+    const slots = [1, 2, 3, 4, 9, 5, 6, 7, 8];
+    const rows = [1, 2, 3, 2, 1];
+    let idx = 0;
+    for (let row = 0; row < 5; row++) {
+      const count = rows[row]!;
+      for (let j = 0; j < count; j++) {
+        const n = slots[idx++]!;
+        balls.push({ n, x: FOOT_X + row * ROW_DX, z: (j - (count - 1) / 2) * GAP, active: true });
+      }
+    }
+    for (let n = 10; n <= 15; n++) balls.push({ n, x: 0, z: 0, active: false });
+  }
+  balls.push({ n: 0, x: -FOOT_X, z: 0, active: true });
+  balls.sort((a, b) => a.n - b.n);
+  return balls;
+}
+
+export function initialLiveState(mode: LiveMode, breakerSeat: LiveSeat, now: number): LiveState {
+  return {
+    balls: buildRack(mode),
+    groups: [null, null],
+    pottedBy: [[], []],
+    turnSeat: breakerSeat,
+    // a saída começa com bola na mão, como no jogo local
+    ballInHandSeat: breakerSeat,
+    winnerSeat: null,
+    winReason: "",
+    foulMessage: "",
+    lastShot: null,
+    shotCount: 0,
+    message: "Posicione a bola branca para a saída",
+    lastSeen: [now, now],
+    leftAt: [0, 0],
+  };
+}
+
+// --------------------------------------------------------------- validação --
+
+export interface LiveValidation {
+  ok: boolean;
+  /** Código curto para o log (ex.: turno_errado, bola_teleportada). */
+  code: string;
+  reason: string;
+}
+
+function fail(code: string, reason: string): LiveValidation {
+  return { ok: false, code, reason };
+}
+
+/** Valida a tacada e o resultado que o atirador reportou, contra o
+ * estado anterior. Não confia em nada do cliente: turno, timer,
+ * parâmetros AntiXit e a mesa final inteira são conferidos. */
+export function validateLiveShot(
+  prev: LiveState,
+  _seat: LiveSeat,
+  params: LiveShotParams,
+  result: LiveShotResult,
+  _mode: LiveMode,
+): LiveValidation {
+  // 1) Parâmetros da tacada (AntiXit evaluateShot).
+  const v = evaluateShot({
+    angle: params.angle,
+    power: params.power,
+    spinX: params.spinX,
+    spinY: params.spinY,
+  });
+  if (!v.ok) {
+    return fail("tacada_invalida", `Parâmetros impossíveis para o motor do jogo: ${v.reasons.join(", ")}.`);
+  }
+  if (!Number.isFinite(params.speedFactor) || params.speedFactor <= 0 || params.speedFactor > 2) {
+    return fail("tacada_invalida", "Multiplicador de velocidade fora do intervalo.");
+  }
+  // 2) A lista de bolas tem que cobrir as 16 bolas, uma vez cada.
+  if (!Array.isArray(result.balls) || result.balls.length !== 16) {
+    return fail("mesa_incompleta", "O resultado tem que trazer as 16 bolas da mesa.");
+  }
+  const seen = new Set<number>();
+  for (const b of result.balls) {
+    if (!Number.isInteger(b.n) || b.n < 0 || b.n > 15 || seen.has(b.n)) {
+      return fail("mesa_incompleta", "Lista de bolas inválida (número repetido ou fora de 0–15).");
+    }
+    seen.add(b.n);
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.z) || typeof b.active !== "boolean") {
+      return fail("mesa_incompleta", "Posição de bola inválida.");
+    }
+  }
+  const before = new Map(prev.balls.map((b) => [b.n, b]));
+  const after = new Map(result.balls.map((b) => [b.n, b]));
+  // 3) Conservação: nenhuma bola some, nenhuma ressuscita, nenhuma
+  // bola nova aparece. Só o servidor recoloca bola (respot) — o
+  // cliente nunca pode trazer uma bola de volta.
+  for (const [n, b] of before) {
+    const a = after.get(n)!;
+    if (!b.active && a.active) {
+      return fail("bola_ressuscitada", `A bola ${n} estava fora da mesa e voltou sem recolocação do servidor.`);
+    }
+  }
+  // 4) Posições dentro da mesa (com folga de 12 cm além da tabela,
+  // para bolas paradas na boca da caçapa) e sem sobreposição.
+  const boundX = LIVE_PLAY_W / 2 + 0.12;
+  const boundZ = LIVE_PLAY_H / 2 + 0.12;
+  const actives = result.balls.filter((b) => b.active);
+  for (const b of actives) {
+    if (Math.abs(b.x) > boundX || Math.abs(b.z) > boundZ) {
+      return fail("bola_teleportada", `A bola ${b.n} terminou fora da mesa.`);
+    }
+  }
+  const minDist = LIVE_BALL_R * 2 * 0.95;
+  for (let i = 0; i < actives.length; i++) {
+    for (let j = i + 1; j < actives.length; j++) {
+      const a = actives[i]!;
+      const b = actives[j]!;
+      const dx = a.x - b.x;
+      const dz = a.z - b.z;
+      if (dx * dx + dz * dz < minDist * minDist) {
+        return fail("bolas_sobrepostas", `As bolas ${a.n} e ${b.n} terminaram sobrepostas.`);
+      }
+    }
+  }
+  // 5) A lista de caídas tem que ser EXATAMENTE o diff da mesa: toda
+  // bola que estava ativa e agora está inativa, e nada além disso.
+  // É isso que impede inventar encaçapadas: a lista de eventos tem
+  // que concordar com a mesa. A branca NÃO entra aqui: ela é
+  // rastreada à parte por cuePotted (passo 6) e o schema nem aceita
+  // 0 na lista — sem esse filtro, toda falta de branca seria
+  // recusada como "não conferem".
+  const downed = new Set<number>();
+  for (const [n, b] of before) {
+    if (n !== 0 && b.active && !after.get(n)!.active) downed.add(n);
+  }
+  const potted = result.potted ?? [];
+  if (!Array.isArray(potted)) return fail("mesa_incompleta", "Lista de bolas encaçapadas inválida.");
+  const pottedSet = new Set(potted);
+  if (pottedSet.size !== potted.length) {
+    return fail("mesa_incompleta", "A mesma bola aparece duas vezes na lista de caídas.");
+  }
+  if (pottedSet.size !== downed.size || ![...pottedSet].every((n) => downed.has(n))) {
+    return fail(
+      "caidas_nao_conferem",
+      "As bolas encaçapadas não conferem com a mesa: alguma bola sumiu sem cair, ou foi dada como caída sem sair da mesa.",
+    );
+  }
+  // 6) A branca: caída ⟺ cuePotted. E a branca tem que estar na mesa
+  // se não caiu.
+  const cueBefore = before.get(0)!;
+  const cueAfter = after.get(0)!;
+  if (!cueBefore.active) {
+    return fail("mesa_incompleta", "A bola branca não estava na mesa antes da tacada.");
+  }
+  if (result.cuePotted !== !cueAfter.active) {
+    return fail("caidas_nao_conferem", "A branca foi dada como caída mas continua na mesa (ou o contrário).");
+  }
+  // 7) Contagem absurda: 6+ bolas numa tacada só não acontece.
+  if (potted.length > LIVE_MAX_POTTED_PER_SHOT) {
+    return fail("bolas_demais", `${potted.length} bolas numa só tacada é impossível.`);
+  }
+  // 8) firstHit tem que ser uma bola que estava na mesa (e não a branca).
+  if (result.firstHit !== null) {
+    if (!Number.isInteger(result.firstHit) || result.firstHit < 1 || result.firstHit > 15) {
+      return fail("primeiro_toque_invalido", "Primeira bola tocada inválida.");
+    }
+    if (!before.get(result.firstHit)?.active) {
+      return fail("primeiro_toque_invalido", "A primeira bola tocada não estava na mesa.");
+    }
+  }
+  // 9) A branca TEM que ter se movido (Versão 2.47, C3). O motor dá à
+  // branca velocidade mínima de 0,9 m/s mesmo com força 0 — nenhuma
+  // tacada de verdade deixa a branca exatamente onde estava. A única
+  // exceção é a branca colada na bola do primeiro toque (distância
+  // menor que 12 cm): nela a branca pode parar no ato do contato,
+  // depois de andar milímetros. Branca parada + alguma bola mexida
+  // (ou caída) sem toque é teleporte, não tacada.
+  if (!result.cuePotted && cueBefore.active && cueAfter.active) {
+    const cueDx = cueAfter.x - cueBefore.x;
+    const cueDz = cueAfter.z - cueBefore.z;
+    const cueMoved = Math.sqrt(cueDx * cueDx + cueDz * cueDz);
+    if (cueMoved < 0.005) {
+      const first = result.firstHit !== null ? before.get(result.firstHit) : undefined;
+      const touchingFirst =
+        first !== undefined &&
+        Math.hypot(first.x - cueBefore.x, first.z - cueBefore.z) < 0.12;
+      const somethingMoved = result.balls.some((b) => {
+        if (b.n === 0) return false;
+        const prevB = before.get(b.n)!;
+        if (!prevB.active) return false;
+        return Math.hypot(b.x - prevB.x, b.z - prevB.z) > 0.01 || !b.active;
+      });
+      if (!touchingFirst && (somethingMoved || potted.length > 0)) {
+        return fail(
+          "tacada_sem_movimento",
+          "A bola branca não se moveu, mas outra bola mudou de lugar — nenhuma tacada de verdade faz isso.",
+        );
+      }
+    }
+  }
+  // 10) Bola que aparece na boca da caçapa sem ninguém ter encostado
+  // nela (Versão 2.47, C3). Uma bola só chega a menos de 15 cm da boca
+  // de uma caçapa depois de ser tocada: pela branca, ou por outra bola
+  // que se moveu e passou perto dela (na posição de partida ou de
+  // chegada). Se ela andou mais de 40 cm, não estava perto de nenhuma
+  // caçapa antes, não foi a primeira tocada e nenhuma bola que se
+  // moveu passou a menos de 25 cm dela, ela foi teleportada.
+  const pockets: Array<{ x: number; z: number }> = [
+    { x: -LIVE_PLAY_W / 2, z: -LIVE_PLAY_H / 2 },
+    { x: LIVE_PLAY_W / 2, z: -LIVE_PLAY_H / 2 },
+    { x: -LIVE_PLAY_W / 2, z: LIVE_PLAY_H / 2 },
+    { x: LIVE_PLAY_W / 2, z: LIVE_PLAY_H / 2 },
+    { x: 0, z: -LIVE_PLAY_H / 2 },
+    { x: 0, z: LIVE_PLAY_H / 2 },
+  ];
+  const distToPocket = (x: number, z: number): number =>
+    Math.min(...pockets.map((p) => Math.hypot(x - p.x, z - p.z)));
+  const movedBalls = result.balls.filter((b) => {
+    const prevB = before.get(b.n)!;
+    return (
+      prevB.active &&
+      b.active &&
+      Math.hypot(b.x - prevB.x, b.z - prevB.z) > 0.01
+    );
+  });
+  for (const b of result.balls) {
+    if (b.n === 0 || !b.active) continue;
+    const prevB = before.get(b.n)!;
+    if (!prevB.active) continue;
+    const moved = Math.hypot(b.x - prevB.x, b.z - prevB.z);
+    if (moved <= 0.4) continue;
+    if (distToPocket(b.x, b.z) >= 0.15) continue;
+    if (distToPocket(prevB.x, prevB.z) <= 0.4) continue;
+    if (result.firstHit === b.n) continue;
+    const touched = movedBalls.some(
+      (m) =>
+        m.n !== b.n &&
+        (Math.hypot(m.x - prevB.x, m.z - prevB.z) < 0.25 ||
+          Math.hypot(
+            before.get(m.n)!.x - prevB.x,
+            before.get(m.n)!.z - prevB.z,
+          ) < 0.25),
+    );
+    if (!touched) {
+      return fail(
+        "bola_teleportada",
+        `A bola ${b.n} apareceu na boca da caçapa sem que nenhuma bola tivesse encostado nela.`,
+      );
+    }
+  }
+  return { ok: true, code: "", reason: "" };
+}
+
+// ------------------------------------------------------------------ regras --
+
+function remainingFor(state: LiveState, seat: LiveSeat): number {
+  const g = state.groups[seat];
+  if (!g) return 7;
+  let count = 0;
+  for (const b of state.balls) {
+    if (b.active && ballGroup(b.n) === g) count++;
+  }
+  return count;
+}
+
+function posFree(balls: LiveBallState[], x: number, z: number): boolean {
+  if (Math.abs(x) > LIVE_PLAY_W / 2 - LIVE_BALL_R || Math.abs(z) > LIVE_PLAY_H / 2 - LIVE_BALL_R) return false;
+  for (const b of balls) {
+    if (b.active && b.n !== 0) {
+      const dx = b.x - x;
+      const dz = b.z - z;
+      if (dx * dx + dz * dz < (LIVE_BALL_R * 2 + 0.004) ** 2) return false;
+    }
+  }
+  return true;
+}
+
+/** Recoloca a bola no foot spot, como o motor do cliente. */
+function respotBall(state: LiveState, n: number): void {
+  let x = FOOT_X;
+  const z = 0;
+  while (!posFree(state.balls, x, z) && x < LIVE_PLAY_W / 2 - LIVE_BALL_R) x += LIVE_BALL_R * 2.1;
+  const b = state.balls.find((bb) => bb.n === n);
+  if (b) {
+    b.x = x;
+    b.z = z;
+    b.active = true;
+  }
+  for (const arr of state.pottedBy) {
+    const i = arr.indexOf(n);
+    if (i >= 0) arr.splice(i, 1);
+  }
+}
+
+function cloneState(s: LiveState): LiveState {
+  return JSON.parse(JSON.stringify(s)) as LiveState;
+}
+
+/** Resolve a tacada já validada, espelhando resolve8/resolve9 do
+ * motor do cliente. Devolve o NOVO estado (não muta o anterior).
+ * O prazo do próximo turno é calculado pelo chamador
+ * (nextTurnDeadline) e guardado na coluna turn_deadline_ms. */
+export function resolveLiveShot(
+  prev: LiveState,
+  seat: LiveSeat,
+  result: LiveShotResult,
+  mode: LiveMode,
+): LiveState {
+  const state = cloneState(prev);
+  const other: LiveSeat = seat === 0 ? 1 : 0;
+  const isBreak = prev.shotCount === 0;
+  state.balls = result.balls.map((b) => ({ ...b }));
+  state.lastShot = null; // preenchido pelo chamador, com os parâmetros
+  state.shotCount = prev.shotCount + 1;
+  state.foulMessage = "";
+  state.ballInHandSeat = null;
+
+  // Crédito das bolas: as que caíram AGORA (diff da mesa). Com os
+  // grupos definidos, a bola do adversário NÃO pontua para quem
+  // tacou — ela some do jogo (ajuda o dono) mas não entra na lista
+  // de ninguém. Em mesa aberta, toda caída é de quem tacou.
+  const newlyDowned: number[] = [];
+  for (const b of prev.balls) {
+    if (b.active && b.n >= 1) {
+      const after = state.balls.find((bb) => bb.n === b.n)!;
+      if (!after.active) newlyDowned.push(b.n);
+    }
+  }
+  for (const n of newlyDowned) {
+    if (mode === "8ball" && n !== 8) {
+      const g = state.groups[seat];
+      if (g && ballGroup(n) !== g) continue;
+    }
+    state.pottedBy[seat].push(n);
+  }
+
+  const potted = result.potted;
+  const potted8 = potted.includes(8);
+  const potted9 = potted.includes(9);
+
+  if (mode === "8ball") {
+    let foul: string | null = null;
+    if (result.cuePotted) foul = "Falta: a bola branca caiu na caçapa";
+    else if (!result.anyHit) foul = "Falta: nenhuma bola foi tocada";
+    else if (result.firstHit !== null) {
+      const fg = ballGroup(result.firstHit);
+      const myGroup = state.groups[seat];
+      if (myGroup && fg !== myGroup) {
+        if (!(result.firstHit === 8 && remainingFor(state, seat) === 0)) {
+          foul = "Falta: acertou primeiro a bola do adversário";
+        }
+      }
+    }
+
+    if (potted8 && isBreak) {
+      if (result.cuePotted) {
+        respotBall(state, 8);
+        state.turnSeat = other;
+        state.ballInHandSeat = other;
+        state.foulMessage = "Falta na saída: o 8 e a branca caíram juntos";
+        state.message = state.foulMessage;
+        return state;
+      }
+      state.winnerSeat = seat;
+      state.winReason = "Bola 8 na saída — vitória relâmpago!";
+      state.message = state.winReason;
+      return state;
+    }
+
+    const ownPotted = potted.filter((n) => {
+      if (n === 8) return false;
+      if (!state.groups[seat]) return true;
+      return ballGroup(n) === state.groups[seat];
+    });
+
+    if (potted8) {
+      const onlyEightLeft = !state.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
+      const cleared =
+        (state.groups[seat] !== null && remainingFor(state, seat) === 0) || onlyEightLeft;
+      if (cleared && !foul) {
+        state.winnerSeat = seat;
+        state.winReason = "Encaçapou a bola 8 e venceu a partida!";
+      } else if (cleared && result.cuePotted) {
+        state.winnerSeat = other;
+        state.winReason = "Caiu no 8 e na branca ao mesmo tempo — derrota.";
+      } else {
+        state.winnerSeat = other;
+        state.winReason = "A bola 8 caiu antes da hora — derrota.";
+      }
+      state.message = state.winReason;
+      return state;
+    }
+
+    // Definição dos grupos na primeira bola encaçapada (inclusive na saída).
+    if (!state.groups[seat]) {
+      const first = potted.find((n) => n !== 8);
+      if (first !== undefined) {
+        const g = ballGroup(first)!;
+        state.groups[seat] = g;
+        state.groups[other] = g === "solids" ? "stripes" : "solids";
+      }
+    }
+
+    const keepTurn = !foul && ownPotted.length > 0;
+    if (foul) {
+      state.turnSeat = other;
+      state.ballInHandSeat = other;
+      state.foulMessage = foul;
+      state.message = foul;
+      return state;
+    }
+    if (keepTurn) {
+      state.turnSeat = seat;
+      state.message =
+        ownPotted.length > 1 ? `Mandou bem! ${ownPotted.length} bolas — joga de novo` : "Bola encaçapada — joga de novo";
+    } else {
+      state.turnSeat = other;
+      state.message = potted.length > 0 ? "Bola do adversário caiu" : "Nada caiu";
+    }
+    return state;
+  }
+
+  // 9 Ball
+  const lowestBefore = (() => {
+    let best: number | null = null;
+    for (const b of prev.balls) {
+      if (b.active && b.n >= 1 && (best === null || b.n < best)) best = b.n;
+    }
+    return best;
+  })();
+  let foul9: string | null = null;
+  if (result.cuePotted) foul9 = "Falta: a bola branca caiu na caçapa";
+  else if (!result.anyHit) foul9 = "Falta: nenhuma bola foi tocada";
+  else if (lowestBefore !== null && result.firstHit !== lowestBefore) {
+    foul9 = `Falta: a primeira bola tinha que ser a ${lowestBefore}`;
+  }
+  if (potted9) {
+    if (!foul9) {
+      state.winnerSeat = seat;
+      state.winReason = "Encaçapou a bola 9 e venceu a partida!";
+      state.message = state.winReason;
+      return state;
+    }
+    respotBall(state, 9);
+  }
+  if (foul9) {
+    state.turnSeat = other;
+    state.ballInHandSeat = other;
+    state.foulMessage = foul9;
+    state.message = foul9;
+    return state;
+  }
+  if (potted.length > 0) {
+    state.turnSeat = seat;
+    state.message = "Bola encaçapada — joga de novo";
+  } else {
+    state.turnSeat = other;
+    state.message = "Nada caiu";
+  }
+  return state;
+}
+
+/** Aplica a falta por tempo esgotado: o turno passa com bola na mão
+ * para o adversário. Só vale quando o prazo estourou de verdade. */
+export function applyTimeoutFoul(prev: LiveState): LiveState {
+  const state = cloneState(prev);
+  const other: LiveSeat = state.turnSeat === 0 ? 1 : 0;
+  state.turnSeat = other;
+  state.ballInHandSeat = other;
+  state.foulMessage = "Tempo esgotado! Falta.";
+  state.message = state.foulMessage;
+  return state;
+}
+
+/** Prazo da tacada atual (epoch ms). Guardado fora do JSON, na
+ * coluna turn_deadline_ms da sessão. */
+export function nextTurnDeadline(now: number): number {
+  return now + LIVE_TURN_MS;
+}
+
+/** Bola na mão: a posição pedida é válida? Dentro da mesa e sem
+ * tocar nenhuma outra bola ativa (a branca é reposicionada, então
+ * não conta). */
+export function isPlacementFree(state: LiveState, x: number, z: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  if (Math.abs(x) > LIVE_PLAY_W / 2 - LIVE_BALL_R) return false;
+  if (Math.abs(z) > LIVE_PLAY_H / 2 - LIVE_BALL_R) return false;
+  const minD = LIVE_BALL_R * 2 + 0.004;
+  for (const b of state.balls) {
+    if (!b.active || b.n === 0) continue;
+    const dx = b.x - x;
+    const dz = b.z - z;
+    if (dx * dx + dz * dz < minD * minD) return false;
+  }
+  return true;
+}

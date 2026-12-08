@@ -52,6 +52,11 @@ export interface MatchConfig {
   opponentName: string;
   feltColor: string;
   railColor: string;
+  // conjunto de bolas equipado (categoria "bolas", lote 2026-12-08):
+  // mapa de cores 1–15 + cor do disco do número; sem ele, o clássico
+  // (BALL_COLORS / disco branco) — partidas antigas não mudam nada
+  ballColors?: Record<number, string>;
+  ballDisc?: string;
   cueColors: { shaft: string; wrap: string; tip: string };
   cueGlow?: string;
   cueShape?: CueShape;
@@ -73,6 +78,52 @@ export interface MatchConfig {
   opponentAvatarKey?: string;
   opponentPhotoUrl?: string;
   opponentLevel?: number;
+  // Live match (Versão 2.45): a real-time match against another phone.
+  // The local player is always seat 0 and the opponent seat 1; the
+  // server is authoritative (turn, groups, ball positions). No AI is
+  // scheduled — the opponent's shots arrive as remoteStrike replays and
+  // the server state snaps in through applyLiveState.
+  live?: boolean;
+}
+
+/** A live shot the server understands: the final parameters (after cue
+ * stats and abilities) plus the result the table produced. The potted
+ * list is derived from the TABLE (balls down now that were up when the
+ * shot began) — never from the shot's event list alone — so a ball the
+ * local rules respotted (8 on a break scratch, 9 on a foul) is NOT
+ * reported as potted: the server's validation requires the list to
+ * match the table exactly, and a respotted ball is back on the table. */
+export interface LiveShotParams {
+  angle: number;
+  power: number;
+  spinX: number;
+  spinY: number;
+  speedFactor: number;
+}
+export interface LiveBallState {
+  n: number;
+  x: number;
+  z: number;
+  active: boolean;
+}
+export interface LiveShotSettled {
+  params: LiveShotParams;
+  result: ShotRecord;
+  balls: LiveBallState[];
+}
+/** The server's authoritative match state, already translated to
+ * engine seats (local player 0, opponent 1) by the caller. */
+export interface LiveEngineState {
+  balls: LiveBallState[];
+  groups: [Group | null, Group | null];
+  pottedBy: [number[], number[]];
+  turnSeat: 0 | 1;
+  ballInHandSeat: 0 | 1 | null;
+  winnerSeat: 0 | 1 | null;
+  winReason: string;
+  foulMessage: string;
+  message: string;
+  shotCount: number;
 }
 
 /** Live ability state the match UI polls to render the ability button. */
@@ -208,7 +259,7 @@ function ballGroup(n: number): Group | null {
   return null;
 }
 
-function makeBallTexture(n: number): THREE.CanvasTexture {
+function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS, disc = "#f8f7f2"): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 512;
   c.height = 256;
@@ -222,7 +273,7 @@ function makeBallTexture(n: number): THREE.CanvasTexture {
     g.arc(384, 128, 9, 0, Math.PI * 2);
     g.fill();
   } else {
-    const color = BALL_COLORS[n] ?? "#888";
+    const color = colors[n] ?? "#888";
     const striped = n >= 9;
     g.fillStyle = striped ? "#f8f7f2" : color;
     g.fillRect(0, 0, 512, 256);
@@ -233,7 +284,7 @@ function makeBallTexture(n: number): THREE.CanvasTexture {
     // number discs on both sides — big and high-contrast so the number
     // still reads at the top-down match camera on a phone screen
     for (const cx of [128, 384]) {
-      g.fillStyle = "#f8f7f2";
+      g.fillStyle = disc;
       g.beginPath();
       g.arc(cx, 128, 57, 0, Math.PI * 2);
       g.fill();
@@ -254,19 +305,20 @@ function makeBallTexture(n: number): THREE.CanvasTexture {
  * game's top-down view: the ball's colour ring + number always face the
  * camera from above, so every ball is identifiable at a glance even
  * after it rolled and its printed number turned away. */
-function makeBallCapTexture(n: number): THREE.CanvasTexture {
+function makeBallCapTexture(n: number, colors: Record<number, string> = BALL_COLORS, disc = "#f8f7f2"): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 160;
   c.height = 160;
   const g = c.getContext("2d")!;
-  const color = BALL_COLORS[n] ?? "#888";
+  const color = colors[n] ?? "#888";
   // coloured outer ring in the ball's own colour
   g.fillStyle = color;
   g.beginPath();
   g.arc(80, 80, 76, 0, Math.PI * 2);
   g.fill();
-  // white number disc
-  g.fillStyle = "#f8f7f2";
+  // number disc in the set's disc colour (branco no clássico/neon,
+  // dourado no conjunto dourado — número preto continua legível)
+  g.fillStyle = disc;
   g.beginPath();
   g.arc(80, 80, 61, 0, Math.PI * 2);
   g.fill();
@@ -877,10 +929,20 @@ export class PoolGame {
   private cfg: MatchConfig;
   private onHud: (h: HudState) => void;
   private onGameOver: (winner: 0 | 1, pottedByPlayer: number) => void;
+  private onShotSettled: ((shot: LiveShotSettled) => void) | null = null;
+  private onRemoteSettled: (() => void) | null = null;
   private turn: 0 | 1 = 0;
   private groups: [Group | null, Group | null] = [null, null];
   private pottedBy: [number[], number[]] = [[], []];
-  private phase: "aim" | "strike" | "rolling" | "place" | "over" = "aim";
+  private phase: "aim" | "strike" | "rolling" | "place" | "wait" | "over" = "aim";
+  /** Live mode: the opponent's shot currently being replayed (visual
+   * only — the local rules must NOT resolve it; the server state snaps
+   * in when the replay settles, via onRemoteSettled). */
+  private remoteReplay = false;
+  /** The final parameters of the shot in flight (after cue stats and
+   * abilities), for the live report. Set in beginStrike, read in
+   * resolveShot. */
+  private lastShotParams: LiveShotParams | null = null;
   private aimAngle = 0; // 0 rad points +x, toward the rack on the break
   private power = 0.55;
   private charging = false;
@@ -954,11 +1016,15 @@ export class PoolGame {
     onGameOver: (winner: 0 | 1, pottedByPlayer: number) => void,
     onError: (msg: string) => void,
     onReady?: () => void,
+    onShotSettled?: (shot: LiveShotSettled) => void,
+    onRemoteSettled?: () => void,
   ) {
     this.cfg = cfg;
     this.abilityUsesLeft = cfg.cueAbility?.uses ?? 0;
     this.onHud = onHud;
     this.onGameOver = onGameOver;
+    this.onShotSettled = onShotSettled ?? null;
+    this.onRemoteSettled = onRemoteSettled ?? null;
     this.errorCb = onError;
     this.readyCb = onReady ?? null;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -1440,9 +1506,11 @@ export class PoolGame {
 
   private buildBalls() {
     const geo = new THREE.SphereGeometry(BALL_R, 32, 22);
+    const ballColors = this.cfg.ballColors ?? BALL_COLORS;
+    const ballDisc = this.cfg.ballDisc ?? "#f8f7f2";
     for (let n = 0; n <= 15; n++) {
       const mat = new THREE.MeshPhysicalMaterial({
-        map: makeBallTexture(n),
+        map: makeBallTexture(n, ballColors, ballDisc),
         roughness: 0.08,
         metalness: 0,
         clearcoat: 1,
@@ -1460,7 +1528,7 @@ export class PoolGame {
         cap = new THREE.Mesh(
           new THREE.CircleGeometry(BALL_R * 0.96, 28),
           new THREE.MeshBasicMaterial({
-            map: makeBallCapTexture(n),
+            map: makeBallCapTexture(n, ballColors, ballDisc),
             transparent: true,
             depthWrite: false,
           }),
@@ -3350,6 +3418,9 @@ export class PoolGame {
   }
 
   timeoutFoul() {
+    // live mode: the server owns the 30s clock — the caller asks the
+    // server (liveTimeout) and the poll snaps the foul in
+    if (this.cfg.live) return;
     if (this.phase !== "aim") return;
     // treat as a foul: turn passes with ball in hand
     this.turn = this.turn === 0 ? 1 : 0;
@@ -3448,6 +3519,16 @@ export class PoolGame {
       // the Força stat scales only the player's own shots, never the AI's
       speedFactor: (human ? this.speedScale() : 1) * speedMult,
       spinDecay: human ? this.spinDecayScale() : 1,
+    };
+    // Live mode: the final parameters, exactly as played — the report
+    // the server validates. For a remote replay (human=false) the
+    // speedFactor arrives already scaled, so speedMult carries it.
+    this.lastShotParams = {
+      angle: this.aimAngle,
+      power,
+      spinX,
+      spinY,
+      speedFactor: this.pendingShot.speedFactor,
     };
     this.phase = "strike";
     this.strikeT = 0;
@@ -3923,7 +4004,7 @@ export class PoolGame {
       }
     }
     this.spawnBurst(pk.x, 0.06, pk.z, "#f5c542", 24, 0.55);
-    this.spawnBurst(pk.x, 0.06, pk.z, BALL_COLORS[b.n] ?? "#ffffff", 14, 0.42);
+    this.spawnBurst(pk.x, 0.06, pk.z, (this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff", 14, 0.42);
     if (this.activeFireShot) {
       // Tridente Flamejante: the pocket ERUPTS in fire — a triple burst
       // (orange core, yellow sparks, deep-red embers), a column of rising
@@ -4099,6 +4180,117 @@ export class PoolGame {
     if (this.cfg.mode === "8ball") this.resolve8(rec, shooter, other);
     else this.resolve9(rec, shooter, other);
     this.targetBeforeShot = null;
+    // Live mode: report the LOCAL player's settled shot to the server.
+    // The potted list comes from the TABLE (down now, up at shot start)
+    // so a ball the local rules respotted is not reported as potted —
+    // the server's validation requires the list to match the table.
+    // Remote replays never report: the server already has that shot.
+    if (this.cfg.live && shooter === 0 && this.lastShotParams && this.onShotSettled) {
+      const potted = [...this.downedNumbers()].filter((n) => !this.downedAtShotStart.has(n));
+      this.onShotSettled({
+        params: { ...this.lastShotParams },
+        result: {
+          potted,
+          cuePotted: !this.cueBall().active,
+          firstHit: rec.firstHit,
+          anyHit: rec.anyHit,
+          railAfterHit: rec.railAfterHit,
+        },
+        balls: this.getBallState(),
+      });
+    }
+  }
+
+  // ------------------------------------------------------------ live mode --
+  /** Current ball positions in the server's shape (n, x, z, active). */
+  getBallState(): LiveBallState[] {
+    return this.balls.map((b) => ({ n: b.n, x: b.x, z: b.z, active: b.active }));
+  }
+
+  /** Where the player is currently placing the cue ball (ghost). */
+  getPlacePos(): { x: number; z: number } {
+    return { ...this.placePos };
+  }
+
+  /** Replay the opponent's shot (visual only): the same parameters the
+   * shooter played, from the same table state. The local rules do NOT
+   * resolve this shot — when the balls settle, onRemoteSettled fires
+   * and the caller snaps the server state in with applyLiveState. */
+  remoteStrike(params: LiveShotParams) {
+    if (!this.cfg.live) return;
+    if (this.phase !== "aim" && this.phase !== "wait" && this.phase !== "place") return;
+    this.remoteReplay = true;
+    this.aimAngle = params.angle;
+    this.beginStrike(params.power, params.spinX, params.spinY, params.speedFactor, false);
+  }
+
+  /** Snap the authoritative server state (already in engine seats:
+   * local player 0, opponent 1). Corrects whatever the local physics
+   * produced, drives the turn / ball-in-hand / game-over transitions,
+   * and un-ends a game the local rules ended but the server did not. */
+  applyLiveState(s: LiveEngineState) {
+    for (const sb of s.balls) {
+      const b = this.balls.find((x) => x.n === sb.n);
+      if (!b) continue;
+      b.x = sb.x;
+      b.z = sb.z;
+      b.active = sb.active;
+      b.vx = 0;
+      b.vz = 0;
+      b.falling = 0;
+      b.mesh.position.set(b.x, BALL_R, b.z);
+      b.mesh.visible = sb.active;
+      b.mesh.scale.setScalar(1);
+      if (b.cap) {
+        b.cap.visible = sb.active;
+        b.cap.position.set(b.x, BALL_R * 2 + 0.0025, b.z);
+        b.cap.scale.setScalar(1);
+      }
+    }
+    this.groups = [s.groups[0], s.groups[1]];
+    this.pottedBy = [
+      [...s.pottedBy[0]],
+      [...s.pottedBy[1]],
+    ];
+    this.turn = s.turnSeat;
+    this.shotCount = s.shotCount;
+    this.shotRec = null;
+    this.remoteReplay = false;
+    this.aiAimAnim = null;
+    if (this.aiTimer) {
+      clearTimeout(this.aiTimer);
+      this.aiTimer = null;
+    }
+    // the local rules ended the game but the server says it goes on
+    if (s.winnerSeat === null && this.phase === "over") {
+      this.phase = "wait";
+      this.winner = null;
+      this.winReason = "";
+    }
+    if (s.winnerSeat !== null) {
+      if (this.phase === "over" && this.winner === s.winnerSeat) {
+        this.emitHud(s.message, "");
+        return;
+      }
+      this.endGame(s.winnerSeat, s.winReason || s.message || "Fim de partida");
+      return;
+    }
+    this.ghostBall.visible = false;
+    if (s.ballInHandSeat !== null) {
+      if (s.ballInHandSeat === 0) {
+        this.enterPlaceMode(false, s.foulMessage || s.message || undefined);
+      } else {
+        this.phase = "wait";
+        this.emitHud(s.foulMessage || "Bola na mão do adversário", "Aguarde ele posicionar a branca");
+      }
+      return;
+    }
+    if (s.turnSeat === 0) {
+      this.enterAim(s.message || undefined, s.foulMessage || undefined);
+    } else {
+      this.phase = "wait";
+      this.emitHud(s.message || "Vez do adversário", "");
+    }
   }
 
   private endGame(winner: 0 | 1, reason: string) {
@@ -4255,6 +4447,8 @@ export class PoolGame {
 
   // --------------------------------------------------------------------- AI --
   private scheduleAI() {
+    // live mode: the opponent is a real player — nothing to schedule
+    if (this.cfg.live) return;
     if (this.aiTimer) clearTimeout(this.aiTimer);
     this.aiTimer = setTimeout(() => {
       if (this.disposed || this.phase === "over") return;
@@ -4583,7 +4777,18 @@ export class PoolGame {
             b.vx = 0;
             b.vz = 0;
           }
-          this.resolveShot();
+          if (this.remoteReplay) {
+            // live mode, opponent's shot: the local rules do NOT resolve
+            // it — the server already did. Hand back to the caller so it
+            // can snap the authoritative state in.
+            this.remoteReplay = false;
+            this.shotRec = null;
+            this.phase = "wait";
+            this.emitHud("Vez do adversário", "");
+            this.onRemoteSettled?.();
+          } else {
+            this.resolveShot();
+          }
         }
       } else {
         this.settleTime = 0;

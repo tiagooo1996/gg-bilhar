@@ -145,7 +145,7 @@ EOF
   --output-text-symbols "$WORK/symbols.txt" \
   --auto-add-overlay \
   --min-sdk-version 23 --target-sdk-version 35 \
-  --version-code 2 --version-name "2.44" \
+  --version-code 3 --version-name "2.45" \
   $(ls "$WORK"/compiled/*.zip | grep -v -e '/app.zip' -e '/capacitor.zip') \
   "$WORK/compiled/capacitor.zip" "$WORK/compiled/app.zip"
 

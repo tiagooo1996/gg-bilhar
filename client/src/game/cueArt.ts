@@ -340,6 +340,39 @@ const DESIGNS: Record<CueDesign, DesignDef> = {
     shaft: [{ k: "facets", a: 0.85 }, { k: "snowflake", c: "white", a: 0.7, s: 0.4, g: true }],
     butt: [{ k: "facets", a: 0.95 }, { k: "stars", c: "glow", a: 0.7, g: true }],
   },
+  "aurora-art": {
+    // Lote 2026-12-08 (Taco Aurora Boreal): ondas verde-azuladas e
+    // violetas como o céu do norte, com estrelas e um raio de luz
+    // correndo pelo cabo — tudo em pintores já existentes.
+    finish: { metalness: 0.35, roughness: 0.28, emissiveIntensity: 1.05 },
+    glowDefault: "#2dd4bf",
+    shaft: [
+      { k: "waves", c: "glow", a: 0.9, g: true },
+      { k: "waves", c: "#a78bfa", a: 0.55, g: true },
+      { k: "stars", c: "white", a: 0.7, g: true },
+    ],
+    butt: [
+      { k: "boltspiral", c: "glow", a: 0.85, g: true },
+      { k: "ringbands", c: GOLD, a: 0.8, s: 0.12 },
+      { k: "stars", c: "#a78bfa", a: 0.8, g: true },
+    ],
+  },
+  "eclipse-art": {
+    // Lote 2026-12-08 (Taco Eclipse Dourado): preto profundo com
+    // filigranas de ouro e a lua do eclipse dourada na ponta.
+    finish: { metalness: 0.6, roughness: 0.3, emissiveIntensity: 0.8 },
+    glowDefault: "#f5c542",
+    shaft: [
+      { k: "filigree", c: GOLD, a: 0.85 },
+      { k: "moon", c: "glow", a: 0.5, s: 0.55, g: true },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.1 },
+    ],
+    butt: [
+      { k: "filigree", c: GOLD, a: 0.9 },
+      { k: "gem", c: "glow", a: 0.95, s: 0.5, g: true },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.12 },
+    ],
+  },
 };
 
 // ------------------------------------------------------------ colour utils --

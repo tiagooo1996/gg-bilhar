@@ -28,7 +28,7 @@ export const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_59Ty6TdVFngODJC6kc4e-g_M
 /** The Postgres version of the game's schema, ready to run on the
  * Supabase project (Supabase SQL Editor or psql "$DATABASE_URL"). */
 export const POSTGRES_MIGRATION_FILE = "supabase/migrations/0001_gg_bilhar_schema.sql";
-export const POSTGRES_TABLE_COUNT = 20;
+export const POSTGRES_TABLE_COUNT = 25;
 
 export interface SupabaseHealth {
   /** GET /auth/v1/health answered 200 with the publishable key. */

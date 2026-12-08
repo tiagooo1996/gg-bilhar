@@ -50,3 +50,7 @@ export const tempItems = active.tempItems as typeof sqliteSchema.tempItems;
 export const rouletteState = active.rouletteState as typeof sqliteSchema.rouletteState;
 export const tournaments = active.tournaments as typeof sqliteSchema.tournaments;
 export const appRewards = active.appRewards as typeof sqliteSchema.appRewards;
+export const liveSessions = active.liveSessions as typeof sqliteSchema.liveSessions;
+export const sessions = active.sessions as typeof sqliteSchema.sessions;
+export const punishments = active.punishments as typeof sqliteSchema.punishments;
+export const adSsvReceipts = active.adSsvReceipts as typeof sqliteSchema.adSsvReceipts;

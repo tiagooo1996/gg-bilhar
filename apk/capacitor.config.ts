@@ -2,13 +2,17 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 // GG Bilhar — configuração do app Android (Capacitor).
 //
-// O jogo é o mesmo web app do Space `gg-bilhar`: a WebView abre o jogo
-// publicado e todas as ações (perfis, loja, matchmaking, convites)
-// falam com o mesmo servidor. O APK de teste NÃO espera o banco de
-// dados definitivo: sem GG_BACKEND_URL ele embute a build atual do
-// jogo; com a URL pública do jogo (variável GG_BACKEND_URL no .env)
-// ele conversa com o servidor atual — e quando o backend definitivo
-// chegar, é só trocar essa URL e rodar `cap sync`.
+// O jogo é o mesmo web app do site: a WebView abre o jogo publicado
+// em https://gg-bilhar.onrender.com e todas as ações (perfis, login,
+// loja, matchmaking, convites) falam com esse mesmo servidor — o
+// mesmo do site, em modo Postgres. A variável GG_BACKEND_URL no .env
+// permite trocar o endereço; sem ela, o padrão é o site ao vivo.
+// A build web embutida (webDir) fica no APK só como cópia de
+// reserva e NÃO é usada enquanto server.url estiver preenchido —
+// foi exatamente a falta dessa URL que quebrava o login no app:
+// sem server.url o cliente postava ./actions em https://localhost,
+// onde não há servidor nenhum, e o login falhava com
+// "The app could not confirm the result".
 // Google AdMob (Versão 2.37) — IDs reais do dono:
 //   App ID:        ca-app-pub-6698872499975353~9549878804
 //                  (gravado no AndroidManifest.xml como meta-data
@@ -46,13 +50,16 @@ import type { CapacitorConfig } from "@capacitor/cli";
 //   compilar a versão com vídeo real da Unity no aparelho — sem
 //   ele, o jogo tenta o AdMob e cai na prévia simulada, e o
 //   crédito continua no servidor.
-const backendUrl = process.env.GG_BACKEND_URL ?? "";
+const backendUrl =
+  process.env.GG_BACKEND_URL ?? "https://gg-bilhar.onrender.com";
 
 const config: CapacitorConfig = {
   appId: "com.ggbilhar.app",
   appName: "GG Bilhar",
   // Build web do jogo (gerado pelo projeto do Space); o Capacitor copia
-  // estes arquivos para dentro do app quando não há server.url.
+  // estes arquivos para dentro do app como cópia de reserva quando não
+  // há server.url. Com server.url preenchido (padrão: o site ao vivo),
+  // a WebView abre o jogo direto do backend, sempre atualizado.
   webDir: "../client/dist",
   server: {
     // Com a URL preenchida, o app abre o jogo direto do backend (mesmo

@@ -78,11 +78,24 @@ export const profiles = pgTable("profiles", {
   // GG AntiXit V1 (Versão 2.19): carimbos de taxa em epoch ms.
   lastMatchAt: bigint("last_match_at", { mode: "number" }).notNull().default(0),
   lastAdAt: bigint("last_ad_at", { mode: "number" }).notNull().default(0),
+  // GG AntiXit V2 (Versão 2.46): janela de 12h do Assistir e Ganhar —
+  // ver o comentário no schema SQLite.
+  adWindowStart: bigint("ad_window_start", { mode: "number" }).notNull().default(0),
+  adsInWindow: integer("ads_in_window").notNull().default(0),
+  // Sistema de banimento (Versão 2.47): espelho Postgres dos campos
+  // do schema SQLite — ver o comentário lá.
+  strikes: integer("strikes").notNull().default(0),
+  bannedUntil: bigint("banned_until", { mode: "number" }).notNull().default(0),
+  bannedPermanent: integer("banned_permanent").notNull().default(0),
+  deviceId: text("device_id").notNull().default(""),
   lastDaily: text("last_daily").notNull().default(""),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),
   equippedFrame: text("equipped_frame").notNull().default("frame-none"),
+  // Conjunto de bolas equipado (categoria "bolas", lote 2026-12-08) —
+  // ver o comentário no schema SQLite.
+  equippedBalls: text("equipped_balls").notNull().default("balls-classic"),
   createdAt: epochMs("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
@@ -254,6 +267,10 @@ export const matchHistory = pgTable("match_history", {
   ballsPotted: integer("balls_potted").notNull().default(0),
   coinsEarned: integer("coins_earned").notNull().default(0),
   xpEarned: integer("xp_earned").notNull().default(0),
+  // GG AntiXit V2 (Versão 2.46): prova de torneio — ver o comentário
+  // no schema SQLite.
+  tournamentId: integer("tournament_id"),
+  tournamentStage: text("tournament_stage"),
   createdAt: epochMs("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
@@ -342,3 +359,74 @@ export const appRewards = pgTable("app_rewards", {
   uniqueIndex("app_rewards_profile_uq").on(t.profileId),
   uniqueIndex("app_rewards_device_uq").on(t.deviceId),
 ]);
+
+// Partidas ao vivo (Versão 2.45): espelho Postgres de live_sessions
+// — ver o comentário no schema SQLite. turn_deadline_ms é bigint com
+// mode "number" (epoch ms não cabe em integer do Postgres).
+export const liveSessions = pgTable("live_sessions", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  pairKey: text("pair_key").notNull(),
+  mode: text("mode", { enum: ["8ball", "9ball"] }).notNull(),
+  playerAId: integer("player_a_id").notNull(),
+  playerBId: integer("player_b_id").notNull(),
+  status: text("status", { enum: ["waiting", "playing", "finished", "abandoned"] })
+    .notNull()
+    .default("waiting"),
+  turnProfileId: integer("turn_profile_id").notNull(),
+  version: integer("version").notNull().default(1),
+  turnDeadlineMs: bigint("turn_deadline_ms", { mode: "number" }).notNull().default(0),
+  winnerProfileId: integer("winner_profile_id"),
+  state: text("state").notNull().default("{}"),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: epochMs("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Sessões de login (Versão 2.46): espelho Postgres de sessions — ver o
+// comentário no schema SQLite.
+export const sessions = pgTable("sessions", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+  expiresAt: epochMs("expires_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+  lastUsedAt: epochMs("last_used_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [uniqueIndex("sessions_token_uq").on(t.tokenHash)]);
+
+// Sistema de banimento (Versão 2.47): espelho Postgres de punishments
+// — ver o comentário no schema SQLite. expires_at é bigint com mode
+// "number" (epoch ms não cabe em integer do Postgres).
+export const punishments = pgTable("punishments", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  type: text("type", { enum: ["strike", "ban_temporario", "ban_permanente"] }).notNull(),
+  reason: text("reason").notNull().default(""),
+  evidence: text("evidence").notNull().default(""),
+  appliedBy: text("applied_by", { enum: ["sistema", "admin"] }).notNull().default("sistema"),
+  active: integer("active").notNull().default(0),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull().default(0),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Recibos de SSV de anúncios (Versão 2.47): espelho Postgres de
+// ad_ssv_receipts — ver o comentário no schema SQLite.
+export const adSsvReceipts = pgTable("ad_ssv_receipts", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  provider: text("provider").notNull(),
+  signatureHash: text("signature_hash").notNull(),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [uniqueIndex("ad_ssv_receipts_sig_uq").on(t.signatureHash)]);
