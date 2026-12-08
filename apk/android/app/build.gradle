@@ -7,8 +7,8 @@ android {
         applicationId "com.ggbilhar.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "2.45"
+        versionCode 5
+        versionName "2.47"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +16,42 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Assinatura de release (v2.47) — NUNCA commitar keystore nem
+    // senhas. O keystore próprio de release vive FORA do repositório
+    // (gerado pelo dono: ver o relatório de auditoria, checklist de
+    // release) e é apontado por `gradle.properties` local (não
+    // versionado) ou variáveis de ambiente:
+    //   GG_RELEASE_STORE_FILE=/caminho/gg-bilhar-release.keystore
+    //   GG_RELEASE_STORE_PASSWORD=...
+    //   GG_RELEASE_KEY_ALIAS=gg-bilhar
+    //   GG_RELEASE_KEY_PASSWORD=...
+    // Sem o keystore no lugar, a build release sai SEM assinatura
+    // (assembleRelease falha no passo de assinar, com erro claro) —
+    // nunca cai para a chave de debug.
+    signingConfigs {
+        release {
+            def storePath = project.findProperty("GG_RELEASE_STORE_FILE") ?: System.getenv("GG_RELEASE_STORE_FILE")
+            if (storePath) {
+                storeFile file(storePath)
+                storePassword project.findProperty("GG_RELEASE_STORE_PASSWORD") ?: System.getenv("GG_RELEASE_STORE_PASSWORD")
+                keyAlias project.findProperty("GG_RELEASE_KEY_ALIAS") ?: System.getenv("GG_RELEASE_KEY_ALIAS")
+                keyPassword project.findProperty("GG_RELEASE_KEY_PASSWORD") ?: System.getenv("GG_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled false
+            // v2.47: R8 ativo na release (minify + shrink). As classes
+            // dos plugins (Capacitor/AdMob/Unity) são preservadas em
+            // proguard-rules.pro — sem os keeps, o R8 pode remover
+            // classes carregadas por reflexão pelo Capacitor.
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            def storePath = project.findProperty("GG_RELEASE_STORE_FILE") ?: System.getenv("GG_RELEASE_STORE_FILE")
+            if (storePath && file(storePath).exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

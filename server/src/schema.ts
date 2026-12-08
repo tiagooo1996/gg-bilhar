@@ -54,3 +54,7 @@ export const liveSessions = active.liveSessions as typeof sqliteSchema.liveSessi
 export const sessions = active.sessions as typeof sqliteSchema.sessions;
 export const punishments = active.punishments as typeof sqliteSchema.punishments;
 export const adSsvReceipts = active.adSsvReceipts as typeof sqliteSchema.adSsvReceipts;
+export const adminAuditLog = active.adminAuditLog as typeof sqliteSchema.adminAuditLog;
+export const passClaims = active.passClaims as typeof sqliteSchema.passClaims;
+export const tournamentStageBonuses =
+  active.tournamentStageBonuses as typeof sqliteSchema.tournamentStageBonuses;

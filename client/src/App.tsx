@@ -71,7 +71,8 @@ X,
 Zap,
 ZoomIn,
 } from "lucide-react";
-import { api, type ApiRequest, type ApiResponse } from "./api";
+import { api, logoutServerSession, type ApiRequest, type ApiResponse } from "./api";
+import { isTrustedExternalLink, isTrustedPayLink, openTrustedExternalLink } from "./links";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
@@ -3262,7 +3263,7 @@ function Lobby({
             <div className="rounded-xl bg-black/30 p-3 text-xs leading-relaxed text-[var(--dim)]">
               <p className="flex items-start gap-1.5">
                 <Info size={14} className="mt-0.5 shrink-0" />
-                GG Bilhar v2.40 — versão de lançamento: cadastro e entrada com nome, e-mail e senha no perfil local, mesa 3D, física própria de sinuca (colisões, atrito, efeito e caçapas),
+                GG Bilhar v2.47 — versão de lançamento: cadastro e entrada com nome, e-mail e senha no perfil local, mesa 3D, física própria de sinuca (colisões, atrito, efeito e caçapas),
                 regras de 8 Ball e 9 Ball, IA em 3 níveis, matchmaking online que busca jogadores com
                 no máximo 10 níveis de diferença, amigos, histórico de partidas, a Roleta de Prêmios
                 com segmentos alternados de moedas e diamantes e o GG AntiXit V2 vigiando as partidas e a roleta.
@@ -4670,7 +4671,9 @@ function RewardedAdOverlay({
             </p>
             <p className="mt-1.5 text-sm font-black text-[var(--gold)]">Jogue agora no GG Bilhar.</p>
             <p className="mt-3 max-w-xs text-xs leading-relaxed font-semibold text-[var(--dim)]">{rewardText}</p>
-            {adLink && (
+            {/* M-06 (v2.47): o link do anunciante só renderiza se for um
+                https:// válido — origem desconhecida não abre. */}
+            {isTrustedExternalLink(adLink) && (
               <a
                 href={adLink}
                 target="_blank"
@@ -4887,7 +4890,11 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
     }
     if (isLocalTestHost()) {
       adRealRef.current = false;
-      if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
+      // M-06 (v2.47): só abre o link do anunciante se a origem for
+      // confiável (https:// válido) — origem desconhecida não abre.
+      if (adLink && !openTrustedExternalLink(adLink)) {
+        toast("Link do anunciante inválido — não foi possível abrir a página.");
+      }
       setAdOpen(true);
       return;
     }
@@ -5640,7 +5647,11 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
     }
     if (isLocalTestHost()) {
       adRealRef.current = false;
-      if (adLink) window.open(adLink, "_blank", "noopener,noreferrer");
+      // M-06 (v2.47): só abre o link do anunciante se a origem for
+      // confiável (https:// válido) — origem desconhecida não abre.
+      if (adLink && !openTrustedExternalLink(adLink)) {
+        toast("Link do anunciante inválido — não foi possível abrir a página.");
+      }
       setAdOpen(true);
       return;
     }
@@ -6234,7 +6245,9 @@ function RechargeScreen({
                   <div className="shrink-0 text-right">
                     <p className="text-sm font-black tabular-nums">{fmtBrl(o.amountCents)}</p>
                     <p className={`text-[11px] font-black ${st.cls}`}>{st.label}</p>
-                    {o.status === "aguardando_pagamento" && o.payLink && (
+                    {/* M-06 (v2.47): o link de pagamento só renderiza se
+                        a origem for confiável (InfinitePay / jogo). */}
+                    {o.status === "aguardando_pagamento" && isTrustedPayLink(o.payLink) && (
                       <a
                         href={o.payLink}
                         target="_blank"
@@ -6275,7 +6288,10 @@ function RechargeScreen({
             <p className="rounded-xl border border-amber-300/50 bg-amber-400/10 px-3 py-2 text-sm font-bold text-amber-200">
               Status: aguardando pagamento
             </p>
-            {orderDone.payLink ? (
+            {/* M-06 (v2.47): o link de pagamento só renderiza se a origem
+                for confiável (InfinitePay / jogo). Link presente mas de
+                origem desconhecida mostra aviso em vez do botão. */}
+            {isTrustedPayLink(orderDone.payLink) ? (
               <>
                 <p className="text-sm leading-relaxed font-semibold text-[var(--dim)]">
                   {orderDone.autoCheckout
@@ -6303,6 +6319,10 @@ function RechargeScreen({
                   </button>
                 )}
               </>
+            ) : orderDone.payLink ? (
+              <p className="rounded-xl border border-red-300/50 bg-red-400/10 px-3 py-2 text-sm font-bold text-red-200">
+                Link de pagamento inválido — não abra nenhum link fora do jogo. Fale com o suporte.
+              </p>
             ) : (
               <p className="text-sm leading-relaxed font-semibold text-[var(--dim)]">
                 A cobrança abre assim que a API de pagamento for conectada ao jogo. Quando o pagamento for
@@ -6312,7 +6332,7 @@ function RechargeScreen({
             )}
             <button
               type="button"
-              className={`${orderDone.payLink ? "gg-btn-ghost" : "gg-btn-gold"} w-full px-4 py-3`}
+              className={`${isTrustedPayLink(orderDone.payLink) ? "gg-btn-ghost" : "gg-btn-gold"} w-full px-4 py-3`}
               onClick={() => setOrderDone(null)}
             >
               Entendi
@@ -6702,7 +6722,9 @@ function PassScreen({
               Pedido #{eliteOrder.id} — Passe de Elite por {fmtBrl(eliteOrder.amountCents)}: aguardando pagamento.
               O passe ativa assim que o pagamento for confirmado.
             </p>
-            {eliteOrder.payLink && (
+            {/* M-06 (v2.47): o link de pagamento só renderiza se a origem
+                for confiável (InfinitePay / jogo). */}
+            {isTrustedPayLink(eliteOrder.payLink) && (
               <a
                 href={eliteOrder.payLink}
                 target="_blank"
@@ -8082,6 +8104,14 @@ export function App() {
     setScreen("lobby");
   };
   const switchProfile = () => {
+    // Logout de verdade (v2.47, M-02): revoga a sessão no servidor
+    // ANTES de limpar o aparelho — sem isso o token continuaria válido
+    // por 30 dias mesmo depois de "sair". A revogação é best-effort
+    // (o servidor pode ainda não oferecer a ação); a limpeza local
+    // acontece de todo jeito. O token é lido de forma síncrona dentro
+    // de logoutServerSession, então pode ser chamado antes dos
+    // removeItem abaixo sem precisar aguardar.
+    if (profileId != null) void logoutServerSession(profileId).catch(() => undefined);
     localStorage.removeItem("gg-profile");
     localStorage.removeItem("gg-session");
     setProfileId(null);

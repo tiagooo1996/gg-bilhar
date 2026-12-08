@@ -50,6 +50,12 @@ import type { CapacitorConfig } from "@capacitor/cli";
 //   compilar a versão com vídeo real da Unity no aparelho — sem
 //   ele, o jogo tenta o AdMob e cai na prévia simulada, e o
 //   crédito continua no servidor.
+//   ATENÇÃO (v2.47): o `cap sync` reescreve
+//   android/app/src/main/assets/capacitor.plugins.json e REMOVE o
+//   registro manual do UnityAds (só conhece plugins npm) — depois
+//   de cada sync, conferir o arquivo e recolocar a entrada
+//   {"pkg": "com.ggbilhar.unityads", "classpath":
+//   "com.ggbilhar.unityads.UnityAdsPlugin"} antes de compilar.
 const backendUrl =
   process.env.GG_BACKEND_URL ?? "https://gg-bilhar.onrender.com";
 
@@ -65,6 +71,10 @@ const config: CapacitorConfig = {
     // Com a URL preenchida, o app abre o jogo direto do backend (mesmo
     // comportamento do Space publicado, sempre atualizado).
     ...(backendUrl ? { url: backendUrl } : {}),
+    // B-04 (v2.47): só o host do jogo pode navegar DENTRO da WebView.
+    // Links externos (pagamento, anunciante) abrem no navegador do
+    // sistema via target="_blank" / window.open — nunca dentro do app.
+    allowNavigation: ["gg-bilhar.onrender.com"],
     androidScheme: "https",
   },
   android: {

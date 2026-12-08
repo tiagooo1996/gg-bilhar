@@ -17,5 +17,5 @@
     "cap:open": "cap open android",
     "cap:sync": "cap sync android"
   },
-  "version": "2.33.0"
+  "version": "2.47.0"
 }

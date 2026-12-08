@@ -58,6 +58,20 @@ services:
       # e a confirmação manual no Admin. Preencher no painel do Render.
       - key: INFINITE_PAY_API_KEY
         sync: false
+      # Chaves do SSV de anúncios premiados (auditoria A2, v2.53): SEM
+      # elas, o verifyAdReward devolve configured:false e nada é
+      # creditado por callback — o watchAd continua valendo só a
+      # confirmação do cliente. Para ligar o SSV de verdade, o Tiago
+      # precisa criar a chave no painel do AdMob (SSV) e o segredo do
+      # callback no Unity, colar cada um no painel do Render e apontar
+      # o callback do provedor para um relay que chame verifyAdReward
+      # com a assinatura HMAC no formato
+      # provider|profileId|placementId|reward|timestamp. SECRETAS, só
+      # do servidor — nunca neste arquivo.
+      - key: ADMOB_SSV_KEY
+        sync: false
+      - key: UNITY_SSV_SECRET
+        sync: false
       # E-mail de login do dono do jogo (o e-mail da sua conta no GG Bilhar).
       # Só a conta com esse e-mail abre o Painel Admin e roda ações de Admin;
       # qualquer outro jogador recebe "Acesso negado". Se ficar vazio, o dono

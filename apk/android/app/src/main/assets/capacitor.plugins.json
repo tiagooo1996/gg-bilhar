@@ -1,10 +1,10 @@
 [
 	{
-		"pkg": "@capacitor-community/admob",
-		"classpath": "com.getcapacitor.community.admob.AdMob"
+		"classpath": "com.getcapacitor.community.admob.AdMob",
+		"pkg": "@capacitor-community/admob"
 	},
 	{
-		"pkg": "com.ggbilhar.unityads",
-		"classpath": "com.ggbilhar.unityads.UnityAdsPlugin"
+		"classpath": "com.ggbilhar.unityads.UnityAdsPlugin",
+		"pkg": "com.ggbilhar.unityads"
 	}
 ]

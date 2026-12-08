@@ -12,6 +12,15 @@
 #   public *;
 #}
 
+# GG Bilhar (v2.47): a release usa R8 (minifyEnabled true). As classes
+# abaixo são carregadas por reflexão/anotação e NÃO podem ser removidas
+# nem renomeadas — sem estes keeps, o app nasce sem os plugins de
+# anúncio e sem a ponte do Capacitor.
+-keep class com.getcapacitor.** { *; }
+-keep class com.getcapacitor.community.admob.** { *; }
+-keep class com.ggbilhar.unityads.** { *; }
+-keepattributes *Annotation*
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable

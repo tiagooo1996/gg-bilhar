@@ -28,6 +28,7 @@
 //   - enums do Drizzle (kind, status, mode...) → text com os mesmos
 //     valores; o DDL do Supabase impõe os mesmos valores com CHECK.
 
+import { sql } from "drizzle-orm";
 import {
   bigint,
   customType,
@@ -96,10 +97,17 @@ export const profiles = pgTable("profiles", {
   // Conjunto de bolas equipado (categoria "bolas", lote 2026-12-08) —
   // ver o comentário no schema SQLite.
   equippedBalls: text("equipped_balls").notNull().default("balls-classic"),
+  // Conta apagada pelo Admin (migração 0012, M1) — ver o comentário
+  // no schema SQLite.
+  deleted: integer("deleted").notNull().default(0),
   createdAt: epochMs("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [
+  // E-mail único (migração 0012, M6): índice parcial, só para
+  // e-mails não vazios — ver o comentário no schema SQLite.
+  uniqueIndex("profiles_email_uq").on(t.email).where(sql`${t.email} <> ''`),
+]);
 
 export const inventory = pgTable("inventory", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
@@ -116,10 +124,20 @@ export const ledger = pgTable("ledger", {
   delta: integer("delta").notNull(),
   reason: text("reason").notNull(),
   balanceAfter: integer("balance_after").notNull(),
+  // Moeda da movimentação (migração 0012, M4) — ver o comentário no
+  // schema SQLite.
+  currency: text("currency").notNull().default("coins"),
+  // Idempotência (migração 0012, M4) — ver o comentário no schema
+  // SQLite.
+  idempotencyKey: text("idempotency_key"),
   createdAt: epochMs("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [
+  uniqueIndex("ledger_idempotency_uq")
+    .on(t.idempotencyKey)
+    .where(sql`${t.idempotencyKey} IS NOT NULL`),
+]);
 
 export const missionProgress = pgTable("mission_progress", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
@@ -442,3 +460,45 @@ export const adSsvReceipts = pgTable("ad_ssv_receipts", {
     .notNull()
     .$defaultFn(() => new Date()),
 }, (t) => [uniqueIndex("ad_ssv_receipts_sig_uq").on(t.signatureHash)]);
+
+// Auditoria do Painel Admin (migração 0012, M1): espelho Postgres de
+// admin_audit_log — ver o comentário no schema SQLite.
+export const adminAuditLog = pgTable("admin_audit_log", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  adminProfileId: integer("admin_profile_id").notNull(),
+  action: text("action").notNull(),
+  targetProfileId: integer("target_profile_id"),
+  detail: text("detail").notNull().default(""),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Resgates do Passe de Elite (migração 0012, C2): espelho Postgres de
+// pass_claims — ver o comentário no schema SQLite.
+export const passClaims = pgTable("pass_claims", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  season: text("season").notNull(),
+  tier: integer("tier").notNull(),
+  track: text("track").notNull(),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("pass_claims_uq").on(t.profileId, t.season, t.tier, t.track),
+]);
+
+// Bônus de fase de torneio (migração 0012, C2): espelho Postgres de
+// tournament_stage_bonuses — ver o comentário no schema SQLite.
+export const tournamentStageBonuses = pgTable("tournament_stage_bonuses", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  tournamentId: integer("tournament_id").notNull(),
+  profileId: integer("profile_id").notNull(),
+  stage: text("stage").notNull(),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("tournament_stage_bonuses_uq").on(t.tournamentId, t.profileId, t.stage),
+]);

@@ -2952,7 +2952,7 @@ function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: st
       {open && (
         <div className="mt-3 space-y-2">
           <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
-            O PIN é pedido toda vez que o painel abre. O PIN inicial é 1234 — troque aqui quando quiser.
+            O PIN é pedido toda vez que o painel abre. Se você nunca trocou o PIN, troque agora — o PIN inicial não é seguro.
           </p>
           <div>
             <span className={labelCls}>PIN atual</span>
@@ -3097,7 +3097,7 @@ export function AdminScreen({
             <Shield size={18} className="text-[var(--gold)]" aria-hidden /> PIN de segurança
           </p>
           <p className="text-sm font-semibold text-[var(--dim)]">
-            Digite o PIN para abrir o Painel Admin. O PIN inicial é 1234 — você troca ele lá dentro.
+            Digite o PIN para abrir o Painel Admin. Se você nunca trocou o PIN, troque-o lá dentro.
           </p>
           <input
             type="password"

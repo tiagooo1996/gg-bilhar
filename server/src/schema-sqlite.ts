@@ -6,6 +6,7 @@
 // wallet history is auditable. mission_progress / achievements: per-player
 // progress rows. tournaments: demo tournament brackets the player entered.
 
+import { sql } from "drizzle-orm";
 import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const profiles = sqliteTable("profiles", {
@@ -60,10 +61,20 @@ export const profiles = sqliteTable("profiles", {
   equippedFrame: text("equipped_frame").notNull().default("frame-none"),
   // Conjunto de bolas equipado (categoria "bolas", lote 2026-12-08).
   equippedBalls: text("equipped_balls").notNull().default("balls-classic"),
+  // Conta apagada pelo Admin (migração 0025, M1): o perfil é marcado,
+  // anonimizado e nunca mais entra — mas o ledger e o histórico de
+  // punições/eventos são preservados para auditoria. loadProfileRaw
+  // recusa perfis com deleted = 1.
+  deleted: integer("deleted").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [
+  // E-mail único (migração 0025, M6): índice parcial — só vale para
+  // e-mails não vazios, porque os perfis legados (pré-2.40) têm
+  // email = "" e não podem travar o índice entre si.
+  uniqueIndex("profiles_email_uq").on(t.email).where(sql`${t.email} <> ''`),
+]);
 
 export const inventory = sqliteTable("inventory", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -80,10 +91,23 @@ export const ledger = sqliteTable("ledger", {
   delta: integer("delta").notNull(),
   reason: text("reason").notNull(),
   balanceAfter: integer("balance_after").notNull(),
+  // Moeda da movimentação (migração 0025, M4): "coins" ou "gems".
+  // Antes, a mesma coluna balanceAfter carregava moedas ou gemas
+  // conforme o reason — agora a moeda é explícita e o balanceAfter é
+  // sempre o saldo DAQUELA moeda.
+  currency: text("currency").notNull().default("coins"),
+  // Idempotência (migração 0025, M4): identificador único por
+  // operação (ex.: "perfil:missao:id:periodo"). Replays com a mesma
+  // chave viram erro de índice único em vez de segunda linha.
+  idempotencyKey: text("idempotency_key"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [
+  uniqueIndex("ledger_idempotency_uq")
+    .on(t.idempotencyKey)
+    .where(sql`${t.idempotencyKey} IS NOT NULL`),
+]);
 
 export const missionProgress = sqliteTable("mission_progress", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -487,3 +511,55 @@ export const adSsvReceipts = sqliteTable("ad_ssv_receipts", {
     .notNull()
     .$defaultFn(() => new Date()),
 }, (t) => [uniqueIndex("ad_ssv_receipts_sig_uq").on(t.signatureHash)]);
+
+// Auditoria do Painel Admin (migração 0025, M1): uma linha por ação de
+// Admin que mexe em conta alheia — quem fez, o quê, em quem, com
+// quais valores e quando. O dono lê em adminListAuditLog. Nunca é
+// apagada por adminResetProfile/adminDeleteProfile.
+export const adminAuditLog = sqliteTable("admin_audit_log", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  adminProfileId: integer("admin_profile_id").notNull(),
+  action: text("action").notNull(),
+  targetProfileId: integer("target_profile_id"),
+  detail: text("detail").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Resgates do Passe de Elite (migração 0025, C2): uma linha por
+// recompensa resgatada (perfil, temporada, nível, trilha). O índice
+// único transforma um segundo claim concorrente do mesmo nível num
+// erro em vez de num segundo pagamento — o JSON claimedFree /
+// claimedElite em pass_progress continua existindo como espelho de
+// leitura, mas a trava é esta tabela (a inserção acontece ANTES de
+// creditar).
+export const passClaims = sqliteTable("pass_claims", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  season: text("season").notNull(),
+  tier: integer("tier").notNull(),
+  track: text("track").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("pass_claims_uq").on(t.profileId, t.season, t.tier, t.track),
+]);
+
+// Bônus de fase de torneio (migração 0025, C2): uma linha por bônus de
+// fase pago (torneio, perfil, fase). O antigo paidStages (JSON global
+// por torneio) pagava só o primeiro vencedor de cada fase e perdia a
+// corrida entre dois vencedores; aqui cada jogador tem a sua linha e
+// o índice único garante um pagamento por jogador e fase.
+export const tournamentStageBonuses = sqliteTable("tournament_stage_bonuses", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  tournamentId: integer("tournament_id").notNull(),
+  profileId: integer("profile_id").notNull(),
+  stage: text("stage").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("tournament_stage_bonuses_uq").on(t.tournamentId, t.profileId, t.stage),
+]);

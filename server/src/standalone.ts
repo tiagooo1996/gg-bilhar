@@ -123,7 +123,7 @@ const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().le
 // ------------------------------------------------------------------ db -----
 // Dois modos, escolhidos pela variável DATABASE_URL (ver schema.ts):
 // - COM DATABASE_URL: Postgres do Supabase (pg.ts + schema pg-core).
-//   As migrations supabase/migrations/0001–0011 são aplicadas na subida
+//   As migrations supabase/migrations/0001–0012 são aplicadas na subida
 //   (idempotente — com o banco pronto, não muda nada). Se a conexão
 //   falhar ou faltar tabela, o servidor MORRE com erro claro no log em
 //   vez de subir fingindo que o banco está ligado.
@@ -145,11 +145,11 @@ if (databaseUrlConfigured) {
     await applyPgMigrations(pg.pool, ROOT);
     const tables = await countPgGameTables(pg.pool);
     console.log(
-      `[gg-bilhar] Postgres ligado via ${pg.via === "pooler" ? `Session Pooler (Supavisor) em ${pg.viaHost ?? "?"}` : "conexão direta (IPv4)"}: ${tables}/25 tabelas do jogo no banco`,
+      `[gg-bilhar] Postgres ligado via ${pg.via === "pooler" ? `Session Pooler (Supavisor) em ${pg.viaHost ?? "?"}` : "conexão direta (IPv4)"}: ${tables}/28 tabelas do jogo no banco`,
     );
-    if (tables < 25) {
+    if (tables < 28) {
       throw new Error(
-        `só ${tables}/25 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0011 no SQL Editor do Supabase`,
+        `só ${tables}/28 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0012 no SQL Editor do Supabase`,
       );
     }
   } catch (e) {
@@ -345,6 +345,33 @@ function errorMessage(e: unknown): string {
   return "Erro interno do servidor.";
 }
 
+// A5 — rate limiting global por IP (backstop contra floods): 1500
+// requisições por IP a cada 5 minutos. O limite é generoso de
+// propósito — dois aparelhos na mesma rede (polling de partida ao
+// vivo) não podem esbarrar nele; um script a 100 req/s esbarra em
+// segundos. Os limites finos (login, PIN, pedidos) vivem nas ações.
+// Em memória, por processo: o deploy atual tem uma réplica só.
+const IP_RATE_LIMIT = 1500;
+const IP_RATE_WINDOW_MS = 5 * 60_000;
+const ipBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function ipAllowed(ip: string): boolean {
+  const now = Date.now();
+  const bucket = ipBuckets.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    ipBuckets.set(ip, { count: 1, resetAt: now + IP_RATE_WINDOW_MS });
+    return true;
+  }
+  bucket.count += 1;
+  if (bucket.count > IP_RATE_LIMIT) return false;
+  if (ipBuckets.size > 10_000) {
+    for (const [k, b] of ipBuckets) {
+      if (b.resetAt <= now) ipBuckets.delete(k);
+    }
+  }
+  return true;
+}
+
 async function handleActions(req: Request): Promise<Response> {
   let body: unknown;
   try {
@@ -368,13 +395,22 @@ async function handleActions(req: Request): Promise<Response> {
   try {
     parsedArgs = def.request.parse(args ?? {});
   } catch (e) {
-    return json({ error: `Argumentos inválidos para ${actionName}: ${errorMessage(e)}` }, 400);
+    // B2: o detalhe do Zod (nomes de campos, limites) vai só para o
+    // log do servidor — o cliente recebe uma mensagem genérica.
+    console.error(`[gg-bilhar] argumentos inválidos para ${actionName}:`, errorMessage(e));
+    return json({ error: "Argumentos inválidos. Confira os dados e tente de novo." }, 400);
   }
   try {
     const result = await def.handler(createCtx(def), parsedArgs);
     const data = def.response.parse(result);
     return json({ data });
   } catch (e) {
+    // A5: erros marcados com statusCode (ex.: 429 de rate limit)
+    // devolvem o próprio status, com a mensagem genérica.
+    const statusCode = (e as { statusCode?: unknown } | null)?.statusCode;
+    if (typeof statusCode === "number") {
+      return json({ error: e instanceof Error ? e.message : "Muitas tentativas. Aguarde um pouco e tente de novo." }, statusCode);
+    }
     // As ações lançam Error com mensagens em português feitas para o
     // jogador ("E-mail ou senha incorretos", "Saldo insuficiente"...):
     // devolve a mensagem com 400 para o cliente mostrar. Erro de
@@ -465,6 +501,12 @@ const server = Bun.serve({
         if (req.method !== "POST") {
           return json({ error: "Use POST em /actions." }, 405);
         }
+        // A5: limite global por IP (x-forwarded-for do proxy do Render).
+        const ip =
+          req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+        if (!ipAllowed(ip)) {
+          return json({ error: "Muitas requisições. Aguarde um pouco e tente de novo." }, 429);
+        }
         return await handleActions(req);
       }
       if (pathname === "/healthz" && req.method === "GET") {
@@ -500,6 +542,18 @@ console.log(
 console.log(`[gg-bilhar] blobs em ${BLOBS_DIR} · cliente em ${DIST_DIR}`);
 console.log(
   `[gg-bilhar] DATABASE_URL configurada: ${databaseUrlConfigured ? "sim" : "não"} · InfinitePay configurada: ${infinitePayConfigured ? "sim" : "não"}`,
+);
+// A4: o fallback de dono (primeiro perfil criado) continua valendo,
+// mas o boot avisa quando o ADMIN_EMAIL não está configurado — o
+// Tiago precisa setar a variável no Render (o aviso também aparece no
+// Painel Admin, em adminGetSettings.ownerEmailConfigured).
+if (!(process.env.ADMIN_EMAIL ?? "").trim()) {
+  console.log(
+    "[gg-bilhar] AVISO: ADMIN_EMAIL não configurado — o dono do Painel Admin é o primeiro perfil criado no banco. Configure ADMIN_EMAIL no Render com o e-mail do dono.",
+  );
+}
+console.log(
+  `[gg-bilhar] SSV de anúncios: AdMob ${process.env.ADMOB_SSV_KEY ? "configurado" : "NÃO configurado"} · Unity ${process.env.UNITY_SSV_SECRET ? "configurado" : "NÃO configurado"} — sem as chaves, verifyAdReward devolve configured:false e o watchAd continua valendo só a confirmação do cliente (ver relatório da auditoria 2026-12-08).`,
 );
 
 process.on("SIGTERM", () => {

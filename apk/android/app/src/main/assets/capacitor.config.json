@@ -4,6 +4,9 @@
 	"webDir": "../client/dist",
 	"server": {
 		"url": "https://gg-bilhar.onrender.com",
+		"allowNavigation": [
+			"gg-bilhar.onrender.com"
+		],
 		"androidScheme": "https"
 	},
 	"android": {
