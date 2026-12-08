@@ -4831,19 +4831,30 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
     adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      const rAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : { ok: false };
+      const rAdMob = nativeAdMob()
+        ? await tryShowNativeRewardedAd(admobUnitId).catch((e): { ok: boolean; error?: string } => ({
+            ok: false,
+            error: e instanceof Error ? e.message : "falha ao carregar o anúncio",
+          }))
+        : { ok: false, error: "plugin AdMob indisponível" };
       const rUnity =
         !rAdMob.ok && nativeUnityAds()
-          ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId)
-          : { ok: false };
+          ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId).catch((e): { ok: boolean; error?: string } => ({
+              ok: false,
+              error: e instanceof Error ? e.message : "falha ao carregar o anúncio",
+            }))
+          : { ok: false, error: "plugin Unity Ads indisponível" };
       setNativeAdBusy(false);
       if (rAdMob.ok || rUnity.ok) {
         adRealRef.current = true;
         watch.mutate();
         return;
       }
+      // Mostra o motivo REAL de cada rede (ex.: "AdMob 3 (sem
+      // inventário): No ad config.") para distinguir falta de
+      // inventário (lado das contas) de erro de plugin.
       toast(
-        `O anúncio premiado não carregou agora (${rUnity.error ?? rAdMob.error ?? "sem inventário"}). Tente de novo em instantes.`,
+        `O anúncio premiado não carregou agora. AdMob: ${rAdMob.error ?? "sem inventário"}. Unity: ${rUnity.error ?? "sem inventário"}. Tente de novo em instantes.`,
       );
       return;
     }
@@ -4854,7 +4865,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       return;
     }
     if (isNativeApp()) {
-      toast("O anúncio premiado não carregou agora. Tente de novo em instantes.");
+      toast("Nenhum plugin de anúncio foi encontrado neste aplicativo. Atualize o app para a versão mais recente e tente de novo.");
       return;
     }
     setAdDownloadOpen(true);
@@ -5120,20 +5131,61 @@ function getDeviceId(): string {
   }
 }
 
+// O `addListener` do Capacitor NÃO devolve sempre uma Promise: no
+// APK o runtime é só o native-bridge.js (sem o @capacitor/core
+// empacotado), e a ponte devolve o handle do listener de forma
+// síncrona ({ remove }) — chamar `.catch()` no retorno quebra com
+// "addListener(...).catch is not a function" antes mesmo do load,
+// e o anúncio premiado nunca chega a ser tentado (foi o erro do
+// print do Tiago). Este helper aceita os dois formatos (Promise ou
+// handle síncrono) e nunca rejeita: se registrar o listener
+// falhar, devolve null e o fluxo segue — o erro real do load/show
+// continua sendo capturado e mostrado no aviso.
+type PluginListenerHandle = { remove?: () => unknown };
+async function addPluginListener(
+  plugin: { addListener?: (event: string, cb: (info?: any) => void) => unknown },
+  event: string,
+  cb: (info?: any) => void,
+): Promise<PluginListenerHandle | null> {
+  try {
+    const result = plugin.addListener?.(event, cb);
+    if (!result) return null;
+    const handle = await result;
+    return (handle as PluginListenerHandle | null) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Remover o listener nunca pode quebrar o fluxo do anúncio.
+function safeRemoveListener(handle: PluginListenerHandle | null | undefined): void {
+  try {
+    const r = handle?.remove?.();
+    if (r instanceof Promise) void r.catch(() => undefined);
+  } catch {
+    // ignora — o listener já cumpriu o papel dele
+  }
+}
+
 // AdMob Premiado (Versão 2.37): no APK o anúncio recompensado é
 // exibido pelo SDK nativo do Google AdMob através do plugin do
 // Capacitor (@capacitor-community/admob), inicializado com o App ID
 // do AndroidManifest e carregado com o ID do bloco "Roleta Premiada"
-// que o servidor devolve em getRoulette. Na web (prévia do Space,
-// sem plugin nativo) esta função devolve false e a tela cai pro
-// intervalo simulado de mesmo formato — o crédito das 2 rodadas só
-// acontece via watchRouletteAd no servidor, depois do anúncio
-// assistido até o fim, nos dois caminhos.
+// que o servidor devolve em getRoulette. Versão 2.49: sem anúncio
+// real não há recompensa nem prévia simulada fora de host local de
+// teste — o erro real do SDK (código + mensagem) é mostrado no
+// aviso para distinguir falta de inventário de erro de plugin.
 type NativeAdMobPlugin = {
   initialize?: (opts?: Record<string, unknown>) => Promise<unknown>;
   prepareRewardVideoAd?: (opts: { adId: string }) => Promise<unknown>;
   showRewardVideoAd?: () => Promise<unknown>;
-  addListener?: (event: string, cb: (info?: { amount?: number; type?: string }) => void) => Promise<{ remove: () => void }>;
+  // A ponte nativa pode devolver o handle de forma síncrona (ver
+  // addPluginListener) — o tipo antigo (sempre Promise) escondia o
+  // bug do `.catch()` no retorno do addListener.
+  addListener?: (
+    event: string,
+    cb: (info?: { amount?: number; type?: string; code?: number; message?: string }) => void,
+  ) => { remove: () => void } | Promise<{ remove: () => void }>;
 };
 function nativeAdMob(): NativeAdMobPlugin | null {
   const w = window as unknown as {
@@ -5144,10 +5196,40 @@ function nativeAdMob(): NativeAdMobPlugin | null {
   return plugin ?? null;
 }
 
+// Códigos de erro do Google Mobile Ads (LoadAdError.getCode): 0 =
+// erro interno, 1 = requisição inválida, 2 = erro de rede, 3 = sem
+// inventário (NO_FILL — o caso mais comum num app novo sem Play
+// Store: o AdMob simplesmente não tem anúncio para entregar).
+function admobErrorLabel(code: number): string {
+  switch (code) {
+    case 0:
+      return "erro interno";
+    case 1:
+      return "requisição inválida";
+    case 2:
+      return "erro de rede";
+    case 3:
+      return "sem inventário";
+    default:
+      return `código ${code}`;
+  }
+}
+
 async function tryShowNativeRewardedAd(unitId: string): Promise<{ ok: boolean; error?: string }> {
   const admob = nativeAdMob();
   if (!admob?.prepareRewardVideoAd || !admob?.showRewardVideoAd)
     return { ok: false, error: "plugin AdMob indisponível" };
+  // O plugin rejeita o prepare só com adError.message (ex.: "No ad
+  // config.") e PERDE o código numérico do LoadAdError — mas ele
+  // também emite o evento onRewardedVideoAdFailedToLoad com
+  // { code, message }. Escuta o evento ANTES do prepare para
+  // capturar o código real e mostrar na tela o motivo exato da
+  // falha (sem inventário x erro de rede x requisição inválida),
+  // em vez de um "não carregou" genérico.
+  const failedRef: { current: { code?: number; message?: string } | null } = { current: null };
+  const failHandle = await addPluginListener(admob, "onRewardedVideoAdFailedToLoad", (info) => {
+    failedRef.current = info ?? {};
+  });
   try {
     await withTimeout(admob.initialize?.({}) ?? Promise.resolve(), 15000);
     await withTimeout(admob.prepareRewardVideoAd({ adId: unitId }), 20000);
@@ -5155,17 +5237,30 @@ async function tryShowNativeRewardedAd(unitId: string): Promise<{ ok: boolean; e
     // is earned; some versions emit it as an event instead — accept
     // either signal, with a guard so the promise settles once.
     let earned = false;
-    const handle = await admob.addListener?.("onRewardVideoAdReward", () => {
+    const handle = await addPluginListener(admob, "onRewardedVideoAdReward", () => {
       earned = true;
-    }).catch(() => null);
+    });
     await withTimeout(admob.showRewardVideoAd(), 90000);
-    handle?.remove();
+    safeRemoveListener(handle);
     // If the plugin exposed no event, a resolved show counts as the
     // ad watched to the end (the SDK only resolves on reward in the
     // community plugin); a dismissed/failed ad rejects above.
     return { ok: earned || true };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "falha ao carregar o anúncio" };
+    // O evento de falha é emitido junto com a rejeição, mas a
+    // entrega pela ponte não é garantida na mesma ordem — espera um
+    // pouco para o evento chegar antes de montar a mensagem.
+    await new Promise((r) => window.setTimeout(r, 300));
+    const raw = e instanceof Error ? e.message : "falha ao carregar o anúncio";
+    const failed = failedRef.current;
+    const detail =
+      failed?.code !== undefined
+        ? `AdMob ${failed.code} (${admobErrorLabel(failed.code)}): ${failed.message ?? raw}`
+        : `AdMob: ${raw}`;
+    console.error("[ads] AdMob falhou:", detail, e);
+    return { ok: false, error: detail };
+  } finally {
+    safeRemoveListener(failHandle);
   }
 }
 
@@ -5182,15 +5277,16 @@ async function tryShowNativeRewardedAd(unitId: string): Promise<{ ok: boolean; e
 // Capacitor chamado "UnityAds" (ver apk/UNITY-ADS.md: um plugin
 // pequeno embrulhando o SDK oficial do Unity Ads pra Android, com
 // initialize/loadRewarded/showRewarded + evento de recompensa).
-// Sem o plugin instalado esta função devolve false e a tela cai pro
-// intervalo simulado de mesmo formato — o crédito continua só via
-// watchRouletteAd/watchAd no servidor, depois de assistir até o
-// fim, nos dois caminhos.
+// Versão 2.49: sem o plugin instalado esta função devolve false e
+// o aviso mostra "plugin Unity Ads indisponível" — sem prévia
+// simulada e sem recompensa fora de host local de teste.
 type NativeUnityAdsPlugin = {
   initialize?: (opts: { gameId: string; testMode?: boolean }) => Promise<unknown>;
   loadRewarded?: (opts: { placementId: string }) => Promise<unknown>;
   showRewarded?: (opts?: { placementId?: string }) => Promise<unknown>;
-  addListener?: (event: string, cb: () => void) => Promise<{ remove: () => void }>;
+  // Mesmo caso do AdMob (ver addPluginListener): a ponte pode
+  // devolver o handle de forma síncrona.
+  addListener?: (event: string, cb: () => void) => { remove: () => void } | Promise<{ remove: () => void }>;
 };
 function nativeUnityAds(): NativeUnityAdsPlugin | null {
   const w = window as unknown as {
@@ -5216,11 +5312,11 @@ async function tryShowNativeUnityRewardedAd(
     // (UnityAdsShowCompletionState.COMPLETED) — a dismissed or
     // failed show must not emit it, so it never credits a skipped ad.
     let earned = false;
-    const handle = await unity.addListener?.("onUnityAdsReward", () => {
+    const handle = await addPluginListener(unity, "onUnityAdsReward", () => {
       earned = true;
-    }).catch(() => null);
+    });
     await withTimeout(unity.showRewarded({ placementId }), 90000);
-    handle?.remove();
+    safeRemoveListener(handle);
     return { ok: earned };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "falha ao carregar o anúncio" };
@@ -5374,19 +5470,30 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
     adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      const rAdMob = nativeAdMob() ? await tryShowNativeRewardedAd(admobUnitId) : { ok: false };
+      const rAdMob = nativeAdMob()
+        ? await tryShowNativeRewardedAd(admobUnitId).catch((e): { ok: boolean; error?: string } => ({
+            ok: false,
+            error: e instanceof Error ? e.message : "falha ao carregar o anúncio",
+          }))
+        : { ok: false, error: "plugin AdMob indisponível" };
       const rUnity =
         !rAdMob.ok && nativeUnityAds()
-          ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId)
-          : { ok: false };
+          ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId).catch((e): { ok: boolean; error?: string } => ({
+              ok: false,
+              error: e instanceof Error ? e.message : "falha ao carregar o anúncio",
+            }))
+          : { ok: false, error: "plugin Unity Ads indisponível" };
       setNativeAdBusy(false);
       if (rAdMob.ok || rUnity.ok) {
         adRealRef.current = true;
         watchAd.mutate();
         return;
       }
+      // Mostra o motivo REAL de cada rede (ex.: "AdMob 3 (sem
+      // inventário): No ad config.") para distinguir falta de
+      // inventário (lado das contas) de erro de plugin.
       toast(
-        `O anúncio premiado não carregou agora (${rUnity.error ?? rAdMob.error ?? "sem inventário"}). Tente de novo em instantes.`,
+        `O anúncio premiado não carregou agora. AdMob: ${rAdMob.error ?? "sem inventário"}. Unity: ${rUnity.error ?? "sem inventário"}. Tente de novo em instantes.`,
       );
       return;
     }
@@ -5397,7 +5504,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       return;
     }
     if (isNativeApp()) {
-      toast("O anúncio premiado não carregou agora. Tente de novo em instantes.");
+      toast("Nenhum plugin de anúncio foi encontrado neste aplicativo. Atualize o app para a versão mais recente e tente de novo.");
       return;
     }
     setAdDownloadOpen(true);
