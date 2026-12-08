@@ -74,6 +74,15 @@
   border-radius: var(--radius);
 }
 
+/* Versão 2.55 (perfil igual à referência): cartões bem redondos com
+   brilho neon roxo — o visual do "Meu Perfil" da foto de referência. */
+.gg-card-round {
+  background: linear-gradient(160deg, rgba(88, 28, 175, 0.32), rgba(21, 11, 38, 0.97) 55%);
+  border: 1.5px solid rgba(168, 85, 247, 0.55);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 0 22px rgba(168, 85, 247, 0.28), 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-radius: 26px;
+}
+
 /* Versão 2.35 (lançamento): the shared buttons got a tighter, more
    modern cut — 10px radius, a hair of letter-spacing, a soft press
    feedback and slightly shallower shadows, so the big CTAs read as

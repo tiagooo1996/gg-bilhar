@@ -290,12 +290,14 @@ export const matchHistory = sqliteTable("match_history", {
   // "online" (ao vivo contra outro usuário) ou "local" (dois jogadores
   // no mesmo aparelho). Só "online" alimenta o Rank Global.
   origin: text("origin").notNull().default("ia"),
+  // Card de perfil (Versão 2.55): o adversário de uma partida online,
+  // para abrir o card dele a partir do histórico. Nulo nas partidas
+  // contra a IA / locais e nas partidas antigas.
+  opponentProfileId: integer("opponent_profile_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
 });
-
-// Friends (Versão 2.22): a directed friendship row between two local
 // profiles (profile_id added friend_profile_id). The friends screen
 // lists them with their real stats; challenging a friend reuses the
 // existing invite-code flow — no fake multiplayer is implied, the row
@@ -308,6 +310,19 @@ export const friends = sqliteTable("friends", {
     .notNull()
     .$defaultFn(() => new Date()),
 }, (t) => [uniqueIndex("friends_profile_friend_uq").on(t.profileId, t.friendProfileId)]);
+
+// Likes de perfil (Versão 2.55): popularidade — uma conta só pode
+// curtir outra uma única vez. O índice único (liker, liked) é a
+// garantia no banco: curtir de novo (mesmo concorrente) não duplica.
+// Descurtir apaga a linha; curtir de novo recria. Nunca o próprio perfil.
+export const likes = sqliteTable("likes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  likerProfileId: integer("liker_profile_id").notNull(),
+  likedProfileId: integer("liked_profile_id").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [uniqueIndex("likes_liker_liked_uq").on(t.likerProfileId, t.likedProfileId)]);
 
 // Rank Global (Versão 2.31): per-season (calendar month, "YYYY-MM")
 // stats fed by recordMatch — season wins and season XP are what the two

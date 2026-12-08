@@ -1,0 +1,6 @@
+# Build manual do APK (v2.47, M-04): keystores NUNCA entram no
+# versionamento. O debug.keystore é gerado localmente pelo build.sh
+# quando não existe (chave padrão de debug do Android). O keystore de
+# release vive fora do repositório.
+*.jks
+*.keystore

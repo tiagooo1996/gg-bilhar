@@ -292,6 +292,10 @@ export const matchHistory = pgTable("match_history", {
   // Rank Global (Versão 2.48): origem da partida — ver o comentário
   // no schema SQLite. Só "online" alimenta o Rank Global.
   origin: text("origin").notNull().default("ia"),
+  // Card de perfil (Versão 2.55): o adversário de uma partida online,
+  // para abrir o card dele a partir do histórico. Nulo nas partidas
+  // contra a IA / locais e nas partidas antigas.
+  opponentProfileId: integer("opponent_profile_id"),
   createdAt: epochMs("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
@@ -306,6 +310,19 @@ export const friends = pgTable("friends", {
     .notNull()
     .$defaultFn(() => new Date()),
 }, (t) => [uniqueIndex("friends_profile_friend_uq").on(t.profileId, t.friendProfileId)]);
+
+// Likes de perfil (Versão 2.55): popularidade — uma conta só pode
+// curtir outra uma única vez. O índice único (liker, liked) é a
+// garantia no banco: curtir de novo (mesmo concorrente) não duplica.
+// Descurtir apaga a linha; curtir de novo recria. Nunca o próprio perfil.
+export const likes = pgTable("likes", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  likerProfileId: integer("liker_profile_id").notNull(),
+  likedProfileId: integer("liked_profile_id").notNull(),
+  createdAt: epochMs("created_at")
+    .notNull()
+    .$defaultFn(() => new Date()),
+}, (t) => [uniqueIndex("likes_liker_liked_uq").on(t.likerProfileId, t.likedProfileId)]);
 
 // Rank Global (Versão 2.31): estatísticas por temporada (mês, "YYYY-MM").
 export const seasonStats = pgTable("season_stats", {

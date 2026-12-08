@@ -78,6 +78,9 @@ export interface MatchConfig {
   opponentAvatarKey?: string;
   opponentPhotoUrl?: string;
   opponentLevel?: number;
+  // Card de perfil (Versão 2.55): id do adversário online, para o
+  // histórico guardar de quem foi a partida.
+  opponentProfileId?: number;
   // Live match (Versão 2.45): a real-time match against another phone.
   // The local player is always seat 0 and the opponent seat 1; the
   // server is authoritative (turn, groups, ball positions). No AI is

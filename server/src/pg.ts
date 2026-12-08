@@ -86,6 +86,7 @@ const PG_MIGRATION_FILES = [
   "0010_equipped_balls.sql",
   "0011_tournament_events_no_bots.sql",
   "0012_seguranca_sessoes_ledger.sql",
+  "0013_likes_perfil_publico.sql",
 ] as const;
 
 export interface PgConnection {

@@ -2480,9 +2480,13 @@ const stateResponse = z.object({
       /** Fase de torneio, quando a partida decidiu uma fase (Versão 2.48). */
       tournamentId: z.number().nullable(),
       tournamentStage: z.string().nullable(),
+      /** Id do adversário online (Versão 2.55) — abre o card dele. */
+      opponentProfileId: z.number().nullable(),
       createdAt: z.string(),
     }),
   ),
+  /** Likes recebidos no perfil (Versão 2.55) — popularidade. */
+  likeCount: z.number(),
 });
 
 async function buildState(ctx: Ctx, profileId: number) {
@@ -2522,6 +2526,12 @@ async function buildState(ctx: Ctx, profileId: number) {
     .where(eq(schema.matchHistory.profileId, profileId))
     .orderBy(desc(schema.matchHistory.id))
     .limit(15);
+  // Likes recebidos no perfil (Versão 2.55) — contagem do banco.
+  const likeRows = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(schema.likes)
+    .where(eq(schema.likes.likedProfileId, profileId));
+  const likeCount = likeRows[0]?.n ?? 0;
   const missions = [];
   for (const [missionId, def] of Object.entries(MISSION_DEFS)) {
     const period = periodFor(missionId);
@@ -2580,8 +2590,10 @@ async function buildState(ctx: Ctx, profileId: number) {
       origin: r.origin ?? "ia",
       tournamentId: r.tournamentId,
       tournamentStage: r.tournamentStage,
+      opponentProfileId: r.opponentProfileId ?? null,
       createdAt: r.createdAt.toISOString(),
     })),
+    likeCount,
   };
 }
 
@@ -2803,6 +2815,8 @@ async function applyMatchResult(
     opponentName?: string;
     tournamentId?: number;
     tournamentStage?: "quarters" | "semis" | "final";
+    /** Id do adversário (Versão 2.55) — só em partida online. */
+    opponentProfileId?: number;
     /** Origem da partida (Versão 2.48): "ia" (contra a IA), "online"
      * (ao vivo contra outro usuário) ou "local" (dois no mesmo
      * aparelho). Só "online" alimenta o Rank Global. */
@@ -3019,6 +3033,8 @@ async function applyMatchResult(
     tournamentStage: input.tournamentStage ?? null,
     // Origem da partida (Versão 2.48): "ia" | "online" | "local".
     origin: input.origin,
+    // Card de perfil (Versão 2.55): id do adversário online.
+    opponentProfileId: input.opponentProfileId ?? null,
   });
   // Rank Global (Versão 2.31/2.48): a mesma partida aceita alimenta
   // as tábuas da temporada — MAS só quando é ONLINE, contra outro
@@ -3467,6 +3483,8 @@ async function finishLiveSession(
         // Versão 2.48: partida online conta para o rank; partida de
         // torneio carrega a prova da fase (quarters/semis/final).
         origin: "online",
+        // Card de perfil (Versão 2.55): o adversário desta partida.
+        opponentProfileId: loser.id,
         tournamentId: state.tournament?.id,
         tournamentStage: state.tournament?.stage,
       },
@@ -3482,6 +3500,8 @@ async function finishLiveSession(
         ballsPotted: state.pottedBy[loserSeat].length,
         opponentName: winner.name,
         origin: "online",
+        // Card de perfil (Versão 2.55): o adversário desta partida.
+        opponentProfileId: winner.id,
         tournamentId: state.tournament?.id,
         tournamentStage: state.tournament?.stage,
       },
@@ -4678,6 +4698,180 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------- perfil público + likes --
+  // Versão 2.55: card de perfil de outro jogador (Rank Global e
+  // histórico de partidas). Devolve SÓ dados públicos — nome, avatar,
+  // foto, nível, XP, itens equipados, medalhas, conquistas e tacos
+  // possuídos. NUNCA e-mail, senha, saldo de moedas/gemas, sessão,
+  // deviceId ou dado de Admin. Ler outro perfil exige estar logado
+  // (sessão válida do chamador), mas não exige ser dono nem Admin.
+  getPublicProfile: defineAction({
+    description:
+      "Returns another player's PUBLIC profile card data (name, avatar, photo, level, XP, equipped items, season medals, achievements, owned cues and like count) — never email, password, wallet balances, session or admin data. Caller must be logged in.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      targetProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+    }),
+    response: z.object({
+      id: z.number(),
+      name: z.string(),
+      avatar: z.string(),
+      photoUrl: z.string(),
+      level: z.number(),
+      xp: z.number(),
+      xpNext: z.number(),
+      wins: z.number(),
+      losses: z.number(),
+      matches: z.number(),
+      ballsPotted: z.number(),
+      equippedCue: z.string(),
+      equippedTable: z.string(),
+      equippedBalls: z.string(),
+      equippedEffect: z.string(),
+      equippedFrame: z.string(),
+      medals: z.array(
+        z.object({
+          season: z.string(),
+          seasonLabel: z.string(),
+          board: z.string(),
+          place: z.number(),
+        }),
+      ),
+      achievements: z.array(z.string()),
+      ownedCueIds: z.array(z.string()),
+      likeCount: z.number(),
+      likedByMe: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.callerProfileId, args.sessionToken);
+      const target = await loadProfileRaw(ctx, args.targetProfileId);
+      if ((target.deleted ?? 0) === 1) throw new Error("Jogador não encontrado.");
+      const pub = await toProfile(ctx, target);
+      const medalRows = await db
+        .select()
+        .from(schema.seasonRewards)
+        .where(eq(schema.seasonRewards.profileId, target.id))
+        .orderBy(desc(schema.seasonRewards.id))
+        .limit(24);
+      const achRows = await db
+        .select()
+        .from(schema.achievements)
+        .where(eq(schema.achievements.profileId, target.id));
+      const invRows = await db
+        .select()
+        .from(schema.inventory)
+        .where(eq(schema.inventory.profileId, target.id));
+      const likeRows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.likes)
+        .where(eq(schema.likes.likedProfileId, target.id));
+      const likedRows = await db
+        .select({ id: schema.likes.id })
+        .from(schema.likes)
+        .where(
+          and(
+            eq(schema.likes.likerProfileId, args.callerProfileId),
+            eq(schema.likes.likedProfileId, target.id),
+          ),
+        )
+        .limit(1);
+      return {
+        id: pub.id,
+        name: pub.name,
+        avatar: pub.avatar,
+        photoUrl: pub.photoUrl,
+        level: pub.level,
+        xp: pub.xp,
+        xpNext: pub.xpNext,
+        wins: pub.wins,
+        losses: pub.losses,
+        matches: pub.matches,
+        ballsPotted: pub.ballsPotted,
+        equippedCue: pub.equippedCue,
+        equippedTable: pub.equippedTable,
+        equippedBalls: pub.equippedBalls,
+        equippedEffect: pub.equippedEffect,
+        equippedFrame: pub.equippedFrame,
+        medals: medalRows.map((r) => ({
+          season: r.season,
+          seasonLabel: seasonLabelPt(r.season),
+          board: r.board,
+          place: r.place,
+        })),
+        achievements: achRows.map((r) => r.achievementId),
+        // O servidor só sabe o slot (cue/table/…) — a raridade vive no
+        // catálogo do cliente, que filtra os raros na vitrine.
+        ownedCueIds: invRows
+          .map((r) => r.itemId)
+          .filter((id) => ITEM_PRICES[id]?.slot === "cue"),
+        likeCount: likeRows[0]?.n ?? 0,
+        likedByMe: likedRows.length > 0,
+      };
+    },
+  }),
+
+  // Like de perfil (Versão 2.55): popularidade. Uma conta só curte
+  // outra uma vez — o índice único (liker, liked) garante no banco,
+  // mesmo com dois cliques concorrentes. A ação recebe a intenção
+  // explícita (liked: true = curtir, false = descurtir), então curtir
+  // duas vezes — sequencial ou concorrente — é idempotente: continua
+  // 1 like, sem aumentar a contagem. Curtir o próprio perfil é
+  // negado. A contagem sempre vem do banco, nunca do que o cliente diz.
+  setLike: defineAction({
+    description:
+      "Sets a profile like: liked=true likes another player's profile once (unique per liker/liked pair, race-safe and idempotent — liking twice still counts 1); liked=false removes the like. Liking your own profile is rejected. Returns the new state and the server-side count.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      targetProfileId: z.number().int().positive(),
+      liked: z.boolean(),
+      sessionToken: z.string().min(8).max(128).optional(),
+    }),
+    response: z.object({ liked: z.boolean(), likeCount: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      if (args.profileId === args.targetProfileId) {
+        throw new Error("Você não pode curtir o seu próprio perfil.");
+      }
+      const target = await loadProfileRaw(ctx, args.targetProfileId);
+      if ((target.deleted ?? 0) === 1) throw new Error("Jogador não encontrado.");
+      if (args.liked) {
+        // onConflictDoNothing: dois cliques concorrentes não duplicam —
+        // o segundo insert esbarra no índice único e vira no-op.
+        await db
+          .insert(schema.likes)
+          .values({ likerProfileId: args.profileId, likedProfileId: args.targetProfileId })
+          .onConflictDoNothing();
+      } else {
+        await db
+          .delete(schema.likes)
+          .where(
+            and(
+              eq(schema.likes.likerProfileId, args.profileId),
+              eq(schema.likes.likedProfileId, args.targetProfileId),
+            ),
+          );
+      }
+      const countRows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.likes)
+        .where(eq(schema.likes.likedProfileId, args.targetProfileId));
+      const likedRows = await db
+        .select({ id: schema.likes.id })
+        .from(schema.likes)
+        .where(
+          and(
+            eq(schema.likes.likerProfileId, args.profileId),
+            eq(schema.likes.likedProfileId, args.targetProfileId),
+          ),
+        )
+        .limit(1);
+      return { liked: likedRows.length > 0, likeCount: countRows[0]?.n ?? 0 };
+    },
+  }),
+
   buyItem: defineAction({
     description: "Buys a shop item with virtual coins or gems and adds it to the inventory.",
     request: z.object({
@@ -4829,6 +5023,11 @@ export const Actions = {
       // abilities were applied. AntiXit judges the parameters; the
       // telemetry never changes the result by itself.
       opponentName: z.string().max(60).optional(),
+      // Card de perfil (Versão 2.55): o id do adversário de uma
+      // partida online, para abrir o card dele no histórico. Só faz
+      // sentido contra outro jogador de verdade (a liquidação ao vivo
+      // preenche; contra a IA/local fica vazio).
+      opponentProfileId: z.number().int().positive().optional(),
       // A3 (v2.53): shots é OBRIGATÓRIO — omitir o campo escapava do
       // strike de telemetria incoerente (o bypass era simplesmente não
       // enviar as tacadas). T8 (v2.54): enviar shots: [] com bolas
@@ -5055,6 +5254,8 @@ export const Actions = {
           difficulty: args.difficulty,
           ballsPotted: args.ballsPotted,
           opponentName: args.opponentName,
+          // Card de perfil (Versão 2.55): id do adversário online.
+          opponentProfileId: args.opponentProfileId,
           // Versão 2.48: partida contra a IA (ou local, no mesmo
           // aparelho) não alimenta o Rank Global — só online conta.
           origin: args.difficulty === "local" ? "local" : "ia",

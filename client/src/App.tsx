@@ -31,6 +31,7 @@ Gem,
 Gift,
 Globe,
 Hand,
+Heart,
 Home,
 ImagePlus,
 Info,
@@ -1142,6 +1143,8 @@ function GameScreen({
         // engine's shot log rides along as AntiXit telemetry — the
         // server judges the parameters of every shot fired.
         opponentName: cfg.opponentName,
+        // Card de perfil (Versão 2.55): id do adversário online.
+        ...(cfg.opponentProfileId ? { opponentProfileId: cfg.opponentProfileId } : {}),
         shots: engineRef.current?.getShotLog() ?? [],
         ...(launch.tournament
           ? { tournamentId: launch.tournament.id, tournamentStage: launch.tournament.stage }
@@ -3402,6 +3405,7 @@ function OnlineScreen({
       const config = buildMatchConfig(profile, m, "ai", "medio");
       config.opponentName = opp.name;
       config.online = true;
+      config.opponentProfileId = opp.profileId;
       config.opponentAvatarKey = opp.avatar;
       config.opponentPhotoUrl = opp.photoUrl || undefined;
       config.opponentLevel = opp.level;
@@ -6787,6 +6791,601 @@ function PassScreen({
   );
 }
 
+// ---------- Versão 2.55: perfil igual à foto de referência ----------
+// Cartões bem redondos (gg-card-round), avatar com coroa e louros
+// dourados, bola 8 decorativa, barra de moedas/gemas com "+", taco
+// usado, medalhas | troféus, estatísticas — na mesma ordem da foto.
+// Os componentes abaixo são compartilhados entre o "Meu Perfil" e o
+// card de outro jogador (PlayerCardModal), para os dois terem o mesmo
+// layout.
+
+function LaurelBranch({ flip = false, height = 84 }: { flip?: boolean; height?: number }) {
+  const gid = flip ? "laurelGoldR" : "laurelGoldL";
+  const leaves = [
+    { x: 15, y: 6, r: -18 },
+    { x: 7, y: 18, r: -52 },
+    { x: 23, y: 18, r: 52 },
+    { x: 5, y: 34, r: -68 },
+    { x: 25, y: 34, r: 68 },
+    { x: 6, y: 50, r: -78 },
+    { x: 24, y: 50, r: 78 },
+    { x: 11, y: 64, r: -58 },
+    { x: 19, y: 64, r: 58 },
+  ];
+  return (
+    <svg width={30} height={height} viewBox="0 0 30 72" aria-hidden style={flip ? { transform: "scaleX(-1)" } : undefined}>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#ffe9a8" />
+          <stop offset="55%" stopColor="#f5c542" />
+          <stop offset="100%" stopColor="#b97f10" />
+        </linearGradient>
+      </defs>
+      <path d="M15 70 C 9 52, 9 28, 15 4" fill="none" stroke="#b97f10" strokeWidth={2} strokeLinecap="round" />
+      {leaves.map((l, i) => (
+        <ellipse key={i} cx={l.x} cy={l.y} rx={4.2} ry={8.5} fill={`url(#${gid})`} transform={`rotate(${l.r} ${l.x} ${l.y})`} />
+      ))}
+    </svg>
+  );
+}
+
+/** Avatar com coroa dourada e louros, como na foto de referência. */
+function LaurelAvatar({
+  avatarKey,
+  photoUrl,
+  frame,
+  size = 100,
+}: {
+  avatarKey: string;
+  photoUrl?: string;
+  frame?: string;
+  size?: number;
+}) {
+  return (
+    <span className="relative inline-flex shrink-0" style={{ width: size + 40, height: size + 12 }}>
+      <span className="absolute top-1/2 left-0 -translate-y-1/2">
+        <LaurelBranch height={Math.round(size * 0.86)} />
+      </span>
+      <span className="absolute top-1/2 right-0 -translate-y-1/2">
+        <LaurelBranch flip height={Math.round(size * 0.86)} />
+      </span>
+      <span className="absolute top-0 left-1/2 z-10 -translate-x-1/2">
+        <Crown size={Math.round(size * 0.34)} className="text-[#f5c542]" fill="#f5c542" strokeWidth={2} aria-label="Coroa" />
+      </span>
+      <span className="absolute top-[12px] left-1/2 -translate-x-1/2">
+        <AvatarBadge avatarKey={avatarKey} photoUrl={photoUrl} frame={frame ?? "#f5c542"} size={size} />
+      </span>
+    </span>
+  );
+}
+
+/** Bola 8 decorativa com taco atravessado, como na foto de referência. */
+function EightBallDecor({ size = 84 }: { size?: number }) {
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }} aria-hidden>
+      <div
+        className="absolute rounded-full"
+        style={{
+          width: size * 1.45,
+          height: 7,
+          background: "linear-gradient(90deg,#8a5a1e,#f5c542 45%,#7c4a12)",
+          transform: "rotate(-38deg)",
+          left: -size * 0.22,
+          top: size * 0.6,
+          borderRadius: 4,
+          boxShadow: "0 2px 6px rgba(0,0,0,0.5)",
+        }}
+      />
+      <div
+        className="absolute inset-0 rounded-full"
+        style={{
+          background: "radial-gradient(circle at 32% 28%, #6b7280, #050505 52%, #111)",
+          boxShadow: "0 8px 20px rgba(0,0,0,0.65), inset 0 -4px 10px rgba(0,0,0,0.8)",
+        }}
+      >
+        <div
+          className="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white font-black text-black"
+          style={{ width: size * 0.46, height: size * 0.46, fontSize: size * 0.3 }}
+        >
+          8
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Botão de Like (popularidade): coração + contagem. No próprio perfil
+ * mostra só a contagem recebida (sem curtir a si mesmo). */
+function LikeButton({
+  count,
+  liked,
+  isOwn,
+  busy,
+  onToggle,
+}: {
+  count: number;
+  liked: boolean;
+  isOwn: boolean;
+  busy: boolean;
+  onToggle?: () => void;
+}) {
+  const active = liked || isOwn;
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-black/35 px-3 py-1.5 text-sm font-black"
+      disabled={isOwn || busy}
+      onClick={onToggle}
+      aria-label={isOwn ? `${fmt(count)} curtidas recebidas` : liked ? "Remover curtida" : "Curtir este perfil"}
+      title={isOwn ? "Sua popularidade — outros jogadores curtem seu perfil" : liked ? "Você já curtiu — toque para remover" : "Curtir este perfil"}
+    >
+      <Heart size={17} className={active ? "text-[#f5c542]" : "text-[var(--dim)]"} fill={active ? "#f5c542" : "none"} aria-hidden />
+      <span className={active ? "text-[#f5c542]" : "text-[var(--dim)]"}>{fmt(count)}</span>
+      <span className="text-xs font-bold text-[var(--dim)]">{count === 1 ? "curtida" : "curtidas"}</span>
+    </button>
+  );
+}
+
+type HeroProfileData = {
+  name: string;
+  avatarKey: string;
+  photoUrl?: string;
+  frameCss: string;
+  level: number;
+  xp: number;
+  xpNext: number;
+  likeCount: number;
+  likedByMe: boolean;
+  isOwn: boolean;
+};
+
+/** Cartão do jogador da foto de referência: avatar com coroa e louros,
+ * nome + lápis, pílula de nível, XP e bola 8 decorativa. */
+function ProfileHeroCard({
+  data,
+  onEditName,
+  onToggleLike,
+  likeBusy = false,
+}: {
+  data: HeroProfileData;
+  onEditName?: () => void;
+  onToggleLike?: () => void;
+  likeBusy?: boolean;
+}) {
+  const xpPct = Math.min(100, Math.round((data.xp / Math.max(1, data.xpNext)) * 100));
+  return (
+    <div className="gg-card-round relative overflow-hidden p-4">
+      <div className="flex items-center gap-3">
+        <LaurelAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} size={100} />
+        <div className="min-w-0 flex-1 pr-20">
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-2xl leading-tight font-black">{data.name}</h2>
+            {onEditName && (
+              <button
+                type="button"
+                className="gg-btn-ghost flex h-8 w-8 shrink-0 items-center justify-center !rounded-lg"
+                onClick={onEditName}
+                aria-label="Editar nome"
+              >
+                <Pencil size={15} aria-hidden />
+              </button>
+            )}
+          </div>
+          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm font-black">
+            <span className="flex items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2.5 py-0.5 text-[var(--accent)]">
+              <Star size={13} aria-hidden /> Nível {data.level}
+            </span>
+            <span className="text-[var(--dim)] tabular-nums">
+              {fmt(data.xp)} / {fmt(data.xpNext)} XP
+            </span>
+          </p>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/60" role="progressbar" aria-valuenow={xpPct} aria-label="Experiência">
+            <div className="h-full rounded-full bg-gradient-to-r from-[#c084fc] to-[#7c3aed]" style={{ width: `${xpPct}%` }} />
+          </div>
+          <div className="mt-2.5">
+            <LikeButton count={data.likeCount} liked={data.likedByMe} isOwn={data.isOwn} busy={likeBusy} onToggle={onToggleLike} />
+          </div>
+        </div>
+      </div>
+      <div className="absolute -top-3 -right-2 opacity-95">
+        <EightBallDecor size={84} />
+      </div>
+    </div>
+  );
+}
+
+/** Barra de moedas/gemas da foto: valores grandes com botões "+" que
+ * levam para a Recarga. */
+function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; onRecharge: () => void }) {
+  return (
+    <div className="gg-card-round mt-3 flex items-center px-4 py-3">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-2"
+        onClick={onRecharge}
+        aria-label={`Saldo: ${fmt(coins)} moedas. Abrir a área de recarga.`}
+      >
+        <span
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+          style={{ background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}
+        >
+          <Coins size={18} className="text-[#5c3d05]" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1 text-left text-xl font-black text-[var(--gold)] tabular-nums">{fmt(coins)}</span>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#ffd964] to-[#d99a06] text-xl leading-none font-black text-[#3a2703]" aria-hidden>
+          +
+        </span>
+      </button>
+      <span className="mx-3 h-9 w-px shrink-0 bg-[var(--border)]" aria-hidden />
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-2"
+        onClick={onRecharge}
+        aria-label={`Saldo: ${fmt(gems)} diamantes. Abrir a área de recarga.`}
+      >
+        <span
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+          style={{ background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}
+        >
+          <Gem size={18} className="text-[#082f49]" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1 text-left text-xl font-black text-sky-300 tabular-nums">{fmt(gems)}</span>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#ffd964] to-[#d99a06] text-xl leading-none font-black text-[#3a2703]" aria-hidden>
+          +
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/** Cartão "Taco Usado" da foto: arte do taco equipado + "Ver Detalhes". */
+function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => void }) {
+  const cue = itemById(cueId);
+  return (
+    <div className="gg-card-round relative mt-3 overflow-hidden px-4 py-3">
+      <p className="flex items-center gap-2 text-base font-black">
+        <span className="inline-block h-1.5 w-7 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden />
+        Taco Usado
+      </p>
+      <div className="relative mt-1 h-[76px]">
+        <ItemPreviewLazy item={cue} height={76} spin />
+        <button
+          type="button"
+          className="absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-1 rounded-full border border-[var(--accent)] bg-black/65 px-3 py-1.5 text-sm font-black"
+          onClick={onDetails}
+          aria-label={`Ver detalhes do taco ${cue.name}`}
+        >
+          Ver Detalhes <ChevronRight size={15} aria-hidden />
+        </button>
+      </div>
+      <p className="mt-1 text-center text-sm font-black text-[var(--dim)]">{cue.name}</p>
+    </div>
+  );
+}
+
+type SeasonMedalLike = { season: string; seasonLabel: string; board: string; place: number };
+
+/** Cartão "Medalhas | Troféus" da foto: medalhas por colocação
+ * (Campeão/Veterano/Expert) à esquerda, troféu + vitórias à direita. */
+function MedalsTrophiesCard({
+  medals,
+  wins,
+  onAchievements,
+}: {
+  medals: SeasonMedalLike[];
+  wins: number;
+  onAchievements?: () => void;
+}) {
+  const MEDAL_META = [
+    { place: 1, label: "Campeão", color: "#f5c542" },
+    { place: 2, label: "Veterano", color: "#c0c6d4" },
+    { place: 3, label: "Expert", color: "#d08a4e" },
+  ] as const;
+  return (
+    <div className="gg-card-round mt-3 grid grid-cols-2 divide-x divide-[var(--border)]">
+      <div className="p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Medal size={18} className="text-[var(--gold)]" aria-hidden /> Medalhas
+        </p>
+        <div className="mt-3 flex items-start justify-around">
+          {MEDAL_META.map((meta) => {
+            const earned = medals.find((m) => m.place === meta.place);
+            return (
+              <div key={meta.place} className="flex w-16 flex-col items-center gap-1 text-center" style={{ opacity: earned ? 1 : 0.4 }}>
+                <Medal size={42} style={{ color: earned ? meta.color : "var(--dim)" }} fill={earned ? meta.color : "none"} aria-hidden />
+                <span className="text-xs leading-tight font-black">{meta.label}</span>
+                {earned && (
+                  <span className="text-[10px] leading-tight font-bold text-[var(--dim)]">
+                    {earned.board === "nivel" ? "Nível" : "Vitórias"} • {earned.seasonLabel}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Trophy size={18} className="text-[var(--gold)]" aria-hidden /> Troféus
+        </p>
+        <div className="mt-3 flex items-center gap-3">
+          <Trophy size={54} className="shrink-0 text-[var(--gold)]" fill="#f5c542" aria-hidden />
+          <span>
+            <span className="block text-3xl leading-none font-black tabular-nums">{fmt(wins)}</span>
+            <span className="mt-1 block text-xs font-bold text-[var(--dim)]">Vitórias</span>
+          </span>
+        </div>
+        {onAchievements && (
+          <button type="button" className="gg-btn-ghost mt-3 px-2.5 py-1 text-[11px]" onClick={onAchievements}>
+            Ver conquistas
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Cartão "Estatísticas" da foto: 3 caixas — Vitórias, Derrotas,
+ * Vitórias %. */
+function StatsRow({ wins, losses, winRate }: { wins: number; losses: number; winRate: number }) {
+  const box = (icon: React.ReactNode, value: string, label: string) => (
+    <div className="rounded-[20px] border border-[var(--border)] bg-black/25 p-3 text-center">
+      <span className="flex justify-center">{icon}</span>
+      <span className="mt-1 block text-2xl leading-none font-black tabular-nums">{value}</span>
+      <span className="mt-1 block text-xs font-bold text-[var(--dim)]">{label}</span>
+    </div>
+  );
+  return (
+    <div className="gg-card-round mt-3 p-4">
+      <p className="flex items-center gap-2 font-black">
+        <span className="flex items-end gap-0.5" aria-hidden>
+          <span className="w-1.5 rounded-sm bg-[var(--gold)]" style={{ height: 10 }} />
+          <span className="w-1.5 rounded-sm bg-[var(--gold)]" style={{ height: 15 }} />
+          <span className="w-1.5 rounded-sm bg-[var(--gold)]" style={{ height: 19 }} />
+        </span>
+        Estatísticas
+      </p>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {box(<Swords size={22} className="text-[var(--gold)]" aria-hidden />, fmt(wins), "Vitórias")}
+        {box(<X size={22} className="text-red-400" aria-hidden />, fmt(losses), "Derrotas")}
+        {box(<Trophy size={22} className="text-[var(--gold)]" aria-hidden />, `${winRate}%`, "Vitórias %")}
+      </div>
+    </div>
+  );
+}
+
+/** Vitrine de tacos raros (Versão 2.54): arte girando, selo de rank e
+ * "Equipado" no taco em uso. Compartilhada entre o próprio perfil e o
+ * card de outro jogador. */
+function RareCueShowcase({
+  ownedItems,
+  equippedCue,
+  onShop,
+}: {
+  ownedItems: string[];
+  equippedCue: string;
+  onShop: () => void;
+}) {
+  const RARITY_ORDER = { lendario: 3, epico: 2, raro: 1, comum: 0 } as const;
+  const rareCues = getShopItems()
+    .filter((i) => i.category === "tacos" && i.rarity !== "comum" && ownedItems.includes(i.id))
+    .sort((a, b) => RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity] || b.price - a.price);
+  return (
+    <>
+      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
+        <Sparkles size={17} className="text-[var(--gold)]" /> Coleção de tacos
+      </h3>
+      {rareCues.length === 0 ? (
+        <div className="gg-card-round p-4 text-center">
+          <p className="text-sm font-bold text-[var(--dim)]">Nenhum taco raro ainda — os lendários te esperam na loja.</p>
+          <button type="button" className="gg-btn-gold mt-2 px-3 py-1.5 text-sm" onClick={onShop}>
+            Ver tacos na loja
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-2">
+          {rareCues.map((item) => {
+            const equipped = equippedCue === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="gg-panel relative overflow-hidden p-2 text-left"
+                style={equipped ? { borderColor: "var(--gold)" } : undefined}
+                onClick={onShop}
+                aria-label={`${item.name}, ${RARITY_LABELS[item.rarity]}${equipped ? ", equipado" : ""}`}
+              >
+                <span
+                  className="absolute top-1.5 left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-black"
+                  style={{
+                    background: "rgba(5,2,12,0.72)",
+                    color: RANK_COLORS[rankOf(item)],
+                    border: `1.5px solid ${RANK_COLORS[rankOf(item)]}`,
+                  }}
+                >
+                  {rankOf(item)}
+                </span>
+                {equipped && (
+                  <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-[var(--gold)] px-1.5 py-0.5 text-[9px] font-black text-black">
+                    Equipado
+                  </span>
+                )}
+                <span className="block h-[84px] overflow-hidden rounded-lg">
+                  <ItemPreviewLazy item={item} height={84} spin />
+                </span>
+                <span className="mt-1 block truncate text-[11px] leading-tight font-black">{item.name.replace("Taco ", "")}</span>
+                <span className="block text-[10px] font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
+                  {RARITY_LABELS[item.rarity]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Ícone de cada conquista (compartilhado entre o perfil e o card). */
+function achIconShared(icon: string, size: number) {
+  if (icon === "medal") return <Medal size={size} aria-hidden />;
+  if (icon === "crown") return <Crown size={size} aria-hidden />;
+  if (icon === "target") return <Target size={size} aria-hidden />;
+  if (icon === "flame") return <Flame size={size} aria-hidden />;
+  if (icon === "zap") return <Zap size={size} aria-hidden />;
+  if (icon === "coins") return <Coins size={size} aria-hidden />;
+  if (icon === "award") return <Award size={size} aria-hidden />;
+  if (icon === "package") return <Package size={size} aria-hidden />;
+  if (icon === "nine") return <span className="text-lg leading-none font-black">9</span>;
+  return <Trophy size={size} aria-hidden />;
+}
+
+/** Grade de troféus (conquistas): desbloqueadas em dourado, bloqueadas
+ * em cinza com cadeado. */
+function AchievementsGrid({ achievements }: { achievements: string[] }) {
+  return (
+    <div className="mt-2 grid grid-cols-5 gap-1.5">
+      {ACHIEVEMENTS.map((a) => {
+        const unlocked = achievements.includes(a.id);
+        return (
+          <div
+            key={a.id}
+            title={`${a.title} — ${a.desc}`}
+            className="flex flex-col items-center gap-1 rounded-xl border p-2 text-center"
+            style={{
+              borderColor: unlocked ? "rgba(245,197,66,0.5)" : "var(--border)",
+              background: unlocked ? "rgba(245,197,66,0.08)" : "rgba(0,0,0,0.25)",
+              color: unlocked ? "var(--gold)" : "var(--dim)",
+              opacity: unlocked ? 1 : 0.55,
+            }}
+          >
+            {unlocked ? achIconShared(a.icon, 20) : <Lock size={18} aria-hidden />}
+            <span className="text-[9px] leading-tight font-black">{a.title}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+
+/** Card de perfil de outro jogador (Versão 2.55): modal aberto a partir
+ * do Rank Global (tocar no nome) ou do histórico de partidas (tocar no
+ * nome do adversário). Mesmo layout do "Meu Perfil", só visualização —
+ * sem saldos, sem edição, sem nenhuma ação sobre a conta dele. */
+function PlayerCardModal({
+  targetProfileId,
+  viewerProfileId,
+  onClose,
+  go,
+  toast,
+}: {
+  targetProfileId: number;
+  viewerProfileId: number;
+  onClose: () => void;
+  go: (s: Screen) => void;
+  toast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const q = useQuery({
+    queryKey: ["publicProfile", targetProfileId],
+    queryFn: () => api.getPublicProfile({ callerProfileId: viewerProfileId, targetProfileId }),
+  });
+  const likeMut = useMutation({
+    mutationFn: async () =>
+      api.setLike({ profileId: viewerProfileId, targetProfileId, liked: !(data?.likedByMe ?? false) }),
+    onSuccess: (r) => {
+      toast(r.liked ? "Você curtiu este perfil!" : "Like removido.");
+      void queryClient.invalidateQueries({ queryKey: ["publicProfile", targetProfileId] });
+      void queryClient.invalidateQueries({ queryKey: ["state", viewerProfileId] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Não foi possível curtir."),
+  });
+  const data = q.data;
+  const isOwn = targetProfileId === viewerProfileId;
+  const winRate = data && data.matches > 0 ? Math.round((data.wins / data.matches) * 100) : 0;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Perfil do jogador"
+      onClick={onClose}
+    >
+      <div className="my-4 w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-3">
+          <h2 className="flex-1 text-center text-2xl font-black tracking-wide">Perfil do jogador</h2>
+          <button type="button" className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center" onClick={onClose} aria-label="Fechar perfil">
+            <X size={22} aria-hidden />
+          </button>
+        </div>
+        {q.isPending && (
+          <div className="gg-card-round mt-4 p-6 text-center">
+            <p className="font-black">Carregando perfil…</p>
+          </div>
+        )}
+        {q.isError && (
+          <div className="gg-card-round mt-4 p-6 text-center">
+            <p className="font-black">Não foi possível abrir este perfil.</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">O jogador pode ter apagado a conta ou você precisa entrar de novo.</p>
+            <button type="button" className="gg-btn-gold mt-3 px-4 py-2 text-sm" onClick={onClose}>
+              Fechar
+            </button>
+          </div>
+        )}
+        {data && (
+          <>
+            <div className="mt-4">
+              <ProfileHeroCard
+                data={{
+                  name: data.name,
+                  avatarKey: data.avatar,
+                  photoUrl: data.photoUrl || undefined,
+                  frameCss: itemById(data.equippedFrame).frameCss ?? "transparent",
+                  level: data.level,
+                  xp: data.xp,
+                  xpNext: data.xpNext,
+                  likeCount: data.likeCount,
+                  likedByMe: data.likedByMe,
+                  isOwn,
+                }}
+                onToggleLike={isOwn ? undefined : () => likeMut.mutate()}
+                likeBusy={likeMut.isPending}
+              />
+            </div>
+            <UsedCueCard
+              cueId={data.equippedCue}
+              onDetails={() => {
+                onClose();
+                go("shop");
+              }}
+            />
+            <MedalsTrophiesCard medals={data.medals} wins={data.wins} />
+            <StatsRow wins={data.wins} losses={data.losses} winRate={winRate} />
+            <RareCueShowcase
+              ownedItems={data.ownedCueIds}
+              equippedCue={data.equippedCue}
+              onShop={() => {
+                onClose();
+                go("shop");
+              }}
+            />
+            <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
+              <Trophy size={17} className="text-[var(--gold)]" /> Troféus
+            </h3>
+            <div className="gg-card-round p-4">
+              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
+                Troféus — {data.achievements.length} de {ACHIEVEMENTS.length} conquistas
+              </p>
+              <AchievementsGrid achievements={data.achievements} />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () => void; go: (s: Screen) => void; toast: (m: string) => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
@@ -6800,6 +7399,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [nameError, setNameError] = useState("");
+  const [viewProfileId, setViewProfileId] = useState<number | null>(null);
   const rename = useMutation({
     mutationFn: async (name: string) => api.renameProfile({ profileId: profile.id, name }),
     onSuccess: () => {
@@ -6821,9 +7421,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   });
   const ownedAvatars = getShopItems().filter((i) => i.category === "avatares" && state.ownedItems.includes(i.id));
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
-  const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, profile.xpNext)) * 100));
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
-  const frameCrown = itemById(profile.equippedFrame).crown ?? false;
 
   const uploadPhoto = useMutation({
     mutationFn: async (file: File) => {
@@ -6857,109 +7455,110 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
     setPhotoBusy(true);
     uploadPhoto.mutate(file);
   };
-  const stat = (label: string, value: string) => (
-    <div className="gg-panel p-3 text-center">
-      <p className="text-xl font-black">{value}</p>
-      <p className="text-[10px] font-bold tracking-wide whitespace-nowrap text-[var(--dim)] uppercase">{label}</p>
-    </div>
-  );
-  const achIcon = (icon: string, size: number) => {
-    if (icon === "medal") return <Medal size={size} aria-hidden />;
-    if (icon === "crown") return <Crown size={size} aria-hidden />;
-    if (icon === "target") return <Target size={size} aria-hidden />;
-    if (icon === "flame") return <Flame size={size} aria-hidden />;
-    if (icon === "zap") return <Zap size={size} aria-hidden />;
-    if (icon === "coins") return <Coins size={size} aria-hidden />;
-    if (icon === "award") return <Award size={size} aria-hidden />;
-    if (icon === "package") return <Package size={size} aria-hidden />;
-    if (icon === "nine") return <span className="text-lg leading-none font-black">9</span>;
-    return <Trophy size={size} aria-hidden />;
+  const scrollToPersonalizacao = () =>
+    document.getElementById("personalizacao")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const startRename = () => {
+    setNameDraft(profile.name);
+    setNameError("");
+    setEditingName(true);
+    scrollToPersonalizacao();
   };
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
-      <ScreenHeader title="Meu Perfil" onBack={back} />
-      <div className="gg-panel mt-4 p-4">
-        <div className="flex items-center gap-3">
-          <AvatarBadge avatarKey={profile.avatar} size={76} frame={frameCss} crown={frameCrown} photoUrl={profile.photoUrl} />
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-xl leading-tight font-black">{profile.name}</h2>
-            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-black">
-              <span className="flex items-center gap-1 rounded-full bg-[rgba(168,85,247,0.18)] px-2 py-0.5 text-[var(--accent)]">
-                <Medal size={12} aria-hidden /> Nível {profile.level}
-              </span>
-              <span className="text-[var(--dim)]">
-                {fmt(profile.xp)} / {fmt(profile.xpNext)} XP
-              </span>
-            </p>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={xpPct} aria-label="Experiência">
-              <div className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#2563eb]" style={{ width: `${xpPct}%` }} />
-            </div>
-          </div>
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          <span className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[rgba(245,197,66,0.12)] px-2 py-1.5 text-sm font-black text-[var(--gold)]">
-            <Coins size={15} aria-hidden /> {fmt(profile.coins)}
-          </span>
-          <span className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[rgba(56,189,248,0.12)] px-2 py-1.5 text-sm font-black text-sky-200">
-            <Gem size={15} className="text-sky-300" aria-hidden /> {fmt(profile.gems)}
-          </span>
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
-          <input
-            ref={galleryRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            aria-label="Enviar foto da galeria"
-            onChange={(e) => {
-              onPickPhoto(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
-          <input
-            ref={cameraRef}
-            type="file"
-            accept="image/*"
-            capture="user"
-            className="hidden"
-            aria-label="Tirar foto com a câmera"
-            onChange={(e) => {
-              onPickPhoto(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
-          <button
-            type="button"
-            className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
-            disabled={photoBusy}
-            onClick={() => galleryRef.current?.click()}
-          >
-            <ImagePlus size={14} /> {photoBusy ? "Enviando…" : profile.photoUrl ? "Trocar foto" : "Enviar foto"}
-          </button>
-          <button
-            type="button"
-            className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
-            disabled={photoBusy}
-            onClick={() => cameraRef.current?.click()}
-          >
-            <Camera size={14} /> Tirar foto
-          </button>
-          {profile.photoUrl && (
-            <button
-              type="button"
-              className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-red-300"
-              disabled={removePhoto.isPending}
-              onClick={() => removePhoto.mutate()}
-            >
-              <Trash2 size={14} /> Remover
-            </button>
-          )}
-        </div>
-        {photoError && <p className="mt-2 text-center text-sm font-semibold text-red-400">{photoError}</p>}
+      {/* topo igual à foto de referência: voltar, título central, engrenagem */}
+      <div className="flex items-center gap-3 pt-4 pt-safe">
+        <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
+          <ChevronLeft size={22} aria-hidden />
+        </button>
+        <h1 className="flex-1 text-center text-2xl font-black tracking-wide">Meu Perfil</h1>
+        <button
+          type="button"
+          onClick={scrollToPersonalizacao}
+          aria-label="Personalização"
+          className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center"
+        >
+          <Settings size={22} aria-hidden />
+        </button>
       </div>
 
+      <div className="mt-4">
+        <ProfileHeroCard
+          data={{
+            name: profile.name,
+            avatarKey: profile.avatar,
+            photoUrl: profile.photoUrl,
+            frameCss,
+            level: profile.level,
+            xp: profile.xp,
+            xpNext: profile.xpNext,
+            likeCount: state.likeCount,
+            likedByMe: false,
+            isOwn: true,
+          }}
+          onEditName={startRename}
+        />
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+        <input
+          ref={galleryRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          aria-label="Enviar foto da galeria"
+          onChange={(e) => {
+            onPickPhoto(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="user"
+          className="hidden"
+          aria-label="Tirar foto com a câmera"
+          onChange={(e) => {
+            onPickPhoto(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
+          disabled={photoBusy}
+          onClick={() => galleryRef.current?.click()}
+        >
+          <ImagePlus size={14} /> {photoBusy ? "Enviando…" : profile.photoUrl ? "Trocar foto" : "Enviar foto"}
+        </button>
+        <button
+          type="button"
+          className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
+          disabled={photoBusy}
+          onClick={() => cameraRef.current?.click()}
+        >
+          <Camera size={14} /> Tirar foto
+        </button>
+        {profile.photoUrl && (
+          <button
+            type="button"
+            className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-red-300"
+            disabled={removePhoto.isPending}
+            onClick={() => removePhoto.mutate()}
+          >
+            <Trash2 size={14} /> Remover
+          </button>
+        )}
+      </div>
+      {photoError && <p className="mt-2 text-center text-sm font-semibold text-red-400">{photoError}</p>}
+
+      <WalletBar coins={profile.coins} gems={profile.gems} onRecharge={() => go("recarga")} />
+      <UsedCueCard cueId={profile.equippedCue} onDetails={() => go("shop")} />
+      <MedalsTrophiesCard medals={state.medals} wins={profile.wins} onAchievements={() => go("achievements")} />
+      <StatsRow wins={profile.wins} losses={profile.losses} winRate={winRate} />
+      <RareCueShowcase ownedItems={state.ownedItems} equippedCue={profile.equippedCue} onShop={() => go("shop")} />
+
       {/* personalization: name + preset avatar (Versão 2.23) */}
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
+      <h3 id="personalizacao" className="mt-6 mb-2 flex scroll-mt-4 items-center gap-2 font-black">
         <Sparkles size={17} className="text-[var(--gold)]" /> Personalização
       </h3>
       <div className="gg-panel p-4">
@@ -7010,11 +7609,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             <button
               type="button"
               className="gg-btn-ghost flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-sm"
-              onClick={() => {
-                setNameDraft(profile.name);
-                setNameError("");
-                setEditingName(true);
-              }}
+              onClick={startRename}
             >
               <Pencil size={14} aria-hidden /> Editar nome
             </button>
@@ -7057,98 +7652,6 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
           </button>
         </div>
       </div>
-
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        {stat("Vitórias", fmt(profile.wins))}
-        {stat("Derrotas", fmt(profile.losses))}
-        {stat("Vitórias %", `${winRate}%`)}
-        {stat("Partidas", fmt(profile.matches))}
-        {stat("Bolas", fmt(profile.ballsPotted))}
-        {stat("Itens", fmt(state.ownedItems.length))}
-      </div>
-
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Sparkles size={17} className="text-[var(--gold)]" /> Equipado agora
-      </h3>
-      <div className="gg-panel divide-y divide-[var(--border)]">
-        {[
-          ["Taco", profile.equippedCue],
-          ["Mesa", profile.equippedTable],
-          ["Bolas", profile.equippedBalls],
-          ["Efeito de tacada", profile.equippedEffect],
-          ["Moldura", profile.equippedFrame],
-        ].map(([label, id]) => (
-          <button key={label} type="button" className="flex w-full items-center justify-between px-4 py-3 text-left" onClick={() => go("shop")}>
-            <span className="text-sm font-bold text-[var(--dim)]">{label}</span>
-            <span className="flex items-center gap-1 font-black">
-              {itemById(id!).name} <ChevronRight size={15} className="text-[var(--dim)]" />
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {/* Coleção de tacos raros (Versão 2.54): the rare/epic/legendary
-          cues the player owns, as a showcase — art, name, rank seal and
-          rarity. Tapping a cue opens the shop. */}
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Sparkles size={17} className="text-[var(--gold)]" /> Coleção de tacos
-      </h3>
-      {(() => {
-        const RARITY_ORDER = { lendario: 3, epico: 2, raro: 1, comum: 0 } as const;
-        const rareCues = getShopItems()
-          .filter((i) => i.category === "tacos" && i.rarity !== "comum" && state.ownedItems.includes(i.id))
-          .sort((a, b) => RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity] || b.price - a.price);
-        if (rareCues.length === 0) {
-          return (
-            <div className="gg-panel p-4 text-center">
-              <p className="text-sm font-bold text-[var(--dim)]">Nenhum taco raro ainda — os lendários te esperam na loja.</p>
-              <button type="button" className="gg-btn-gold mt-2 px-3 py-1.5 text-sm" onClick={() => go("shop")}>
-                Ver tacos na loja
-              </button>
-            </div>
-          );
-        }
-        return (
-          <div className="grid grid-cols-3 gap-2">
-            {rareCues.map((item) => {
-              const equipped = profile.equippedCue === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="gg-panel relative overflow-hidden p-2 text-left"
-                  style={equipped ? { borderColor: "var(--gold)" } : undefined}
-                  onClick={() => go("shop")}
-                  aria-label={`${item.name}, ${RARITY_LABELS[item.rarity]}${equipped ? ", equipado" : ""}`}
-                >
-                  <span
-                    className="absolute top-1.5 left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-black"
-                    style={{
-                      background: "rgba(5,2,12,0.72)",
-                      color: RANK_COLORS[rankOf(item)],
-                      border: `1.5px solid ${RANK_COLORS[rankOf(item)]}`,
-                    }}
-                  >
-                    {rankOf(item)}
-                  </span>
-                  {equipped && (
-                    <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-[var(--gold)] px-1.5 py-0.5 text-[9px] font-black text-black">
-                      Equipado
-                    </span>
-                  )}
-                  <span className="block h-[84px] overflow-hidden rounded-lg">
-                    <ItemPreviewLazy item={item} height={84} spin />
-                  </span>
-                  <span className="mt-1 block truncate text-[11px] leading-tight font-black">{item.name.replace("Taco ", "")}</span>
-                  <span className="block text-[10px] font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
-                    {RARITY_LABELS[item.rarity]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        );
-      })()}
 
       {/* Medalhas e Troféus (Versão 2.31): the display case the owner
           asked for — season medals from the Rank Global, the medal
@@ -7231,27 +7734,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             Ver conquistas
           </button>
         </div>
-        <div className="mt-2 grid grid-cols-5 gap-1.5">
-          {ACHIEVEMENTS.map((a) => {
-            const unlocked = state.achievements.includes(a.id);
-            return (
-              <div
-                key={a.id}
-                title={`${a.title} — ${a.desc}`}
-                className="flex flex-col items-center gap-1 rounded-xl border p-2 text-center"
-                style={{
-                  borderColor: unlocked ? "rgba(245,197,66,0.5)" : "var(--border)",
-                  background: unlocked ? "rgba(245,197,66,0.08)" : "rgba(0,0,0,0.25)",
-                  color: unlocked ? "var(--gold)" : "var(--dim)",
-                  opacity: unlocked ? 1 : 0.55,
-                }}
-              >
-                {unlocked ? achIcon(a.icon, 20) : <Lock size={18} aria-hidden />}
-                <span className="text-[9px] leading-tight font-black">{a.title}</span>
-              </div>
-            );
-          })}
-        </div>
+        <AchievementsGrid achievements={state.achievements} />
       </div>
 
       <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
@@ -7270,7 +7753,25 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
                 <span className={m.won ? "text-green-400" : "text-red-400"}>{m.won ? "Vitória" : "Derrota"}</span>
                 {" • "}
                 {m.mode === "9ball" ? "9 Ball" : "8 Ball"}
-                {m.opponentName ? ` • vs ${m.opponentName}` : ""}
+                {m.opponentName ? (
+                  <>
+                    {" • vs "}
+                    {m.opponentProfileId ? (
+                      <button
+                        type="button"
+                        className="font-black text-[var(--gold)] underline decoration-[var(--gold)]/50 underline-offset-2"
+                        onClick={() => setViewProfileId(m.opponentProfileId)}
+                        aria-label={`Ver o perfil de ${m.opponentName}`}
+                      >
+                        {m.opponentName}
+                      </button>
+                    ) : (
+                      m.opponentName
+                    )}
+                  </>
+                ) : (
+                  ""
+                )}
               </p>
               <p className="text-[11px] font-semibold text-[var(--dim)]">
                 {new Date(m.createdAt).toLocaleDateString("pt-BR")} • {fmt(m.ballsPotted)}{" "}
@@ -7287,13 +7788,25 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         ))}
       </div>
 
+      {viewProfileId !== null && (
+        <PlayerCardModal
+          targetProfileId={viewProfileId}
+          viewerProfileId={profile.id}
+          onClose={() => setViewProfileId(null)}
+          go={go}
+          toast={toast}
+        />
+      )}
     </div>
   );
 }
 
-function RankingScreen({ state, back }: { state: GameState; back: () => void }) {
+function RankingScreen({ state, back, go, toast }: { state: GameState; back: () => void; go: (s: Screen) => void; toast: (m: string) => void }) {
   const { profile } = state;
   const [board, setBoard] = useState<"nivel" | "vitorias">("nivel");
+  // Card de perfil (Versão 2.55): tocar no nome de um jogador do rank
+  // abre o card público dele.
+  const [viewProfileId, setViewProfileId] = useState<number | null>(null);
   // Rank Global (Versão 2.31): REAL boards from the server — every row
   // is a registered profile with matches recorded THIS season (the
   // calendar month). No demo rivals: when a month ends, the next read
@@ -7377,10 +7890,13 @@ function RankingScreen({ state, back }: { state: GameState; back: () => void }) 
       ) : (
         <div className="gg-panel mt-3 divide-y divide-[var(--border)]">
           {rows.map((r) => (
-            <div
+            <button
               key={r.profileId}
-              className="flex items-center gap-3 px-4 py-2.5"
+              type="button"
+              className="flex w-full items-center gap-3 px-4 py-2.5 text-left"
               style={r.me ? { background: "rgba(245,197,66,0.1)" } : undefined}
+              onClick={() => setViewProfileId(r.profileId)}
+              aria-label={`Ver o perfil de ${r.name}`}
             >
               <span className="flex w-9 shrink-0 items-center justify-center font-black" style={{ color: medalColors[r.place - 1] ?? "var(--dim)" }}>
                 {r.place <= 3 ? <Medal size={21} aria-label={`${r.place}º lugar`} /> : r.place}
@@ -7398,7 +7914,7 @@ function RankingScreen({ state, back }: { state: GameState; back: () => void }) 
                 <span className="block font-black text-[var(--gold)] tabular-nums">{fmt(r.seasonXp)} XP</span>
                 <span className="block text-[10px] font-bold tracking-wide text-[var(--dim)] uppercase">na temporada</span>
               </span>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -7431,6 +7947,16 @@ function RankingScreen({ state, back }: { state: GameState; back: () => void }) 
             ))}
           </div>
         </div>
+      )}
+
+      {viewProfileId !== null && (
+        <PlayerCardModal
+          targetProfileId={viewProfileId}
+          viewerProfileId={profile.id}
+          onClose={() => setViewProfileId(null)}
+          go={go}
+          toast={toast}
+        />
       )}
     </div>
   );
@@ -7842,6 +8368,7 @@ function TournamentsScreen({
       const config = buildMatchConfig(profile, "8ball", "ai", "medio");
       config.opponentName = opp.name;
       config.online = true;
+      config.opponentProfileId = opp.id;
       config.opponentAvatarKey = opp.avatar;
       config.opponentPhotoUrl = opp.photoUrl || undefined;
       config.opponentLevel = opp.level;
@@ -8299,7 +8826,7 @@ export function App() {
       {screen === "online" && <OnlineScreen state={state} back={() => setScreen("lobby")} toast={toast} startMatch={setLaunch} />}
       {screen === "friends" && <FriendsScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "profile" && <ProfileScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
-      {screen === "ranking" && <RankingScreen state={state} back={() => setScreen("lobby")} />}
+      {screen === "ranking" && <RankingScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "missions" && <MissionsScreen state={state} back={() => setScreen("lobby")} toast={toast} />}
       {screen === "achievements" && <AchievementsScreen state={state} back={() => setScreen("lobby")} />}
       {screen === "tournaments" && (
