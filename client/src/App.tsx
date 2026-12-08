@@ -6860,18 +6860,51 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   const stat = (label: string, value: string) => (
     <div className="gg-panel p-3 text-center">
       <p className="text-xl font-black">{value}</p>
-      <p className="text-[11px] font-bold tracking-wide text-[var(--dim)] uppercase">{label}</p>
+      <p className="text-[10px] font-bold tracking-wide whitespace-nowrap text-[var(--dim)] uppercase">{label}</p>
     </div>
   );
+  const achIcon = (icon: string, size: number) => {
+    if (icon === "medal") return <Medal size={size} aria-hidden />;
+    if (icon === "crown") return <Crown size={size} aria-hidden />;
+    if (icon === "target") return <Target size={size} aria-hidden />;
+    if (icon === "flame") return <Flame size={size} aria-hidden />;
+    if (icon === "zap") return <Zap size={size} aria-hidden />;
+    if (icon === "coins") return <Coins size={size} aria-hidden />;
+    if (icon === "award") return <Award size={size} aria-hidden />;
+    if (icon === "package") return <Package size={size} aria-hidden />;
+    if (icon === "nine") return <span className="text-lg leading-none font-black">9</span>;
+    return <Trophy size={size} aria-hidden />;
+  };
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title="Meu Perfil" onBack={back} />
-      <div className="gg-panel mt-4 flex flex-col items-center p-5">
-        <AvatarBadge avatarKey={profile.avatar} size={92} frame={frameCss} crown={frameCrown} photoUrl={profile.photoUrl} />
-        {/* your own photo: pick from the gallery or take one with the
-            camera — it replaces the preset avatar in the profile, the
-            lobby header and the match plates */}
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+      <div className="gg-panel mt-4 p-4">
+        <div className="flex items-center gap-3">
+          <AvatarBadge avatarKey={profile.avatar} size={76} frame={frameCss} crown={frameCrown} photoUrl={profile.photoUrl} />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-xl leading-tight font-black">{profile.name}</h2>
+            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-black">
+              <span className="flex items-center gap-1 rounded-full bg-[rgba(168,85,247,0.18)] px-2 py-0.5 text-[var(--accent)]">
+                <Medal size={12} aria-hidden /> Nível {profile.level}
+              </span>
+              <span className="text-[var(--dim)]">
+                {fmt(profile.xp)} / {fmt(profile.xpNext)} XP
+              </span>
+            </p>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={xpPct} aria-label="Experiência">
+              <div className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#2563eb]" style={{ width: `${xpPct}%` }} />
+            </div>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <span className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[rgba(245,197,66,0.12)] px-2 py-1.5 text-sm font-black text-[var(--gold)]">
+            <Coins size={15} aria-hidden /> {fmt(profile.coins)}
+          </span>
+          <span className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[rgba(56,189,248,0.12)] px-2 py-1.5 text-sm font-black text-sky-200">
+            <Gem size={15} className="text-sky-300" aria-hidden /> {fmt(profile.gems)}
+          </span>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
           <input
             ref={galleryRef}
             type="file"
@@ -6897,53 +6930,32 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
           />
           <button
             type="button"
-            className="gg-btn-primary flex items-center gap-1.5 px-3 py-2 text-sm"
+            className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
             disabled={photoBusy}
             onClick={() => galleryRef.current?.click()}
           >
-            <ImagePlus size={16} /> {photoBusy ? "Enviando…" : profile.photoUrl ? "Trocar foto" : "Enviar minha foto"}
+            <ImagePlus size={14} /> {photoBusy ? "Enviando…" : profile.photoUrl ? "Trocar foto" : "Enviar foto"}
           </button>
           <button
             type="button"
-            className="gg-btn-ghost flex items-center gap-1.5 px-3 py-2 text-sm"
+            className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
             disabled={photoBusy}
             onClick={() => cameraRef.current?.click()}
           >
-            <Camera size={16} /> Tirar foto
+            <Camera size={14} /> Tirar foto
           </button>
           {profile.photoUrl && (
             <button
               type="button"
-              className="gg-btn-ghost flex items-center gap-1.5 px-3 py-2 text-sm text-red-300"
+              className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-red-300"
               disabled={removePhoto.isPending}
               onClick={() => removePhoto.mutate()}
             >
-              <Trash2 size={16} /> Remover foto
+              <Trash2 size={14} /> Remover
             </button>
           )}
         </div>
         {photoError && <p className="mt-2 text-center text-sm font-semibold text-red-400">{photoError}</p>}
-        <p className="mt-1 text-center text-xs font-semibold text-[var(--dim)]">
-          Sua foto aparece no perfil, no lobby e nas placas da partida.
-        </p>
-        <h2 className="mt-2 text-2xl font-black">{profile.name}</h2>
-        <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--dim)]">
-          <Medal size={15} className="text-[var(--accent)]" /> Nível {profile.level}
-        </p>
-        <div className="mt-3 w-full max-w-xs">
-          <div className="h-3 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={xpPct} aria-label="Experiência">
-            <div className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#2563eb]" style={{ width: `${xpPct}%` }} />
-          </div>
-          <p className="mt-1 text-center text-xs font-bold text-[var(--dim)]">
-            {fmt(profile.xp)} / {fmt(profile.xpNext)} XP para o nível {profile.level + 1}
-          </p>
-        </div>
-        <p className="mt-2 flex items-center gap-1.5 text-lg font-black text-[var(--gold)]">
-          <Coins size={19} /> Saldo: {fmt(profile.coins)} moedas
-        </p>
-        <p className="mt-1 flex items-center gap-1.5 text-base font-black text-sky-200">
-          <Gem size={17} className="text-sky-300" /> {fmt(profile.gems)} gemas
-        </p>
       </div>
 
       {/* personalization: name + preset avatar (Versão 2.23) */}
@@ -7009,10 +7021,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
           </div>
         )}
         <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Avatar</p>
-        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
-          Sua foto (acima) tem prioridade quando enviada. Sem foto, vale o avatar escolhido aqui — os seus
-          avatares comprados ou ganhos aparecem nesta lista.
-        </p>
+        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Sua foto tem prioridade sobre o avatar.</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {ownedAvatars.map((item) => {
             const active = profile.avatar === item.avatarKey;
@@ -7049,13 +7058,13 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-3 gap-2 max-sm:grid-cols-2">
+      <div className="mt-4 grid grid-cols-3 gap-2">
         {stat("Vitórias", fmt(profile.wins))}
         {stat("Derrotas", fmt(profile.losses))}
-        {stat("Aproveitamento", `${winRate}%`)}
+        {stat("Vitórias %", `${winRate}%`)}
         {stat("Partidas", fmt(profile.matches))}
-        {stat("Bolas encaçapadas", fmt(profile.ballsPotted))}
-        {stat("Itens no inventário", fmt(state.ownedItems.length))}
+        {stat("Bolas", fmt(profile.ballsPotted))}
+        {stat("Itens", fmt(state.ownedItems.length))}
       </div>
 
       <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
@@ -7078,6 +7087,69 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         ))}
       </div>
 
+      {/* Coleção de tacos raros (Versão 2.54): the rare/epic/legendary
+          cues the player owns, as a showcase — art, name, rank seal and
+          rarity. Tapping a cue opens the shop. */}
+      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
+        <Sparkles size={17} className="text-[var(--gold)]" /> Coleção de tacos
+      </h3>
+      {(() => {
+        const RARITY_ORDER = { lendario: 3, epico: 2, raro: 1, comum: 0 } as const;
+        const rareCues = getShopItems()
+          .filter((i) => i.category === "tacos" && i.rarity !== "comum" && state.ownedItems.includes(i.id))
+          .sort((a, b) => RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity] || b.price - a.price);
+        if (rareCues.length === 0) {
+          return (
+            <div className="gg-panel p-4 text-center">
+              <p className="text-sm font-bold text-[var(--dim)]">Nenhum taco raro ainda — os lendários te esperam na loja.</p>
+              <button type="button" className="gg-btn-gold mt-2 px-3 py-1.5 text-sm" onClick={() => go("shop")}>
+                Ver tacos na loja
+              </button>
+            </div>
+          );
+        }
+        return (
+          <div className="grid grid-cols-3 gap-2">
+            {rareCues.map((item) => {
+              const equipped = profile.equippedCue === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="gg-panel relative overflow-hidden p-2 text-left"
+                  style={equipped ? { borderColor: "var(--gold)" } : undefined}
+                  onClick={() => go("shop")}
+                  aria-label={`${item.name}, ${RARITY_LABELS[item.rarity]}${equipped ? ", equipado" : ""}`}
+                >
+                  <span
+                    className="absolute top-1.5 left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-black"
+                    style={{
+                      background: "rgba(5,2,12,0.72)",
+                      color: RANK_COLORS[rankOf(item)],
+                      border: `1.5px solid ${RANK_COLORS[rankOf(item)]}`,
+                    }}
+                  >
+                    {rankOf(item)}
+                  </span>
+                  {equipped && (
+                    <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-[var(--gold)] px-1.5 py-0.5 text-[9px] font-black text-black">
+                      Equipado
+                    </span>
+                  )}
+                  <span className="block h-[84px] overflow-hidden rounded-lg">
+                    <ItemPreviewLazy item={item} height={84} spin />
+                  </span>
+                  <span className="mt-1 block truncate text-[11px] leading-tight font-black">{item.name.replace("Taco ", "")}</span>
+                  <span className="block text-[10px] font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
+                    {RARITY_LABELS[item.rarity]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
+
       {/* Medalhas e Troféus (Versão 2.31): the display case the owner
           asked for — season medals from the Rank Global, the medal
           items he earned (the Super Saiyajin medal has a real place
@@ -7089,10 +7161,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       <div className="gg-panel p-4">
         <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Medalhas do Rank Global</p>
         {state.medals.length === 0 ? (
-          <p className="mt-1.5 text-sm font-semibold text-[var(--dim)]">
-            Nenhuma medalha ainda. Termine o mês no top 3 do Rank Global (Nível ou Vitórias) e a medalha aparece aqui —
-            junto com moedas e um taco premium temporário.
-          </p>
+          <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">Sem medalhas — top 3 do Rank Global no fim do mês.</p>
         ) : (
           <div className="mt-2 flex flex-wrap gap-2">
             {state.medals.map((m, i) => (
@@ -7121,15 +7190,12 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
               <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Medalhas conquistadas</p>
               <div className="mt-2 space-y-2">
                 {medalItems.map((item) => (
-                  <div key={item.id} className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-black/25 p-2.5">
-                    <span className="block h-[64px] w-[86px] shrink-0 overflow-hidden rounded-lg">
-                      <ItemPreviewLazy item={item} height={64} spin={false} />
+                  <div key={item.id} className="flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-black/25 p-2">
+                    <span className="block h-[48px] w-[64px] shrink-0 overflow-hidden rounded-lg">
+                      <ItemPreviewLazy item={item} height={48} spin={false} />
                     </span>
                     <span className="min-w-0">
-                      <span className="block truncate font-black">{item.name}</span>
-                      <span className="block text-xs font-semibold text-[var(--dim)]">
-                        Medalha sua para sempre — equipe como moldura do avatar na loja.
-                      </span>
+                      <span className="block truncate text-sm font-black">{item.name}</span>
                     </span>
                   </div>
                 ))}
@@ -7165,40 +7231,27 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             Ver conquistas
           </button>
         </div>
-        {state.achievements.length === 0 ? (
-          <p className="mt-1.5 text-sm font-semibold text-[var(--dim)]">
-            Nenhum troféu ainda. Vença partidas, encaçape bolas e junte moedas para desbloquear conquistas.
-          </p>
-        ) : (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {ACHIEVEMENTS.filter((a) => state.achievements.includes(a.id)).map((a) => (
-              <span
+        <div className="mt-2 grid grid-cols-5 gap-1.5">
+          {ACHIEVEMENTS.map((a) => {
+            const unlocked = state.achievements.includes(a.id);
+            return (
+              <div
                 key={a.id}
-                className="flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.5)] bg-[rgba(245,197,66,0.08)] px-2.5 py-1.5 text-xs font-black text-[var(--gold)]"
-                title={a.desc}
+                title={`${a.title} — ${a.desc}`}
+                className="flex flex-col items-center gap-1 rounded-xl border p-2 text-center"
+                style={{
+                  borderColor: unlocked ? "rgba(245,197,66,0.5)" : "var(--border)",
+                  background: unlocked ? "rgba(245,197,66,0.08)" : "rgba(0,0,0,0.25)",
+                  color: unlocked ? "var(--gold)" : "var(--dim)",
+                  opacity: unlocked ? 1 : 0.55,
+                }}
               >
-                {a.icon === "medal" ? (
-                  <Medal size={14} aria-hidden />
-                ) : a.icon === "crown" ? (
-                  <Crown size={14} aria-hidden />
-                ) : a.icon === "target" ? (
-                  <Target size={14} aria-hidden />
-                ) : a.icon === "flame" ? (
-                  <Flame size={14} aria-hidden />
-                ) : a.icon === "zap" ? (
-                  <Zap size={14} aria-hidden />
-                ) : a.icon === "coins" ? (
-                  <Coins size={14} aria-hidden />
-                ) : a.icon === "award" ? (
-                  <Award size={14} aria-hidden />
-                ) : (
-                  <Trophy size={14} aria-hidden />
-                )}
-                {a.title}
-              </span>
-            ))}
-          </div>
-        )}
+                {unlocked ? achIcon(a.icon, 20) : <Lock size={18} aria-hidden />}
+                <span className="text-[9px] leading-tight font-black">{a.title}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
@@ -7234,26 +7287,6 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         ))}
       </div>
 
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Coins size={17} className="text-[var(--gold)]" /> Histórico de moedas
-      </h3>
-      <div className="gg-panel divide-y divide-[var(--border)]">
-        {state.ledger.length === 0 && <p className="px-4 py-3 text-sm font-semibold text-[var(--dim)]">Sem movimentações ainda.</p>}
-        {state.ledger.map((l) => (
-          <div key={l.id} className="flex items-center justify-between px-4 py-2.5">
-            <div>
-              <p className="text-sm font-bold">{l.reason}</p>
-              <p className="text-[11px] font-semibold text-[var(--dim)]">
-                {new Date(l.createdAt).toLocaleDateString("pt-BR")} • saldo {fmt(l.balanceAfter)}
-              </p>
-            </div>
-            <span className={`font-black tabular-nums ${l.delta >= 0 ? "text-green-400" : "text-red-400"}`}>
-              {l.delta >= 0 ? "+" : ""}
-              {fmt(l.delta)}
-            </span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
