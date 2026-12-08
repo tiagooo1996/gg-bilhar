@@ -28,13 +28,21 @@ import {
   initialLiveState,
   isPlacementFree,
   LIVE_ABANDON_MS,
+  LIVE_AIM_MIN_MS,
+  LIVE_PLAY_H,
+  LIVE_PLAY_W,
+  LIVE_REMATCH_MAX,
+  LIVE_REMATCH_OFFER_MS,
   LIVE_RESULT_TTL_MS,
+  LIVE_SHOT_SETTLE_MS,
   LIVE_STALE_MS,
   LIVE_SUSPICIOUS_POTTED,
+  LIVE_TURN_MS,
   livePairKey,
   nextTurnDeadline,
   resolveLiveShot,
   validateLiveShot,
+  wagerStakeForLevel,
   type LiveMode,
   type LiveSeat,
   type LiveState,
@@ -896,6 +904,16 @@ async function verifyAndCreditOrder(
 const MATCH_LEVEL_WINDOW = 10;
 const QUEUE_FRESH_MS = 90_000;
 
+/** Janela de nível da fila (Versão 2.48): começa em ±10 e ALARGA
+ * com o tempo de espera — com poucos jogadores online, dois na fila
+ * ao mesmo tempo têm que se encontrar de verdade, mesmo com níveis
+ * distantes: 20 s esperando → ±20; 45 s → qualquer nível. */
+export function matchLevelWindow(waitMs: number): number {
+  if (waitMs >= 45_000) return Number.POSITIVE_INFINITY;
+  if (waitMs >= 20_000) return 20;
+  return MATCH_LEVEL_WINDOW;
+}
+
 type QueueRow = typeof schema.matchmakingQueue.$inferSelect;
 
 const matchmakingResponse = z.object({
@@ -944,7 +962,8 @@ async function freeQueuePartner(ctx: Ctx, profileId: number) {
 async function tryPairQueue(ctx: Ctx, mine: QueueRow): Promise<QueueRow | null> {
   if (mine.status !== "waiting") return null;
   const db = ctx.db<typeof schema>();
-  const freshAfter = Date.now() - QUEUE_FRESH_MS;
+  const now = Date.now();
+  const freshAfter = now - QUEUE_FRESH_MS;
   const candidates = await db
     .select()
     .from(schema.matchmakingQueue)
@@ -955,12 +974,27 @@ async function tryPairQueue(ctx: Ctx, mine: QueueRow): Promise<QueueRow | null> 
       ),
     )
     .orderBy(schema.matchmakingQueue.id);
-  const partner = candidates.find(
-    (c) =>
-      c.profileId !== mine.profileId &&
-      Math.abs(c.level - mine.level) <= MATCH_LEVEL_WINDOW &&
-      c.updatedAt.getTime() >= freshAfter,
-  );
+  // Versão 2.48: a janela de nível alarga com o tempo de espera dos
+  // dois lados — vale a maior das duas (quem espera há mais tempo
+  // aceita mais diferença). A fila só casa quem está com o heartbeat
+  // fresco (poll a cada 1,5 s); quem fechou o app sai em 90 s.
+  // Versão 2.48 (aposta): o par só forma se os DOIS tiverem saldo
+  // para a aposta do par (menor nível) — candidato sem saldo é
+  // pulado, não emparelhado.
+  const myWindow = matchLevelWindow(now - mine.createdAt.getTime());
+  const myCoins = (await loadProfile(ctx, mine.profileId)).coins;
+  let partner: QueueRow | null = null;
+  for (const c of candidates) {
+    if (c.profileId === mine.profileId) continue;
+    if (c.updatedAt.getTime() < freshAfter) continue;
+    const candWindow = matchLevelWindow(now - c.createdAt.getTime());
+    if (Math.abs(c.level - mine.level) > Math.max(myWindow, candWindow)) continue;
+    const stake = wagerStakeForLevel(Math.min(c.level, mine.level));
+    if (myCoins < stake) continue;
+    if (!(await canAffordWager(ctx, c.profileId, stake))) continue;
+    partner = c;
+    break;
+  }
   if (!partner) return null;
   const claimed = await db
     .update(schema.matchmakingQueue)
@@ -1004,16 +1038,26 @@ async function tryPairQueue(ctx: Ctx, mine: QueueRow): Promise<QueueRow | null> 
     return rows[0] ?? null;
   }
   // Versão 2.45 (ao vivo): o par formado ganha a sessão da partida —
-  // quem esperava mais tempo (partner) sai com a bola. Se a criação
-  // falhar, o par continua válido e ensureLiveSession cria depois.
-  await createLiveSessionForPair(ctx, mine.profileId, partner.profileId, mine.mode, partner.profileId).catch(
-    (e) => {
-      console.error(
-        "[gg-bilhar] não consegui criar a sessão ao vivo do par:",
-        e instanceof Error ? e.message : String(e),
-      );
-    },
-  );
+  // quem esperava mais tempo (partner) sai com a bola. Versão 2.48:
+  // se a criação falhar (ex.: saldo insuficiente), o par é desfeito
+  // para os dois voltarem a procurar — sem sessão não há partida.
+  try {
+    await createLiveSessionForPair(ctx, mine.profileId, partner.profileId, mine.mode, partner.profileId);
+  } catch (e) {
+    console.error(
+      "[gg-bilhar] não consegui criar a sessão ao vivo do par:",
+      e instanceof Error ? e.message : String(e),
+    );
+    await db
+      .update(schema.matchmakingQueue)
+      .set({ status: "waiting", opponentProfileId: null, updatedAt: new Date() })
+      .where(eq(schema.matchmakingQueue.id, partner.id));
+    await db
+      .update(schema.matchmakingQueue)
+      .set({ status: "waiting", opponentProfileId: null, updatedAt: new Date() })
+      .where(eq(schema.matchmakingQueue.id, mine.id));
+    return null;
+  }
   return mineClaimed[0] ?? null;
 }
 
@@ -1047,12 +1091,15 @@ async function matchmakingState(
     const live = await findActiveLiveSessionForPair(ctx, row.profileId, row.opponentProfileId, row.mode);
     sessionId = live?.id ?? null;
   }
+  // Versão 2.48: a faixa mostrada na tela acompanha a janela real
+  // (que alarga com o tempo de espera).
+  const window = matchLevelWindow(Date.now() - row.createdAt.getTime());
   return {
     status: row.status,
     sessionId,
     level: row.level,
-    minLevel: Math.max(1, row.level - MATCH_LEVEL_WINDOW),
-    maxLevel: row.level + MATCH_LEVEL_WINDOW,
+    minLevel: window === Number.POSITIVE_INFINITY ? 1 : Math.max(1, row.level - window),
+    maxLevel: window === Number.POSITIVE_INFINITY ? 999 : row.level + window,
     opponent,
   };
 }
@@ -2016,6 +2063,11 @@ const stateResponse = z.object({
       ballsPotted: z.number(),
       coinsEarned: z.number(),
       xpEarned: z.number(),
+      /** Origem da partida (Versão 2.48): "ia" | "online" | "local". */
+      origin: z.string(),
+      /** Fase de torneio, quando a partida decidiu uma fase (Versão 2.48). */
+      tournamentId: z.number().nullable(),
+      tournamentStage: z.string().nullable(),
       createdAt: z.string(),
     }),
   ),
@@ -2111,6 +2163,9 @@ async function buildState(ctx: Ctx, profileId: number) {
       ballsPotted: r.ballsPotted,
       coinsEarned: r.coinsEarned,
       xpEarned: r.xpEarned,
+      origin: r.origin ?? "ia",
+      tournamentId: r.tournamentId,
+      tournamentStage: r.tournamentStage,
       createdAt: r.createdAt.toISOString(),
     })),
   };
@@ -2333,6 +2388,10 @@ async function applyMatchResult(
     opponentName?: string;
     tournamentId?: number;
     tournamentStage?: "quarters" | "semis" | "final";
+    /** Origem da partida (Versão 2.48): "ia" (contra a IA), "online"
+     * (ao vivo contra outro usuário) ou "local" (dois no mesmo
+     * aparelho). Só "online" alimenta o Rank Global. */
+    origin: "ia" | "online" | "local";
   },
   nowMs: number,
 ): Promise<{
@@ -2355,15 +2414,24 @@ async function applyMatchResult(
   }
   if (input.tournamentId && input.tournamentStage && input.won) {
     // GG AntiXit: the stage bonus is only paid when the
-    // tournament is real, belongs to this profile, is still
-    // active, and this exact stage was never paid before — the
-    // old code paid +150/+300 to ANY caller naming a stage.
+    // tournament is real, has this player in the bracket, is still
+    // active, and this exact stage was never paid before — the old
+    // code paid +150/+300 to ANY caller naming a stage. (Versão
+    // 2.48: o torneio é um evento compartilhado, então a checagem é
+    // por participação na chave, não por dono do torneio.)
     const tRows = await db
       .select()
       .from(schema.tournaments)
       .where(eq(schema.tournaments.id, input.tournamentId))
       .limit(1);
     const t = tRows[0];
+    let isParticipant = false;
+    try {
+      const br = JSON.parse(t?.bracket ?? "[]") as Array<{ a?: unknown; b?: unknown }>;
+      isParticipant = br.some((m) => m.a === profile.name || m.b === profile.name);
+    } catch {
+      isParticipant = false;
+    }
     let paidStages: string[] = [];
     try {
       const v = JSON.parse(t?.paidStages ?? "[]") as unknown;
@@ -2379,7 +2447,7 @@ async function applyMatchResult(
           : 150;
     if (
       t &&
-      t.profileId === profile.id &&
+      isParticipant &&
       t.status === "active" &&
       !paidStages.includes(input.tournamentStage) &&
       bonus > 0
@@ -2395,7 +2463,7 @@ async function applyMatchResult(
         ctx,
         profile.id,
         "bonus_torneio_invalido",
-        `Bônus de ${input.tournamentStage} recusado: torneio ${input.tournamentId} ${!t ? "inexistente" : t.profileId !== profile.id ? "de outro jogador" : t.status !== "active" ? `com status ${t.status}` : "com a fase já paga"}${riskNote(["repeated_reward"])}`,
+        `Bônus de ${input.tournamentStage} recusado: torneio ${input.tournamentId} ${!t ? "inexistente" : !isParticipant ? "sem você na chave" : t.status !== "active" ? `com status ${t.status}` : "com a fase já paga"}${riskNote(["repeated_reward"])}`,
       );
     }
   }
@@ -2494,11 +2562,16 @@ async function applyMatchResult(
     // com uma final vencida registrada aqui.
     tournamentId: input.tournamentId ?? null,
     tournamentStage: input.tournamentStage ?? null,
+    // Origem da partida (Versão 2.48): "ia" | "online" | "local".
+    origin: input.origin,
   });
-  // Rank Global (Versão 2.31): the same accepted match feeds the
-  // current season's boards — wins for the Vitórias board, the XP
-  // it really paid for the Nível board
-  await bumpSeasonStats(ctx, profile.id, input.won, xpEarned);
+  // Rank Global (Versão 2.31/2.48): a mesma partida aceita alimenta
+  // as tábuas da temporada — MAS só quando é ONLINE, contra outro
+  // usuário de verdade. Vitória contra a IA (ou local) paga XP,
+  // moedas, missões e conquistas normalmente, mas NÃO entra no rank.
+  if (input.origin === "online") {
+    await bumpSeasonStats(ctx, profile.id, input.won, xpEarned);
+  }
   return { coinsEarned, gemsEarned, xpEarned, newLevel: level, leveledUp, unlocked };
 }
 
@@ -2540,6 +2613,9 @@ const liveRewardsSchema = z.object({
   newLevel: z.number(),
   leveledUp: z.boolean(),
   unlocked: z.array(z.string()),
+  /** Aposta líquida da partida: +valor para o vencedor, -valor para
+   * o perdedor, 0 sem aposta (Versão 2.48). */
+  wager: z.number(),
 });
 const liveSessionViewSchema = z.object({
   sessionId: z.number(),
@@ -2573,6 +2649,51 @@ const liveSessionViewSchema = z.object({
       at: z.number(),
     })
     .nullable(),
+  // Versão 2.48: mira ao vivo do jogador da vez e tacada em andamento
+  // (o adversário vê o taco mirando e assiste à tacada em tempo real).
+  aim: z
+    .object({
+      seat: z.number(),
+      angle: z.number(),
+      power: z.number(),
+      cueX: z.number(),
+      cueZ: z.number(),
+      at: z.number(),
+    })
+    .nullable(),
+  shotInFlight: z
+    .object({
+      seat: z.number(),
+      angle: z.number(),
+      power: z.number(),
+      spinX: z.number(),
+      spinY: z.number(),
+      speedFactor: z.number(),
+      at: z.number(),
+    })
+    .nullable(),
+  // taco equipado do adversário (id do item — o cliente resolve as
+  // cores/arte no catálogo dele) para o taco fantasma ter as cores dele
+  opponentCueId: z.string().nullable(),
+  // Versão 2.48: aposta e revanche — o valor aparece para os dois
+  // antes da partida começar, e o pedido de revanche com o prazo.
+  wager: z
+    .object({
+      base: z.number(),
+      amount: z.number(),
+      game: z.number(),
+      offerBySeat: z.number().nullable(),
+      offerExpiresAt: z.number(),
+    })
+    .nullable(),
+  // Versão 2.48: partida de torneio — o torneio e a fase que esta
+  // sessão decide (null em partida online comum).
+  tournament: z
+    .object({
+      id: z.number(),
+      stage: z.enum(["quarters", "semis", "final"]),
+    })
+    .nullable(),
   shotCount: z.number(),
   opponentGone: z.boolean(),
   opponentLeft: z.boolean(),
@@ -2587,6 +2708,13 @@ function parseLiveState(row: LiveSessionRow): LiveState {
   if (!parsed || !Array.isArray(parsed.balls) || parsed.balls.length !== 16) {
     throw new Error("A sessão ao vivo está com o estado corrompido.");
   }
+  // Versão 2.48: sessões gravadas antes da mira/voo ao vivo não têm
+  // os campos novos — preenche com o padrão em vez de quebrar.
+  if (parsed.aim === undefined) parsed.aim = null;
+  if (parsed.shotInFlight === undefined) parsed.shotInFlight = null;
+  if (parsed.lastAimAt === undefined) parsed.lastAimAt = 0;
+  if (parsed.wager === undefined) parsed.wager = null;
+  if (parsed.tournament === undefined) parsed.tournament = null;
   return parsed;
 }
 
@@ -2735,22 +2863,57 @@ async function touchLiveSession(ctx: Ctx, row: LiveSessionRow, state: LiveState)
 /** Cria a sessão do par (idempotente: devolve a ativa se já existir).
  * playerA é sempre o menor id — o seat é determinístico dos dois
  * lados. A saída é de quem quebrou (`breakerId`), com bola na mão e
- * sem prazo até posicionar a branca. */
+ * sem prazo até posicionar a branca. Versão 2.48: a sessão nasce com
+ * a aposta do par (menor nível dos dois) e só é criada se os dois
+ * tiverem saldo para ela. */
 async function createLiveSessionForPair(
   ctx: Ctx,
   aId: number,
   bId: number,
   mode: LiveMode,
   breakerId: number,
+  wagerOverride?: { base: number; amount: number; game: number },
+  tournament?: { id: number; stage: "quarters" | "semis" | "final" } | null,
 ): Promise<LiveSessionRow | null> {
   const db = ctx.db<typeof schema>();
   const existing = await findActiveLiveSessionForPair(ctx, aId, bId, mode);
-  if (existing) return existing;
   const now = Date.now();
+  if (existing) {
+    // Versão 2.48 (fila devolvendo a partida velha): a sessão só é
+    // reaproveitada se alguém ainda estiver nela. Se os dois saíram
+    // (ou sumiram há mais de 75 s), ela está morta — abandona e cria
+    // uma partida nova, em vez de jogar os dois de volta na mesa velha.
+    const st = parseLiveState(existing);
+    const gone = (seat: LiveSeat): boolean =>
+      st.leftAt[seat] > 0 || (st.lastSeen[seat] > 0 && now - st.lastSeen[seat] > LIVE_STALE_MS);
+    if (gone(0) && gone(1)) {
+      await db
+        .update(schema.liveSessions)
+        .set({ status: "abandoned", updatedAt: new Date() })
+        .where(eq(schema.liveSessions.id, existing.id));
+    } else {
+      return existing;
+    }
+  }
+  // Versão 2.48 (aposta): a sessão só nasce se os dois tiverem saldo
+  // para a aposta — quem não tem é avisado antes de entrar na partida.
+  // Partida de torneio não tem aposta: o prêmio é o do evento.
+  const profileA = await loadProfile(ctx, aId);
+  const profileB = await loadProfile(ctx, bId);
+  const wager = tournament
+    ? null
+    : (wagerOverride ?? wagerForPair(profileA.level, profileB.level));
+  for (const p of [profileA, profileB]) {
+    if (wager && p.coins < wager.amount) {
+      throw new Error(
+        `Saldo insuficiente para a aposta desta partida (${wager.amount.toLocaleString("pt-BR")} fichas). Junte mais fichas antes de jogar online.`,
+      );
+    }
+  }
   const playerAId = Math.min(aId, bId);
   const playerBId = Math.max(aId, bId);
   const breakerSeat: LiveSeat = breakerId === playerAId ? 0 : 1;
-  const state = initialLiveState(mode, breakerSeat, now);
+  const state = initialLiveState(mode, breakerSeat, now, wager ?? undefined, tournament ?? undefined);
   const inserted = await db
     .insert(schema.liveSessions)
     .values({
@@ -2846,6 +3009,11 @@ async function finishLiveSession(
         difficulty: difficultyForLevel(loser.level),
         ballsPotted: state.pottedBy[winnerSeat].length,
         opponentName: loser.name,
+        // Versão 2.48: partida online conta para o rank; partida de
+        // torneio carrega a prova da fase (quarters/semis/final).
+        origin: "online",
+        tournamentId: state.tournament?.id,
+        tournamentStage: state.tournament?.stage,
       },
       nowMs,
     );
@@ -2858,11 +3026,39 @@ async function finishLiveSession(
         difficulty: difficultyForLevel(winner.level),
         ballsPotted: state.pottedBy[loserSeat].length,
         opponentName: winner.name,
+        origin: "online",
+        tournamentId: state.tournament?.id,
+        tournamentStage: state.tournament?.stage,
       },
       nowMs,
     );
+    // Versão 2.48 (aposta): o perdedor paga a aposta ao vencedor —
+    // transferência feita só pelo servidor, nunca confiando em valor
+    // enviado pelo cliente. Abandono conta como derrota (quem ficou
+    // leva a aposta). Se o perdedor gastou fichas durante a partida,
+    // paga o que tem — o saldo nunca fica negativo.
+    let wagerPaid = 0;
+    if (state.wager && state.wager.amount > 0) {
+      const loserFresh = await loadProfile(ctx, loserId);
+      const paid = Math.min(Math.max(0, loserFresh.coins), state.wager.amount);
+      if (paid > 0) {
+        await db
+          .update(schema.profiles)
+          .set({ coins: loserFresh.coins - paid })
+          .where(eq(schema.profiles.id, loserId));
+        const winnerFresh = await loadProfile(ctx, winnerProfileId);
+        await db
+          .update(schema.profiles)
+          .set({ coins: winnerFresh.coins + paid })
+          .where(eq(schema.profiles.id, winnerProfileId));
+        wagerPaid = paid;
+      }
+    }
     state.settled = true;
-    state.settledRewards = { [winnerProfileId]: wRewards, [loserId]: lRewards };
+    state.settledRewards = {
+      [winnerProfileId]: { ...wRewards, wager: wagerPaid },
+      [loserId]: { ...lRewards, wager: -wagerPaid },
+    };
     await db
       .update(schema.liveSessions)
       .set({ state: JSON.stringify(state), updatedAt: new Date() })
@@ -2889,6 +3085,7 @@ async function enforceLiveSession(
   ctx: Ctx,
   row: LiveSessionRow,
   now: number,
+  opts?: { skipTimeout?: boolean },
 ): Promise<{ row: LiveSessionRow; state: LiveState }> {
   let state = parseLiveState(row);
   let cur = row;
@@ -2913,21 +3110,40 @@ async function enforceLiveSession(
     );
     return { row: finished, state: parseLiveState(finished) };
   }
-  if (cur.turnDeadlineMs > 0 && now > cur.turnDeadlineMs && state.winnerSeat === null) {
-    state = applyTimeoutFoul(state);
+  // Versão 2.48 (timer pulando a vez, 08/12/2026): o prazo de 30 s é
+  // para MIRAR. A falta por tempo só vale quando o prazo estourou SEM
+  // tacada válida — nunca no meio da física de uma tacada que já
+  // começou. Por isso, antes de aplicar a falta, o servidor relê a
+  // sessão (o aviso de "tacada em andamento" pode ter chegado entre
+  // a leitura e a checagem) e desiste da falta em dois casos:
+  //  - há uma tacada em voo dentro da janela de resolução; ou
+  //  - o prazo lido de novo ainda não estourou.
+  // O chamador também pode pular a falta (skipTimeout) quando prova
+  // que a tacada começou antes do prazo (submitLiveShot).
+  if (!opts?.skipTimeout && cur.turnDeadlineMs > 0 && now > cur.turnDeadlineMs && state.winnerSeat === null) {
+    const fresh = await loadLiveSession(ctx, cur.id);
+    const freshState = parseLiveState(fresh);
+    const inFlight = freshState.shotInFlight;
+    if (inFlight && now < inFlight.at + LIVE_SHOT_SETTLE_MS) {
+      return { row: fresh, state: freshState };
+    }
+    if (fresh.turnDeadlineMs <= 0 || now <= fresh.turnDeadlineMs || freshState.winnerSeat !== null) {
+      return { row: fresh, state: freshState };
+    }
+    const fouled = applyTimeoutFoul(freshState);
     const saved = await saveLiveSession(
       ctx,
-      cur,
-      state,
+      fresh,
+      fouled,
       {
-        turnProfileId: liveProfileOf(cur, state.turnSeat),
-        turnDeadlineMs: state.ballInHandSeat !== null ? 0 : nextTurnDeadline(now),
+        turnProfileId: liveProfileOf(fresh, fouled.turnSeat),
+        turnDeadlineMs: fouled.ballInHandSeat !== null ? 0 : nextTurnDeadline(now),
       },
-      cur.version,
+      fresh.version,
     );
     if (saved) return { row: saved, state: parseLiveState(saved) };
-    const fresh = await loadLiveSession(ctx, cur.id);
-    return { row: fresh, state: parseLiveState(fresh) };
+    const refetched = await loadLiveSession(ctx, cur.id);
+    return { row: refetched, state: parseLiveState(refetched) };
   }
   return { row: cur, state };
 }
@@ -2945,6 +3161,19 @@ async function liveSessionView(
   const oppSeat: LiveSeat = mySeat === 0 ? 1 : 0;
   const oppId = liveProfileOf(row, oppSeat);
   const opponent = await publicPerson(ctx, oppId);
+  // taco equipado do adversário (para o taco fantasma ter as cores dele)
+  let opponentCueId: string | null = null;
+  try {
+    const db = ctx.db<typeof schema>();
+    const oppRows = await db
+      .select({ equippedCue: schema.profiles.equippedCue })
+      .from(schema.profiles)
+      .where(eq(schema.profiles.id, oppId))
+      .limit(1);
+    opponentCueId = oppRows[0]?.equippedCue ?? null;
+  } catch {
+    opponentCueId = null;
+  }
   const now = Date.now();
   return {
     sessionId: row.id,
@@ -2967,11 +3196,48 @@ async function liveSessionView(
     message: state.message,
     lastShot: state.lastShot,
     shotCount: state.shotCount,
+    aim: state.aim ?? null,
+    shotInFlight: state.shotInFlight ?? null,
+    opponentCueId,
+    wager: state.wager
+      ? {
+          base: state.wager.base,
+          amount: state.wager.amount,
+          game: state.wager.game,
+          offerBySeat: state.wager.offer?.bySeat ?? null,
+          offerExpiresAt: state.wager.offer?.expiresAt ?? 0,
+        }
+      : null,
+    tournament: state.tournament ?? null,
     opponentGone:
       state.leftAt[oppSeat] > 0 || (state.lastSeen[oppSeat] > 0 && now - state.lastSeen[oppSeat] > LIVE_STALE_MS),
     opponentLeft: state.leftAt[oppSeat] > 0,
     myRewards: state.settledRewards?.[callerId] ?? null,
   };
+}
+
+/** Limpa um pedido de revanche expirado (Versão 2.48). Devolve true
+ * quando limpou algo — o chamador grava o estado. */
+function clearExpiredRematchOffer(state: LiveState, now: number): boolean {
+  const offer = state.wager?.offer;
+  if (offer && now > offer.expiresAt) {
+    state.wager!.offer = null;
+    return true;
+  }
+  return false;
+}
+
+/** Aposta do par (Versão 2.48): usa o MENOR nível dos dois, para os
+ * dois pagarem o mesmo e o nível mais baixo ficar protegido. */
+function wagerForPair(levelA: number, levelB: number): { base: number; amount: number; game: number } {
+  const base = wagerStakeForLevel(Math.min(levelA, levelB));
+  return { base, amount: base, game: 1 };
+}
+
+/** O perfil tem saldo para a aposta? */
+async function canAffordWager(ctx: Ctx, profileId: number, amount: number): Promise<boolean> {
+  const p = await loadProfile(ctx, profileId);
+  return p.coins >= amount;
 }
 
 /** Marca a saída de um jogador da sessão ativa dele (para o relógio
@@ -2985,6 +3251,212 @@ async function markLiveSessionLeft(ctx: Ctx, profileId: number): Promise<void> {
   state.leftAt[seat] = Date.now();
   await touchLiveSession(ctx, row, state);
 }
+
+// ------------------------------------------------------- torneios (eventos) --
+// Versão 2.48: o torneio virou EVENTO com jogadores de verdade — nada
+// de bots. A chave tem 8 vagas (4 quartas, 2 semis, 1 final); vaga
+// vazia é "A definir" até um jogador real entrar. O torneio nasce
+// como "draft" (fechado), o Staff libera ("open", inscrições abertas),
+// com as 8 vagas cheias vira "active", e termina "finished" (campeão
+// coroado com a prova da final vencida) ou "cancelled".
+
+type TournamentRow = typeof schema.tournaments.$inferSelect;
+
+type BracketEntry = { stage: string; a: string; b: string; winner: string | null };
+
+const tournamentBracketSchema = z.array(
+  z.object({
+    stage: z.string(),
+    a: z.string(),
+    b: z.string(),
+    winner: z.string().nullable(),
+  }),
+);
+
+const tournamentShape = z.object({
+  id: z.number(),
+  name: z.string(),
+  prize: z.number(),
+  prizeCoins: z.number(),
+  prizeGems: z.number(),
+  prizeItemId: z.string().nullable(),
+  minLevel: z.number().nullable(),
+  invitedIds: z.array(z.number()),
+  eventDate: z.string().nullable(),
+  status: z.string(),
+  bracket: tournamentBracketSchema,
+  createdAt: z.string(),
+});
+
+function toTournamentView(r: TournamentRow) {
+  return {
+    id: r.id,
+    name: r.name,
+    prize: r.prize,
+    prizeCoins: r.prizeCoins,
+    prizeGems: r.prizeGems,
+    prizeItemId: r.prizeItemId,
+    minLevel: r.minLevel,
+    invitedIds: parseInvitedIds(r.invitedIds),
+    eventDate: r.eventDate,
+    status: r.status,
+    bracket: parseTournamentBracket(r.bracket),
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
+function parseTournamentBracket(raw: string): BracketEntry[] {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (m): m is BracketEntry =>
+        typeof m === "object" &&
+        m !== null &&
+        typeof (m as BracketEntry).stage === "string" &&
+        typeof (m as BracketEntry).a === "string" &&
+        typeof (m as BracketEntry).b === "string" &&
+        ((m as BracketEntry).winner === null || typeof (m as BracketEntry).winner === "string"),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Chave zerada: 8 vagas vazias esperando jogadores de verdade. */
+function emptyTournamentBracket(): BracketEntry[] {
+  return [
+    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
+    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
+    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
+    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
+    { stage: "semis", a: "A definir", b: "A definir", winner: null },
+    { stage: "semis", a: "A definir", b: "A definir", winner: null },
+    { stage: "final", a: "A definir", b: "A definir", winner: null },
+  ];
+}
+
+function tournamentSlotsFilled(bracket: BracketEntry[]): number {
+  return bracket
+    .filter((m) => m.stage === "quarters")
+    .reduce((n, m) => n + (m.a !== "A definir" ? 1 : 0) + (m.b !== "A definir" ? 1 : 0), 0);
+}
+
+function tournamentHasPlayer(bracket: BracketEntry[], name: string): boolean {
+  return bracket.some((m) => m.a === name || m.b === name);
+}
+
+function parseInvitedIds(raw: string): number[] {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Elegibilidade de um perfil para entrar no torneio: devolve null
+ * quando pode entrar, ou o motivo quando não pode. */
+function tournamentEligibility(
+  t: TournamentRow,
+  profile: ProfileRow,
+  bracket: BracketEntry[],
+): string | null {
+  if (t.status === "draft")
+    return "Este torneio ainda não foi liberado — aguarde a abertura das inscrições.";
+  if (t.status === "active") return "As inscrições já fecharam — o torneio começou.";
+  if (t.status === "finished") return "Este torneio já terminou.";
+  if (t.status === "cancelled") return "Este torneio foi encerrado.";
+  if (t.status !== "open") return "Este torneio não está com inscrições abertas.";
+  if (tournamentHasPlayer(bracket, profile.name)) return "Você já está inscrito neste torneio.";
+  const invited = parseInvitedIds(t.invitedIds);
+  const invitedOk = invited.length === 0 || invited.includes(profile.id);
+  const levelOk = t.minLevel === null || profile.level >= t.minLevel;
+  if (invited.length > 0 && t.minLevel !== null) {
+    // com os dois critérios, basta cumprir UM: convidado OU rank
+    if (!invitedOk && !levelOk) {
+      return `Este torneio é só para convidados ou para quem tem nível ${t.minLevel} ou mais — você está no nível ${profile.level}.`;
+    }
+  } else if (!invitedOk) {
+    return "Este torneio é só para convidados — você não foi convidado.";
+  } else if (!levelOk) {
+    return `Este torneio exige nível ${t.minLevel} ou mais — você está no nível ${profile.level}.`;
+  }
+  if (tournamentSlotsFilled(bracket) >= 8) return "As 8 vagas já foram preenchidas.";
+  return null;
+}
+
+/** Valida os campos editáveis da premiação/acesso de um torneio no
+ * Admin (criar e editar usam as mesmas regras): o item do prêmio
+ * precisa existir no catálogo (built-in ou criado pelo Admin), a
+ * data precisa ser um dia real e os convidados precisam existir. */
+async function validateTournamentPrizeInput(
+  ctx: Ctx,
+  input: {
+    prizeCoins?: number;
+    prizeGems?: number;
+    prizeItemId?: string | null;
+    minLevel?: number | null;
+    invitedIds?: number[];
+    eventDate?: string | null;
+  },
+): Promise<{
+  prizeCoins?: number;
+  prizeGems?: number;
+  prizeItemId?: string | null;
+  minLevel?: number | null;
+  invitedIds?: number[];
+  eventDate?: string | null;
+}> {
+  const out: {
+    prizeCoins?: number;
+    prizeGems?: number;
+    prizeItemId?: string | null;
+    minLevel?: number | null;
+    invitedIds?: number[];
+    eventDate?: string | null;
+  } = {};
+  if (input.prizeCoins !== undefined) out.prizeCoins = input.prizeCoins;
+  if (input.prizeGems !== undefined) out.prizeGems = input.prizeGems;
+  if (input.prizeItemId !== undefined) {
+    if (input.prizeItemId === null) {
+      out.prizeItemId = null;
+    } else {
+      const def = await resolveItemDef(ctx, input.prizeItemId);
+      if (!def) throw new Error("Item de prêmio não existe no catálogo.");
+      out.prizeItemId = input.prizeItemId;
+    }
+  }
+  if (input.minLevel !== undefined) out.minLevel = input.minLevel;
+  if (input.eventDate !== undefined) {
+    if (input.eventDate === null) {
+      out.eventDate = null;
+    } else {
+      const d = new Date(`${input.eventDate}T00:00:00Z`);
+      if (Number.isNaN(d.getTime())) throw new Error("Data do evento inválida.");
+      out.eventDate = input.eventDate;
+    }
+  }
+  if (input.invitedIds !== undefined) {
+    const unique = [...new Set(input.invitedIds)];
+    if (unique.length > 0) {
+      const db = ctx.db<typeof schema>();
+      const found = await db
+        .select({ id: schema.profiles.id })
+        .from(schema.profiles)
+        .where(inArray(schema.profiles.id, unique));
+      if (found.length !== unique.length) {
+        throw new Error("Um dos convidados não existe.");
+      }
+    }
+    out.invitedIds = unique;
+  }
+  return out;
+}
+
 
 export const Actions = {
   listProfiles: defineAction({
@@ -3699,6 +4171,19 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId);
+      // Versão 2.48: torneio sem bots — partida de torneio só existe
+      // ao vivo, contra outro jogador de verdade. Não dá mais para
+      // registrar fase de torneio contra a IA (era assim que o
+      // chaveamento antigo era farmado).
+      if (args.tournamentId || args.tournamentStage) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "torneio_contra_ia",
+          `recordMatch com torneio ${args.tournamentId ?? "?"} / fase ${args.tournamentStage ?? "?"} recusado: partidas de torneio são ao vivo.${riskNote(["invalid_payload"])}`,
+        );
+        throw new Error("Partidas de torneio são ao vivo, contra outro jogador — não valem contra a IA.");
+      }
       // ---- GG AntiXit V2: behavioural guards on match results ----
       // 1) Atomic rate-limit reservation (the V2 patch): the interval
       // slot is claimed by a conditional UPDATE ... RETURNING, so two
@@ -3756,11 +4241,14 @@ export const Actions = {
       // evaluateShot rule, finally wired in): every shot the client
       // reports is judged. The engine's own ceilings define what is
       // IMPOSSIBLE rather than merely unusual: power is clamped to
-      // [0, 1] and the angle wraps into [0, 2π) before a shot fires,
-      // and spin can legitimately reach ±1.8 ONLY through the Chama
-      // Tripla ability (the pad itself is ±1, scaled by the Efeito
-      // stat to at most ~1.3). So: non-finite values, power outside
-      // [0, 1], angle outside [0, 2π) or |spin| beyond 1.85 can never
+      // [0, 1], and spin can legitimately reach ±1.8 ONLY through the
+      // Chama Tripla ability (the pad itself is ±1, scaled by the
+      // Efeito stat to at most ~1.3). Versão 2.48: o ângulo NÃO é
+      // julgado pelo intervalo — ele é uma direção e o motor acumula
+      // a mira sem normalizar, então -0,5 rad ou 7,3 rad são tacadas
+      // honestas; evaluateShot normaliza o ângulo antes de julgar
+      // (só valor não-finito continua impossível). So: non-finite
+      // values, power outside [0, 1] or |spin| beyond 1.85 can never
       // come from the real engine. Versão 2.47 (A4c): a partida é
       // NEGADA e vira strike leve — antes ela era registrada e paga,
       // só marcada para revisão.
@@ -3859,8 +4347,9 @@ export const Actions = {
           difficulty: args.difficulty,
           ballsPotted: args.ballsPotted,
           opponentName: args.opponentName,
-          tournamentId: args.tournamentId,
-          tournamentStage: args.tournamentStage,
+          // Versão 2.48: partida contra a IA (ou local, no mesmo
+          // aparelho) não alimenta o Rank Global — só online conta.
+          origin: args.difficulty === "local" ? "local" : "ia",
         },
         nowMs,
       );
@@ -3918,144 +4407,16 @@ export const Actions = {
 
   enterTournament: defineAction({
     description:
-      "Enters the player into a demo tournament and stores its 8-player bracket.",
-    request: z.object({
-      profileId: z.number().int().positive(),
-      name: z.string().min(1).max(60),
-      prize: z.number().int().min(0).max(100000),
-      bracket: z.array(
-        z.object({
-          stage: z.string(),
-          a: z.string(),
-          b: z.string(),
-          winner: z.string().nullable(),
-        }),
-      ),
-    }),
-    response: z.object({ tournamentId: z.number() }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const profile = await loadProfile(ctx, args.profileId);
-      // Versão 2.35 (security re-check): the prize is FIXED on the
-      // server — the old code stored whatever prize the client sent
-      // (up to the schema cap) and updateTournament paid exactly that
-      // to a "champion", so a scripted client could mint a 100.000-coin
-      // prize out of thin air. The client-sent value is now ignored.
-      // One active tournament per profile, and the bracket must be a
-      // real 8-player single-elimination shape with the player in it.
-      const TOURNAMENT_PRIZE = 5000;
-      const active = await db
-        .select({ id: schema.tournaments.id })
-        .from(schema.tournaments)
-        .where(
-          and(
-            eq(schema.tournaments.profileId, profile.id),
-            eq(schema.tournaments.status, "active"),
-          ),
-        )
-        .limit(1);
-      if (active[0]) {
-        throw new Error("Você já tem um torneio em andamento. Termine ele antes de entrar em outro.");
-      }
-      const quarters = args.bracket.filter((b) => b.stage === "quarters");
-      const semis = args.bracket.filter((b) => b.stage === "semis");
-      const finals = args.bracket.filter((b) => b.stage === "final");
-      const playerIn = quarters.some((b) => b.a === profile.name || b.b === profile.name);
-      if (quarters.length !== 4 || semis.length !== 2 || finals.length !== 1 || !playerIn) {
-        await logSecurityEvent(
-          ctx,
-          profile.id,
-          "chave_torneio_invalida",
-          `enterTournament com chave fora do formato 4/2/1 ou sem o jogador nas quartas${riskNote(["invalid_payload"])}`,
-        );
-        await recordInfraction(
-          ctx, profile.id, "leve", "chave_torneio_invalida",
-          JSON.stringify({ acao: "enterTournament", quartas: quarters.length, semis: semis.length, finais: finals.length }),
-        );
-        throw new Error(`${ANTIXIT.name}: a chave do torneio precisa ter 4 quartas, 2 semifinais e 1 final, com você nas quartas.`);
-      }
-      const inserted = await db
-        .insert(schema.tournaments)
-        .values({
-          profileId: args.profileId,
-          name: args.name,
-          prize: TOURNAMENT_PRIZE,
-          status: "active",
-          bracket: JSON.stringify(args.bracket),
-        })
-        .returning({ id: schema.tournaments.id });
-      const row = inserted[0];
-      if (!row) throw new Error("Não foi possível entrar no torneio.");
-      ctx.invalidateQueries();
-      return { tournamentId: row.id };
-    },
-  }),
-
-  listTournaments: defineAction({
-    description: "Lists a profile's tournaments with their brackets and status.",
-    request: z.object({ profileId: z.number().int().positive() }),
-    response: z.object({
-      tournaments: z.array(
-        z.object({
-          id: z.number(),
-          name: z.string(),
-          prize: z.number(),
-          status: z.string(),
-          bracket: z.array(
-            z.object({
-              stage: z.string(),
-              a: z.string(),
-              b: z.string(),
-              winner: z.string().nullable(),
-            }),
-          ),
-          createdAt: z.string(),
-        }),
-      ),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const rows = await db
-        .select()
-        .from(schema.tournaments)
-        .where(eq(schema.tournaments.profileId, args.profileId))
-        .orderBy(desc(schema.tournaments.id))
-        .limit(10);
-      return {
-        tournaments: rows.map((r) => ({
-          id: r.id,
-          name: r.name,
-          prize: r.prize,
-          status: r.status,
-          bracket: JSON.parse(r.bracket) as Array<{
-            stage: string;
-            a: string;
-            b: string;
-            winner: string | null;
-          }>,
-          createdAt: r.createdAt.toISOString(),
-        })),
-      };
-    },
-  }),
-
-  updateTournament: defineAction({
-    description:
-      "Saves tournament bracket progress; pays the prize and unlocks the champion achievement when the player wins the final.",
+      "Torneio (Versão 2.48): o jogador entra num torneio de evento — só com o torneio liberado (open), convidado ou com o rank mínimo, e com vaga livre. Ocupa a primeira vaga vazia das quartas; com a 8ª vaga o torneio começa (active). Nada de bots: as vagas vazias ficam 'A definir' até um jogador de verdade entrar.",
     request: z.object({
       profileId: z.number().int().positive(),
       tournamentId: z.number().int().positive(),
-      status: z.enum(["active", "champion", "eliminated"]),
-      bracket: z.array(
-        z.object({
-          stage: z.string(),
-          a: z.string(),
-          b: z.string(),
-          winner: z.string().nullable(),
-        }),
-      ),
     }),
-    response: z.object({ prizePaid: z.number(), gemsPaid: z.number() }),
+    response: z.object({
+      tournamentId: z.number(),
+      slot: z.number(),
+      status: z.string(),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId);
@@ -4065,31 +4426,234 @@ export const Actions = {
         .where(eq(schema.tournaments.id, args.tournamentId))
         .limit(1);
       const t = rows[0];
-      if (!t || t.profileId !== profile.id) {
-        throw new Error("Torneio não encontrado.");
+      if (!t) throw new Error("Torneio não encontrado.");
+      const bracket = parseTournamentBracket(t.bracket);
+      const reason = tournamentEligibility(t, profile, bracket);
+      if (reason) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "torneio_entrada_negada",
+          `Entrada no torneio ${t.id} negada: ${reason}`,
+        );
+        throw new Error(reason);
       }
-      let prizePaid = 0;
-      let gemsPaid = 0;
-      if (args.status === "champion" && t.status !== "champion") {
-        // GG AntiXit: the title is only real when the bracket being
-        // saved shows THIS player as the winner of the final — the old
-        // code crowned (and paid) any caller that simply sent
-        // status "champion"
-        const finalEntry = args.bracket.find((b) => b.stage === "final");
-        if (!finalEntry || finalEntry.winner !== profile.name) {
+      // um jogador só pode estar num torneio aberto/em andamento por vez
+      const others = await db
+        .select()
+        .from(schema.tournaments)
+        .where(inArray(schema.tournaments.status, ["open", "active"]));
+      for (const o of others) {
+        if (o.id === t.id) continue;
+        if (tournamentHasPlayer(parseTournamentBracket(o.bracket), profile.name)) {
+          throw new Error(
+            "Você já está inscrito em outro torneio em andamento — termine ele antes de entrar neste.",
+          );
+        }
+      }
+      // primeira vaga vazia das quartas (vagas 1–8, na ordem)
+      let slot = 0;
+      let n = 0;
+      for (const m of bracket) {
+        if (m.stage !== "quarters") continue;
+        n += 1;
+        if (m.a === "A definir") {
+          m.a = profile.name;
+          slot = n;
+          break;
+        }
+        n += 1;
+        if (m.b === "A definir") {
+          m.b = profile.name;
+          slot = n;
+          break;
+        }
+      }
+      if (slot === 0) throw new Error("As 8 vagas já foram preenchidas.");
+      const filled = tournamentSlotsFilled(bracket);
+      const status = filled >= 8 ? "active" : "open";
+      await db
+        .update(schema.tournaments)
+        .set({ bracket: JSON.stringify(bracket), status })
+        .where(eq(schema.tournaments.id, t.id));
+      ctx.invalidateQueries();
+      return { tournamentId: t.id, slot, status };
+    },
+  }),
+
+  listTournaments: defineAction({
+    description:
+      "Torneios (Versão 2.48): lista os torneios de evento visíveis ao jogador — abertos, em andamento e encerrados (rascunhos fechados não aparecem) — com a elegibilidade dele em cada um, se já está inscrito e quantas vagas estão cheias.",
+    request: z.object({ profileId: z.number().int().positive() }),
+    response: z.object({
+      tournaments: z.array(
+        tournamentShape.extend({
+          canEnter: z.boolean(),
+          enterReason: z.string().nullable(),
+          joined: z.boolean(),
+          slotsFilled: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .where(inArray(schema.tournaments.status, ["open", "active", "finished"]))
+        .orderBy(desc(schema.tournaments.id))
+        .limit(10);
+      return {
+        tournaments: rows.map((r) => {
+          const bracket = parseTournamentBracket(r.bracket);
+          const reason = tournamentEligibility(r, profile, bracket);
+          return {
+            ...toTournamentView(r),
+            canEnter: reason === null,
+            enterReason: reason,
+            joined: tournamentHasPlayer(bracket, profile.name),
+            slotsFilled: tournamentSlotsFilled(bracket),
+          };
+        }),
+      };
+    },
+  }),
+
+  updateTournament: defineAction({
+    description:
+      "Torneio (Versão 2.48): salva o avanço da chave de um torneio de evento. Só um participante pode salvar, a chave precisa manter o formato 4/2/1, cada vencedor precisa ter a vitória daquela fase registrada no histórico (prova de partida ao vivo real — o chaveamento enviado pelo cliente não basta) e o avanço precisa fechar com os vencedores da fase anterior. Coroar campeão paga a premiação configurada (moedas + diamantes + item) e encerra o torneio.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      tournamentId: z.number().int().positive(),
+      bracket: tournamentBracketSchema,
+    }),
+    response: z.object({
+      prizePaid: z.object({
+        coins: z.number(),
+        gems: z.number(),
+        itemId: z.string().nullable(),
+      }),
+      champion: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const profile = await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .where(eq(schema.tournaments.id, args.tournamentId))
+        .limit(1);
+      const t = rows[0];
+      if (!t) throw new Error("Torneio não encontrado.");
+      if (t.status === "finished" || t.status === "cancelled") {
+        throw new Error("Este torneio já terminou.");
+      }
+      if (t.status !== "active") {
+        throw new Error("O torneio ainda não começou — a chave só avança depois das inscrições fecharem.");
+      }
+      // só quem está inscrito salva a chave
+      if (!tournamentHasPlayer(parseTournamentBracket(t.bracket), profile.name)) {
+        throw new Error("Só quem está inscrito neste torneio pode atualizar a chave.");
+      }
+      const bracket = args.bracket;
+      const quarters = bracket.filter((b) => b.stage === "quarters");
+      const semis = bracket.filter((b) => b.stage === "semis");
+      const finals = bracket.filter((b) => b.stage === "final");
+      if (quarters.length !== 4 || semis.length !== 2 || finals.length !== 1) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "chave_torneio_invalida",
+          `updateTournament com chave fora do formato 4/2/1${riskNote(["invalid_payload"])}`,
+        );
+        throw new Error("A chave do torneio precisa ter 4 quartas, 2 semifinais e 1 final.");
+      }
+      // o avanço precisa fechar: cada vaga da próxima fase é o vencedor
+      // do confronto certo da fase anterior (Q1→S1.a, Q2→S1.b, Q3→S2.a,
+      // Q4→S2.b, S1→F.a, S2→F.b). Vaga vazia ("A definir") vale.
+      const expectSlot = (slot: string, expected: string | null): boolean =>
+        slot === "A definir" || expected === null || slot === expected;
+      if (
+        !expectSlot(semis[0]!.a, quarters[0]!.winner) ||
+        !expectSlot(semis[0]!.b, quarters[1]!.winner) ||
+        !expectSlot(semis[1]!.a, quarters[2]!.winner) ||
+        !expectSlot(semis[1]!.b, quarters[3]!.winner) ||
+        !expectSlot(finals[0]!.a, semis[0]!.winner) ||
+        !expectSlot(finals[0]!.b, semis[1]!.winner)
+      ) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "chave_torneio_invalida",
+          `updateTournament com avanço fora da ordem no torneio ${t.id}${riskNote(["invalid_payload"])}`,
+        );
+        throw new Error("A chave não fecha: quem venceu a fase anterior precisa avançar para a próxima.");
+      }
+      // cada vencedor precisa ser um dos dois do confronto E ter a
+      // vitória daquela fase registrada no histórico (partida ao vivo
+      // real — o chaveamento enviado pelo cliente não basta)
+      for (const m of bracket) {
+        if (!m.winner) continue;
+        if (m.winner !== m.a && m.winner !== m.b) {
           await logSecurityEvent(
             ctx,
             profile.id,
-            "campeao_sem_final",
-            `updateTournament tentou coroar campeão sem vitória na final (vencedor registrado: ${finalEntry?.winner ?? "nenhum"})${riskNote(["invalid_payload"])}`,
+            "vencedor_torneio_invalido",
+            `updateTournament: vencedor ${m.winner} não jogou o confronto ${m.a} x ${m.b} (${m.stage}) no torneio ${t.id}${riskNote(["invalid_payload"])}`,
           );
-          throw new Error(`${ANTIXIT.name}: o título de campeão exige vencer a final no chaveamento.`);
+          throw new Error("O vencedor precisa ser um dos dois jogadores do confronto.");
         }
-        // GG AntiXit V2 (Versão 2.46): o chaveamento é enviado pelo
-        // cliente e pode ser fabricado — a prova é a final VENCIDA
-        // registrada no histórico de partidas (recordMatch), que só
-        // existe depois de uma partida real com as travas de taxa e
-        // de placar. Sem ela, não há título nem prêmio.
+        const winnerProfiles = await db
+          .select({ id: schema.profiles.id })
+          .from(schema.profiles)
+          .where(eq(schema.profiles.name, m.winner));
+        let proof = false;
+        for (const wp of winnerProfiles) {
+          const win = await db
+            .select({ id: schema.matchHistory.id })
+            .from(schema.matchHistory)
+            .where(
+              and(
+                eq(schema.matchHistory.profileId, wp.id),
+                eq(schema.matchHistory.tournamentId, t.id),
+                eq(schema.matchHistory.tournamentStage, m.stage),
+                eq(schema.matchHistory.won, 1),
+              ),
+            )
+            .limit(1);
+          if (win[0]) {
+            proof = true;
+            break;
+          }
+        }
+        if (!proof) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "vencedor_torneio_sem_prova",
+            `updateTournament: vencedor ${m.winner} na fase ${m.stage} do torneio ${t.id} sem vitória registrada no histórico${riskNote(["invalid_payload"])}`,
+          );
+          throw new Error(
+            `Sem prova da vitória de ${m.winner} na fase ${m.stage} — jogue a partida ao vivo até o fim.`,
+          );
+        }
+      }
+      // coroação: a final tem vencedor e ele é quem chama — paga a
+      // premiação CONFIGURADA (moedas + diamantes + item) e encerra o
+      // torneio. Se o vencedor for o outro jogador, só salva a chave;
+      // a coroação é dele.
+      const finalEntry = finals[0]!;
+      let champion = false;
+      const prizePaid: { coins: number; gems: number; itemId: string | null } = {
+        coins: 0,
+        gems: 0,
+        itemId: null,
+      };
+      if (finalEntry.winner === profile.name) {
+        // Versão 2.47: coroação fabricada é infração GRAVE — a prova
+        // da final vencida já foi exigida no laço acima; aqui só
+        // confirma que a linha é DESTA final vencida por quem chama.
         const finalWin = await db
           .select({ id: schema.matchHistory.id })
           .from(schema.matchHistory)
@@ -4109,10 +4673,6 @@ export const Actions = {
             "campeao_sem_final",
             `updateTournament tentou coroar campeão sem final vencida no histórico (torneio ${t.id})${riskNote(["invalid_payload"])}`,
           );
-          // Versão 2.47: coroação fabricada é infração GRAVE (ban de 7
-          // dias, ou permanente em caso de reincidência). O chaveamento
-          // veio com o jogador como vencedor da final, mas não existe
-          // final vencida no histórico do servidor.
           await recordInfraction(
             ctx, profile.id, "grave", "coroacao_fabricada",
             JSON.stringify({ acao: "updateTournament", torneio: t.id }),
@@ -4121,23 +4681,242 @@ export const Actions = {
             `${ANTIXIT.name}: o título de campeão exige vencer a final — jogue a final até o fim antes de coroar.`,
           );
         }
-        prizePaid = t.prize;
-        gemsPaid = 100;
-        const coins = profile.coins + prizePaid;
-        const gems = profile.gems + gemsPaid;
+        const coins = profile.coins + t.prizeCoins;
+        const gems = profile.gems + t.prizeGems;
         await db
           .update(schema.profiles)
           .set({ coins, gems })
           .where(eq(schema.profiles.id, profile.id));
-        await addLedger(ctx, profile.id, prizePaid, `Campeão: ${t.name}`, coins);
+        if (t.prizeCoins > 0) {
+          await addLedger(ctx, profile.id, t.prizeCoins, `Campeão: ${t.name}`, coins);
+        }
+        prizePaid.coins = t.prizeCoins;
+        prizePaid.gems = t.prizeGems;
+        if (t.prizeItemId) {
+          const def = await resolveItemDef(ctx, t.prizeItemId);
+          if (!def) {
+            await logSecurityEvent(
+              ctx,
+              profile.id,
+              "premio_item_invalido",
+              `Prêmio do torneio ${t.id}: item ${t.prizeItemId} não existe mais no catálogo — moedas/diamantes pagos, item pulado.`,
+            );
+          } else {
+            const invRows = await db
+              .select({ itemId: schema.inventory.itemId })
+              .from(schema.inventory)
+              .where(
+                and(
+                  eq(schema.inventory.profileId, profile.id),
+                  eq(schema.inventory.itemId, t.prizeItemId),
+                ),
+              )
+              .limit(1);
+            if (!invRows[0]) {
+              await db
+                .insert(schema.inventory)
+                .values({ profileId: profile.id, itemId: t.prizeItemId });
+            }
+            prizePaid.itemId = t.prizeItemId;
+          }
+        }
         await unlockAchievement(ctx, profile.id, "champion");
+        champion = true;
       }
       await db
         .update(schema.tournaments)
-        .set({ status: args.status, bracket: JSON.stringify(args.bracket) })
+        .set({ bracket: JSON.stringify(bracket), status: champion ? "finished" : t.status })
         .where(eq(schema.tournaments.id, t.id));
       ctx.invalidateQueries();
-      return { prizePaid, gemsPaid };
+      return { prizePaid, champion };
+    },
+  }),
+
+  // ------------------------------------------------- Admin: torneios ------
+  // Versão 2.48: o dono/Staff gerencia os torneios de evento — criar
+  // (rascunho), editar tudo (nome, premiação, rank, convidados, data,
+  // status) e liberar (draft → open). Tudo com dono + sessionToken +
+  // PIN, como as outras ações de Admin. O prêmio nunca é pago por
+  // aqui: só a coroação (updateTournament, com a prova da final
+  // vencida) paga o que estiver configurado.
+
+  adminListTournaments: defineAction({
+    description:
+      "Admin: lista todos os torneios de evento (rascunhos, abertos, em andamento e encerrados) com premiação, rank mínimo, convidados, data e vagas preenchidas.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+    }),
+    response: z.object({
+      tournaments: z.array(tournamentShape.extend({ slotsFilled: z.number() })),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .orderBy(desc(schema.tournaments.id))
+        .limit(50);
+      return {
+        tournaments: rows.map((r) => ({
+          ...toTournamentView(r),
+          slotsFilled: tournamentSlotsFilled(parseTournamentBracket(r.bracket)),
+        })),
+      };
+    },
+  }),
+
+  adminCreateTournament: defineAction({
+    description:
+      "Admin: cria um torneio de evento como rascunho (fechado) — nome, premiação (moedas + diamantes + item do catálogo), rank mínimo, convidados e data do evento. A liberação é separada (adminReleaseTournament).",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      name: z.string().min(1).max(60),
+      prizeCoins: z.number().int().min(0).max(1000000).default(5000),
+      prizeGems: z.number().int().min(0).max(1000000).default(0),
+      prizeItemId: z.string().min(1).max(60).nullable().optional(),
+      minLevel: z.number().int().min(1).max(1000).nullable().optional(),
+      invitedIds: z.array(z.number().int().positive()).max(200).optional(),
+      eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    }),
+    response: z.object({ tournamentId: z.number() }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const validated = await validateTournamentPrizeInput(ctx, {
+        prizeCoins: args.prizeCoins,
+        prizeGems: args.prizeGems,
+        prizeItemId: args.prizeItemId ?? null,
+        minLevel: args.minLevel ?? null,
+        invitedIds: args.invitedIds,
+        eventDate: args.eventDate ?? null,
+      });
+      const db = ctx.db<typeof schema>();
+      const inserted = await db
+        .insert(schema.tournaments)
+        .values({
+          profileId: args.callerProfileId,
+          name: args.name,
+          prize: validated.prizeCoins ?? 5000,
+          prizeCoins: validated.prizeCoins ?? 5000,
+          prizeGems: validated.prizeGems ?? 0,
+          prizeItemId: validated.prizeItemId ?? null,
+          minLevel: validated.minLevel ?? null,
+          invitedIds: JSON.stringify(validated.invitedIds ?? []),
+          eventDate: validated.eventDate ?? null,
+          status: "draft",
+          bracket: JSON.stringify(emptyTournamentBracket()),
+          paidStages: "[]",
+        })
+        .returning({ id: schema.tournaments.id });
+      const row = inserted[0];
+      if (!row) throw new Error("Não foi possível criar o torneio.");
+      ctx.invalidateQueries();
+      return { tournamentId: row.id };
+    },
+  }),
+
+  adminUpdateTournament: defineAction({
+    description:
+      "Admin: edita um torneio de evento — nome, premiação (moedas/diamantes/item), rank mínimo, convidados, data e status (voltar a rascunho ou encerrar). Torneio terminado não muda; a liberação (draft → open) é a ação adminReleaseTournament.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      tournamentId: z.number().int().positive(),
+      name: z.string().min(1).max(60).optional(),
+      prizeCoins: z.number().int().min(0).max(1000000).optional(),
+      prizeGems: z.number().int().min(0).max(1000000).optional(),
+      prizeItemId: z.string().min(1).max(60).nullable().optional(),
+      minLevel: z.number().int().min(1).max(1000).nullable().optional(),
+      invitedIds: z.array(z.number().int().positive()).max(200).optional(),
+      eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      status: z.enum(["draft", "cancelled"]).optional(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .where(eq(schema.tournaments.id, args.tournamentId))
+        .limit(1);
+      const t = rows[0];
+      if (!t) throw new Error("Torneio não encontrado.");
+      if (t.status === "finished" || t.status === "cancelled") {
+        throw new Error("Torneio terminado não pode ser editado.");
+      }
+      if (args.status === "draft" && t.status === "active") {
+        throw new Error("Torneio em andamento não volta a rascunho — encerre ele se precisar parar.");
+      }
+      const validated = await validateTournamentPrizeInput(ctx, {
+        prizeCoins: args.prizeCoins,
+        prizeGems: args.prizeGems,
+        prizeItemId: args.prizeItemId,
+        minLevel: args.minLevel,
+        invitedIds: args.invitedIds,
+        eventDate: args.eventDate,
+      });
+      const patch: Partial<typeof t> = {};
+      if (args.name !== undefined) patch.name = args.name;
+      if (validated.prizeCoins !== undefined) {
+        patch.prizeCoins = validated.prizeCoins;
+        patch.prize = validated.prizeCoins;
+      }
+      if (validated.prizeGems !== undefined) patch.prizeGems = validated.prizeGems;
+      if (validated.prizeItemId !== undefined) patch.prizeItemId = validated.prizeItemId;
+      if (validated.minLevel !== undefined) patch.minLevel = validated.minLevel;
+      if (validated.invitedIds !== undefined) patch.invitedIds = JSON.stringify(validated.invitedIds);
+      if (validated.eventDate !== undefined) patch.eventDate = validated.eventDate;
+      if (args.status !== undefined) patch.status = args.status;
+      await db
+        .update(schema.tournaments)
+        .set(patch)
+        .where(eq(schema.tournaments.id, t.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminReleaseTournament: defineAction({
+    description:
+      "Admin: LIBERA o torneio — o rascunho vira 'open' e as inscrições abrem para os convidados/elegíveis. Só o dono/Staff (sessionToken + PIN). Antes de liberar, ninguém entra nem vê a sala como aberta.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      tournamentId: z.number().int().positive(),
+    }),
+    response: z.object({ tournamentId: z.number(), status: z.literal("open") }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.tournaments)
+        .where(eq(schema.tournaments.id, args.tournamentId))
+        .limit(1);
+      const t = rows[0];
+      if (!t) throw new Error("Torneio não encontrado.");
+      if (t.status !== "draft") {
+        throw new Error("Só um torneio em rascunho pode ser liberado.");
+      }
+      await db
+        .update(schema.tournaments)
+        .set({ status: "open" })
+        .where(eq(schema.tournaments.id, t.id));
+      await logSecurityEvent(
+        ctx,
+        args.callerProfileId,
+        "torneio_liberado",
+        `Torneio ${t.id} (${t.name}) liberado — inscrições abertas.`,
+      );
+      ctx.invalidateQueries();
+      return { tournamentId: t.id, status: "open" as const };
     },
   }),
 
@@ -5308,6 +6087,15 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof matchmakingResponse>> {
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId);
+      // Versão 2.48 (aposta): sem o mínimo de 100 fichas nem entra na
+      // fila — a aposta mínima de qualquer partida online é 100. O
+      // valor exato da aposta (pelo menor nível do par) é conferido no
+      // pareamento; quem não tiver saldo para ele não é emparelhado.
+      if (profile.coins < 100) {
+        throw new Error(
+          "Você precisa de pelo menos 100 fichas para apostar numa partida online. Junte mais fichas antes de buscar partida.",
+        );
+      }
       // rejoining always starts clean: free whoever was paired with the
       // old entry, then take a fresh waiting slot at the current level
       await freeQueuePartner(ctx, profile.id);
@@ -5426,6 +6214,13 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof inviteResponse>> {
       const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId);
+      // Versão 2.48 (aposta): sem o mínimo de 100 fichas nem cria o
+      // convite — a aposta mínima de qualquer partida online é 100.
+      if (profile.coins < 100) {
+        throw new Error(
+          "Você precisa de pelo menos 100 fichas para apostar numa partida online. Junte mais fichas antes de convidar.",
+        );
+      }
       // one live invite per player: a new code retires the old ones
       await db
         .update(schema.gameInvites)
@@ -5513,6 +6308,16 @@ export const Actions = {
             .where(eq(schema.gameInvites.id, invite.id));
         }
         throw new Error("Esse convite expirou. Peça um código novo para o seu amigo.");
+      }
+      // Versão 2.48 (aposta): os dois precisam ter saldo para a aposta
+      // do par (menor nível) ANTES de aceitar — senão o convite fica
+      // esperando e ninguém entra numa partida sem poder pagar.
+      const inviterEarly = await loadProfile(ctx, invite.inviterProfileId);
+      const stake = wagerStakeForLevel(Math.min(inviterEarly.level, guest.level));
+      if (guest.coins < stake || inviterEarly.coins < stake) {
+        throw new Error(
+          `Saldo insuficiente para a aposta desta partida (${stake.toLocaleString("pt-BR")} fichas). Junte mais fichas antes de aceitar o convite.`,
+        );
       }
       // claim the invite atomically: only one guest can take it
       const claimed = await db
@@ -5635,8 +6440,12 @@ export const Actions = {
 
   getLiveSession: defineAction({
     description:
-      "Partida ao vivo: devolve o estado atual da sessão ativa do perfil (ou null se não houver). Aplica as regras preguiçosas (abandono/ausência e prazo do turno) e marca a presença do jogador.",
-    request: z.object({ profileId: z.number().int().positive() }),
+      "Partida ao vivo: devolve o estado atual da sessão ativa do perfil (ou null se não houver). Aplica as regras preguiçosas (abandono/ausência e prazo do turno) e marca a presença do jogador. Long-poll opcional (Versão 2.48): com sinceVersion + waitMs, segura a resposta até a versão mudar ou o prazo do turno estourar — o adversário vê a tacada em ~100 ms em vez de esperar o próximo ciclo de 1 s.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sinceVersion: z.number().int().nonnegative().optional(),
+      waitMs: z.number().int().min(0).max(5000).optional(),
+    }),
     response: z.object({ session: liveSessionViewSchema.nullable() }),
     async handler(ctx, args): Promise<{ session: LiveSessionView | null }> {
       const profile = await loadProfile(ctx, args.profileId);
@@ -5650,14 +6459,150 @@ export const Actions = {
       }
       const now = Date.now();
       const enforced = await enforceLiveSession(ctx, row, now);
-      const state = enforced.state;
+      let cur = enforced.row;
+      let state = enforced.state;
       // heartbeat: presença sem mexer na versão — e limpar a marca de
       // saída quando o jogador volta
-      const mySeat = liveSeatOf(enforced.row, profile.id);
+      const mySeat = liveSeatOf(cur, profile.id);
       state.lastSeen[mySeat] = now;
       if (state.leftAt[mySeat] > 0) state.leftAt[mySeat] = 0;
-      await touchLiveSession(ctx, enforced.row, state);
-      return { session: await liveSessionView(ctx, enforced.row, state, profile.id) };
+      // Versão 2.48: pedido de revanche expirado some sozinho no poll
+      clearExpiredRematchOffer(state, now);
+      await touchLiveSession(ctx, cur, state);
+      // long-poll: se o chamador já tem esta versão, espera uma mudança
+      // (tacada, mira, falta, fim) em vez de devolver o mesmo estado
+      const waitMs = args.waitMs ?? 0;
+      if (
+        waitMs > 0 &&
+        args.sinceVersion !== undefined &&
+        args.sinceVersion === cur.version &&
+        (cur.status === "playing" || cur.status === "waiting")
+      ) {
+        const started = Date.now();
+        while (Date.now() - started < waitMs) {
+          await new Promise<void>((r) => setTimeout(r, 120));
+          const fresh = await loadLiveSession(ctx, cur.id);
+          if (fresh.version !== cur.version || fresh.status !== cur.status) {
+            cur = fresh;
+            state = parseLiveState(fresh);
+            break;
+          }
+          const freshState = parseLiveState(fresh);
+          // a mira e a tacada em voo mudam sem mexer na versão — o
+          // chamador também acorda com elas
+          if (
+            JSON.stringify(freshState.aim ?? null) !== JSON.stringify(state.aim ?? null) ||
+            JSON.stringify(freshState.shotInFlight ?? null) !== JSON.stringify(state.shotInFlight ?? null)
+          ) {
+            cur = fresh;
+            state = freshState;
+            break;
+          }
+          if (
+            fresh.turnDeadlineMs > 0 &&
+            Date.now() > fresh.turnDeadlineMs &&
+            freshState.winnerSeat === null
+          ) {
+            const again = await enforceLiveSession(ctx, fresh, Date.now());
+            cur = again.row;
+            state = again.state;
+            break;
+          }
+        }
+      }
+      return { session: await liveSessionView(ctx, cur, state, profile.id) };
+    },
+  }),
+
+  liveAim: defineAction({
+    description:
+      "Partida ao vivo (Versão 2.48): o jogador da vez envia a mira atual (ângulo, força e posição da branca) para o adversário ver o taco mirando na mesa. Não mexe na versão da sessão (é presença, não jogada) e é limitada a 1 envio a cada 200 ms.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+      angle: z.number(),
+      power: z.number(),
+      cueX: z.number(),
+      cueZ: z.number(),
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const now = Date.now();
+      const enforced = await enforceLiveSession(ctx, row, now);
+      const cur = enforced.row;
+      const state = enforced.state;
+      if (cur.status !== "playing") throw new Error("A partida já terminou.");
+      if (state.turnSeat !== seat && state.ballInHandSeat !== seat) {
+        throw new Error("Só o jogador da vez envia a mira.");
+      }
+      if (state.shotInFlight) throw new Error("A tacada já começou — a mira está travada.");
+      if (![args.angle, args.power, args.cueX, args.cueZ].every(Number.isFinite)) {
+        throw new Error("Mira inválida.");
+      }
+      if (Math.abs(args.cueX) > LIVE_PLAY_W / 2 + 0.12 || Math.abs(args.cueZ) > LIVE_PLAY_H / 2 + 0.12) {
+        throw new Error("Posição da branca fora da mesa.");
+      }
+      // throttle: mira é presença — envio em excesso só devolve o estado
+      if (now - (state.lastAimAt ?? 0) < LIVE_AIM_MIN_MS) {
+        return { session: await liveSessionView(ctx, cur, state, profile.id) };
+      }
+      state.aim = {
+        seat,
+        angle: ((args.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2),
+        power: Math.min(1, Math.max(0, args.power)),
+        cueX: args.cueX,
+        cueZ: args.cueZ,
+        at: now,
+      };
+      state.lastAimAt = now;
+      await touchLiveSession(ctx, cur, state);
+      return { session: await liveSessionView(ctx, cur, state, profile.id) };
+    },
+  }),
+
+  liveShotStarted: defineAction({
+    description:
+      "Partida ao vivo (Versão 2.48): o jogador da vez avisa que soltou o taco — a física está rolando no aparelho dele. O servidor trava a falta por tempo até a tacada se resolver e o adversário já pode assistir à tacada em tempo real, em vez de esperar o envio do resultado.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+      startedAt: z.number().int(),
+      shot: liveShotParamsSchema,
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const now = Date.now();
+      const enforced = await enforceLiveSession(ctx, row, now);
+      const cur = enforced.row;
+      const state = enforced.state;
+      if (cur.status !== "playing") throw new Error("A partida já terminou.");
+      if (state.turnSeat !== seat) throw new Error("Não é a sua vez de jogar.");
+      if (state.ballInHandSeat !== null) throw new Error("Posicione a bola branca antes de tacar.");
+      if (args.startedAt < now - 5000 || args.startedAt > now + 2000) {
+        throw new Error("Horário da tacada inválido.");
+      }
+      const existing = state.shotInFlight;
+      if (existing && existing.seat === seat && Math.abs(existing.at - args.startedAt) < 5000) {
+        return { session: await liveSessionView(ctx, cur, state, profile.id) };
+      }
+      state.shotInFlight = {
+        seat,
+        angle: ((args.shot.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2),
+        power: Math.min(1, Math.max(0, args.shot.power)),
+        spinX: args.shot.spinX,
+        spinY: args.shot.spinY,
+        speedFactor: args.shot.speedFactor,
+        at: args.startedAt,
+      };
+      state.aim = null;
+      await touchLiveSession(ctx, cur, state);
+      return { session: await liveSessionView(ctx, cur, state, profile.id) };
     },
   }),
 
@@ -5670,6 +6615,10 @@ export const Actions = {
       baseVersion: z.number().int().positive(),
       shot: liveShotParamsSchema,
       result: liveShotResultSchema,
+      // Versão 2.48: quando o taco foi solto (epoch ms no relógio do
+      // aparelho). Se a tacada começou antes do prazo do turno, o envio
+      // pode chegar depois dele — a física não conta no relógio.
+      shotStartedAt: z.number().int().optional(),
     }),
     response: z.object({ session: liveSessionViewSchema }),
     async handler(ctx, args): Promise<{ session: LiveSessionView }> {
@@ -5677,7 +6626,20 @@ export const Actions = {
       const row = await loadLiveSession(ctx, args.sessionId);
       const seat = assertLivePlayer(row, profile.id);
       const now = Date.now();
-      const enforced = await enforceLiveSession(ctx, row, now);
+      // Versão 2.48 (timer pulando a vez): a tacada começou antes do
+      // prazo, então a falta por tempo não vale para ESTE envio — mesmo
+      // que o prazo tenha estourado enquanto as bolas rolavam. A janela
+      // aceita 2 s de tolerância (relógio/rede) e exige que o início
+      // esteja dentro do turno que está correndo.
+      const startedBeforeDeadline =
+        args.shotStartedAt !== undefined &&
+        Number.isFinite(args.shotStartedAt) &&
+        row.turnDeadlineMs > 0 &&
+        args.shotStartedAt <= row.turnDeadlineMs + 2000 &&
+        args.shotStartedAt >= row.turnDeadlineMs - LIVE_TURN_MS - 5000;
+      const enforced = await enforceLiveSession(ctx, row, now, {
+        skipTimeout: startedBeforeDeadline,
+      });
       const cur = enforced.row;
       const state = enforced.state;
       if (cur.status !== "playing") throw new Error("A partida já terminou.");
@@ -5733,6 +6695,12 @@ export const Actions = {
             ctx, profile.id, "grave", "teleporte_ao_vivo",
             JSON.stringify({ acao: "submitLiveShot", sessao: cur.id, codigo: check.code, motivo: check.reason }),
           );
+        }
+        // Versão 2.48: a tacada recusada não fica "em voo" — limpa a
+        // marca para o jogador poder mirar e tacar de novo no mesmo turno.
+        if (state.shotInFlight?.seat === seat) {
+          state.shotInFlight = null;
+          await touchLiveSession(ctx, cur, state);
         }
         throw new Error(check.reason);
       }
@@ -5818,6 +6786,8 @@ export const Actions = {
       }
       state.ballInHandSeat = null;
       state.message = "";
+      // a branca mudou de lugar: a mira antiga não vale mais
+      state.aim = null;
       const saved = await saveLiveSession(
         ctx,
         cur,
@@ -5870,21 +6840,168 @@ export const Actions = {
     },
   }),
 
+  requestRematch: defineAction({
+    description:
+      "Partida ao vivo (Versão 2.48): ao fim da partida, um dos dois pede revanche — a aposta DOBRA. O adversário tem 30 s para aceitar. Só vale logo após o fim, só 2 revanches por série (3 jogos no total).",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const now = Date.now();
+      const state = parseLiveState(row);
+      const deny = (reason: string): Error => {
+        void logSecurityEvent(
+          ctx,
+          profile.id,
+          "revanche_negada",
+          JSON.stringify({ sessionId: row.id, motivo: reason }),
+        );
+        return new Error(reason);
+      };
+      if (row.status !== "finished") throw deny("A partida ainda não terminou.");
+      if (!state.wager) throw deny("Esta partida não tem aposta nem revanche.");
+      const wager = state.wager;
+      if (wager.game >= 1 + LIVE_REMATCH_MAX)
+        throw deny("A série já teve as 2 revanches — não há mais revanche.");
+      clearExpiredRematchOffer(state, now);
+      if (wager.offer) throw deny("Já há um pedido de revanche aguardando resposta.");
+      wager.offer = { bySeat: seat, expiresAt: now + LIVE_REMATCH_OFFER_MS };
+      await touchLiveSession(ctx, row, state);
+      return { session: await liveSessionView(ctx, row, state, profile.id) };
+    },
+  }),
+
+  respondRematch: defineAction({
+    description:
+      "Partida ao vivo (Versão 2.48): o adversário aceita ou recusa a revanche. Aceitar cria a próxima partida da série com a aposta dobrada (o perdedor da anterior sai com a bola); recusar ou deixar expirar encerra a série. Só os dois da partida podem responder, e só dentro dos 30 s do pedido.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionId: z.number().int().positive(),
+      accept: z.boolean(),
+    }),
+    response: z.object({ session: liveSessionViewSchema }),
+    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
+      const profile = await loadProfile(ctx, args.profileId);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      const now = Date.now();
+      const state = parseLiveState(row);
+      const deny = (reason: string): Error => {
+        void logSecurityEvent(
+          ctx,
+          profile.id,
+          "revanche_negada",
+          JSON.stringify({ sessionId: row.id, motivo: reason }),
+        );
+        return new Error(reason);
+      };
+      if (row.status !== "finished") throw deny("A partida ainda não terminou.");
+      if (!state.wager) throw deny("Esta partida não tem aposta nem revanche.");
+      const wager = state.wager;
+      if (clearExpiredRematchOffer(state, now)) {
+        await touchLiveSession(ctx, row, state);
+        throw deny("O pedido de revanche expirou.");
+      }
+      const offer = wager.offer;
+      if (!offer) throw deny("Não há pedido de revanche aguardando resposta.");
+      if (offer.bySeat === seat) throw deny("Quem pediu a revanche não pode aceitar o próprio pedido.");
+      if (!args.accept) {
+        wager.offer = null;
+        await touchLiveSession(ctx, row, state);
+        return { session: await liveSessionView(ctx, row, state, profile.id) };
+      }
+      // aceitar: nova partida, aposta dobrada, perdedor da anterior sai com a bola
+      const newAmount = wager.amount * 2;
+      const newGame = wager.game + 1;
+      const loserId =
+        row.winnerProfileId === row.playerAId ? row.playerBId : row.playerAId;
+      const newRow = await createLiveSessionForPair(ctx, row.playerAId, row.playerBId, row.mode, loserId, {
+        base: wager.base,
+        amount: newAmount,
+        game: newGame,
+      });
+      if (!newRow) throw deny("Não foi possível criar a revanche.");
+      wager.offer = null;
+      await touchLiveSession(ctx, row, state);
+      const newState = parseLiveState(newRow);
+      return { session: await liveSessionView(ctx, newRow, newState, profile.id) };
+    },
+  }),
+
   ensureLiveSession: defineAction({
     description:
-      "Partida ao vivo: garante que o par (perfil + oponente, mesmo modo) tenha uma sessão ativa — devolve a existente ou cria uma nova, com quem chama saindo com a bola. Plano B para o caso de o emparelhamento não ter criado a sessão.",
+      "Partida ao vivo: garante que o par (perfil + oponente, mesmo modo) tenha uma sessão ativa — devolve a existente ou cria uma nova, com quem chama saindo com a bola. Plano B para o caso de o emparelhamento não ter criado a sessão. Com tournamentId + tournamentStage (Versão 2.48), a sessão é a partida daquela fase do torneio — os dois precisam ser o confronto da chave, o torneio precisa estar ativo, e a sessão não tem aposta.",
     request: z.object({
       profileId: z.number().int().positive(),
       opponentProfileId: z.number().int().positive(),
       mode: z.enum(["8ball", "9ball"]),
+      tournamentId: z.number().int().positive().optional(),
+      tournamentStage: z.enum(["quarters", "semis", "final"]).optional(),
     }),
     response: z.object({ session: liveSessionViewSchema }),
     async handler(ctx, args): Promise<{ session: LiveSessionView }> {
       const profile = await loadProfile(ctx, args.profileId);
       const opponent = await loadProfile(ctx, args.opponentProfileId);
+      let tournament: { id: number; stage: "quarters" | "semis" | "final" } | null = null;
+      if (args.tournamentId || args.tournamentStage) {
+        // Versão 2.48: partida de torneio — valida o confronto na
+        // chave antes de criar/devolver qualquer sessão: o torneio
+        // precisa estar ativo (8 vagas cheias), os dois precisam ser
+        // os dois nomes daquele confronto, e a fase ainda não pode
+        // ter vencedor.
+        if (!args.tournamentId || !args.tournamentStage) {
+          throw new Error("Para a partida de torneio, informe o torneio e a fase.");
+        }
+        const tRows = await ctx
+          .db<typeof schema>()
+          .select()
+          .from(schema.tournaments)
+          .where(eq(schema.tournaments.id, args.tournamentId))
+          .limit(1);
+        const t = tRows[0];
+        if (!t) throw new Error("Torneio não encontrado.");
+        if (t.status !== "active") {
+          throw new Error("O torneio ainda não começou — aguarde as inscrições fecharem.");
+        }
+        const bracket = parseTournamentBracket(t.bracket);
+        const match = bracket.find(
+          (m) =>
+            m.stage === args.tournamentStage &&
+            ((m.a === profile.name && m.b === opponent.name) ||
+              (m.a === opponent.name && m.b === profile.name)),
+        );
+        if (!match) {
+          throw new Error("Vocês não são o confronto desta fase do torneio.");
+        }
+        if (match.winner) {
+          throw new Error("Esta fase do torneio já foi decidida.");
+        }
+        tournament = { id: t.id, stage: args.tournamentStage };
+      }
       let row = await findActiveLiveSessionForPair(ctx, profile.id, opponent.id, args.mode);
+      if (row && tournament) {
+        // o par já tem uma sessão — só vale se for ESTA partida de
+        // torneio; uma partida comum em andamento não vira torneio
+        const st = parseLiveState(row);
+        if (st.tournament?.id !== tournament.id || st.tournament?.stage !== tournament.stage) {
+          throw new Error("Vocês já têm uma partida em andamento — termine ela antes da partida do torneio.");
+        }
+      }
       if (!row) {
-        row = await createLiveSessionForPair(ctx, profile.id, opponent.id, args.mode, profile.id);
+        row = await createLiveSessionForPair(
+          ctx,
+          profile.id,
+          opponent.id,
+          args.mode,
+          profile.id,
+          undefined,
+          tournament,
+        );
       }
       if (!row) throw new Error("Não foi possível criar a partida ao vivo.");
       const enforced = await enforceLiveSession(ctx, row, Date.now());
@@ -6764,11 +7881,33 @@ export const Actions = {
           },
         },
         {
-          name: "Tacada com ângulo negativo",
-          expected: "bloquear",
+          // Versão 2.48 (falso positivo do AntiXit, 08/12/2026): ângulo
+          // negativo NÃO é impossível — é a mesma direção de 5,78 rad.
+          // O motor acumula a mira sem normalizar, então -0,5 rad é
+          // tacada honesta. O que continua impossível é ângulo não-finito.
+          name: "Tacada com ângulo -0,5 rad (direção válida, normalizada)",
+          expected: "liberar",
           run: () => {
             const v = evaluateShot({ angle: -0.5, power: 0.5, spinX: 0, spinY: 0 });
+            return { blocked: !v.ok, detail: v.ok ? "ângulo normalizado para [0, 2π)" : v.reasons.join(", ") };
+          },
+        },
+        {
+          name: "Tacada com ângulo NaN (não-finito)",
+          expected: "bloquear",
+          run: () => {
+            const v = evaluateShot({ angle: NaN, power: 0.5, spinX: 0, spinY: 0 });
             return { blocked: !v.ok, detail: v.reasons.join(", ") || "sem motivos" };
+          },
+        },
+        {
+          // Versão 2.48: efeito 1,3 é legítimo (pad ±1 × stat Efeito
+          // até ~1,3); o teto ao vivo é 1,85 (Chama Tripla trava em 1,8).
+          name: "Tacada com efeito 1,3 (Efeito alto, dentro do teto ao vivo)",
+          expected: "liberar",
+          run: () => {
+            const v = evaluateShot({ angle: 1.2, power: 0.5, spinX: 1.3, spinY: 0 }, { maxSpin: 1.85 });
+            return { blocked: !v.ok, detail: v.ok ? "efeito dentro do teto ao vivo" : v.reasons.join(", ") };
           },
         },
         {

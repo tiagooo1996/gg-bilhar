@@ -262,6 +262,10 @@ export const matchHistory = sqliteTable("match_history", {
   // final vencida aqui — o chaveamento enviado pelo cliente não basta.
   tournamentId: integer("tournament_id"),
   tournamentStage: text("tournament_stage"),
+  // Rank Global (Versão 2.48): origem da partida — "ia" (contra a IA),
+  // "online" (ao vivo contra outro usuário) ou "local" (dois jogadores
+  // no mesmo aparelho). Só "online" alimenta o Rank Global.
+  origin: text("origin").notNull().default("ia"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -341,12 +345,32 @@ export const rouletteState = sqliteTable("roulette_state", {
 
 export const tournaments = sqliteTable("tournaments", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  // Versão 2.48: o torneio virou EVENTO, não mais uma chave solo
+  // contra bots — profile_id é o dono/Staff que criou o torneio.
   profileId: integer("profile_id").notNull(),
   name: text("name").notNull(),
+  // prize (legado) espelha prize_coins para compatibilidade.
   prize: integer("prize").notNull(),
-  status: text("status", { enum: ["active", "champion", "eliminated"] })
+  // Premiação configurável (Versão 2.48): moedas + diamantes + item
+  // do catálogo — qualquer combinação, inclusive só item. O campeão
+  // recebe exatamente o que estiver aqui no momento da coroação.
+  prizeCoins: integer("prize_coins").notNull().default(5000),
+  prizeGems: integer("prize_gems").notNull().default(0),
+  prizeItemId: text("prize_item_id"),
+  // Acesso por evento/rank (Versão 2.48): nível mínimo para entrar
+  // (null = sem exigência) e lista de convidados (JSON de profileIds;
+  // vazia = aberto a quem cumpre o rank).
+  minLevel: integer("min_level"),
+  invitedIds: text("invited_ids").notNull().default("[]"),
+  // Data do evento (texto ISO "AAAA-MM-DD", null = sem data marcada).
+  eventDate: text("event_date"),
+  // Ciclo do evento (Versão 2.48): draft (criado, fechado — ninguém
+  // entra nem vê a sala aberta) → open (liberado pelo Staff, com
+  // inscrições) → active (8 vagas cheias, partidas rolando) →
+  // finished (campeão coroado) / cancelled (encerrado sem campeão).
+  status: text("status", { enum: ["draft", "open", "active", "finished", "cancelled"] })
     .notNull()
-    .default("active"),
+    .default("draft"),
   bracket: text("bracket").notNull().default("[]"),
   // GG AntiXit V1: JSON array of tournament stages whose recordMatch
   // bonus was already paid ("quarters" / "semis") — a stage bonus can

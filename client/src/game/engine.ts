@@ -111,6 +111,23 @@ export interface LiveShotSettled {
   result: ShotRecord;
   balls: LiveBallState[];
 }
+/** A tacada que acabou de começar (Versão 2.48): os parâmetros finais
+ * e o instante em que o taco foi solto — o servidor trava a falta por
+ * tempo enquanto a física rola e o adversário assiste em tempo real. */
+export interface LiveShotStarted {
+  params: LiveShotParams;
+  startedAt: number;
+}
+/** A mira ao vivo do adversário, como o servidor a reporta — para o
+ * taco fantasma (Versão 2.48). cueStyle traz as cores do taco equipado
+ * dele, para o fantasma ler como O taco dele, não um taco cinza. */
+export interface OpponentAimState {
+  angle: number;
+  power: number;
+  cueX: number;
+  cueZ: number;
+  cueStyle?: { shaft: string; wrap: string; tip: string; glow?: string };
+}
 /** The server's authoritative match state, already translated to
  * engine seats (local player 0, opponent 1) by the caller. */
 export interface LiveEngineState {
@@ -931,6 +948,18 @@ export class PoolGame {
   private onGameOver: (winner: 0 | 1, pottedByPlayer: number) => void;
   private onShotSettled: ((shot: LiveShotSettled) => void) | null = null;
   private onRemoteSettled: (() => void) | null = null;
+  /** Versão 2.48 (ao vivo): dispara quando uma tacada HUMANA começa
+   * (beginStrike) — o App avisa o servidor na hora (liveShotStarted). */
+  private onShotStarted: ((shot: LiveShotStarted) => void) | null = null;
+  /** Versão 2.48 (ao vivo): taco fantasma do adversário — um taco
+   * simples e translúcido com as cores do taco dele, sem a arte
+   * complexa do taco local e sem guias de mira. Só existe enquanto o
+   * App o alimenta com setOpponentAim; some quando for minha vez, a
+   * mira envelhecer ou uma tacada começar. */
+  private opponentCuePivot = new THREE.Group();
+  private opponentCueMesh = new THREE.Group();
+  private opponentCueStyleKey = "";
+  private opponentCueInScene = false;
   private turn: 0 | 1 = 0;
   private groups: [Group | null, Group | null] = [null, null];
   private pottedBy: [number[], number[]] = [[], []];
@@ -1018,6 +1047,7 @@ export class PoolGame {
     onReady?: () => void,
     onShotSettled?: (shot: LiveShotSettled) => void,
     onRemoteSettled?: () => void,
+    onShotStarted?: (shot: LiveShotStarted) => void,
   ) {
     this.cfg = cfg;
     this.abilityUsesLeft = cfg.cueAbility?.uses ?? 0;
@@ -1025,6 +1055,7 @@ export class PoolGame {
     this.onGameOver = onGameOver;
     this.onShotSettled = onShotSettled ?? null;
     this.onRemoteSettled = onRemoteSettled ?? null;
+    this.onShotStarted = onShotStarted ?? null;
     this.errorCb = onError;
     this.readyCb = onReady ?? null;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -3523,13 +3554,27 @@ export class PoolGame {
     // Live mode: the final parameters, exactly as played — the report
     // the server validates. For a remote replay (human=false) the
     // speedFactor arrives already scaled, so speedMult carries it.
+    // Versão 2.48 (falso positivo do AntiXit): o ângulo vai
+    // normalizado para [0, 2π) — o aimAngle acumula os arrastes sem
+    // normalizar e chegava com -0,5 rad ou 7,3 rad, e o servidor
+    // recusava a tacada honesta como "angulo_fora_do_intervalo".
+    // (O servidor também normaliza agora; os dois lados concordam.)
     this.lastShotParams = {
-      angle: this.aimAngle,
+      angle: ((this.aimAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2),
       power,
       spinX,
       spinY,
       speedFactor: this.pendingShot.speedFactor,
     };
+    // Versão 2.48 (ao vivo): qualquer tacada começando apaga o taco
+    // fantasma do adversário — a mira dele acabou, a bola está rolando.
+    this.setOpponentAim(null);
+    // Versão 2.48 (ao vivo): só a tacada HUMANA em modo live avisa o
+    // servidor na hora — o replay do adversário (human=false) e as
+    // partidas contra a IA não disparam nada.
+    if (human && this.cfg.live && this.onShotStarted && this.lastShotParams) {
+      this.onShotStarted({ params: { ...this.lastShotParams }, startedAt: Date.now() });
+    }
     this.phase = "strike";
     this.strikeT = 0;
     this.emitHud("", "");
@@ -4222,6 +4267,112 @@ export class PoolGame {
     this.remoteReplay = true;
     this.aimAngle = params.angle;
     this.beginStrike(params.power, params.spinX, params.spinY, params.speedFactor, false);
+  }
+
+  /** A mira atual do jogador local (Versão 2.48): ângulo normalizado
+   * para [0, 2π), força atual e posição da branca — ou a posição de
+   * colocação quando estiver em modo de posicionamento (bola na mão). */
+  getAimState(): { angle: number; power: number; cueX: number; cueZ: number } {
+    const cue = this.cueBall();
+    const pos = this.phase === "place" ? this.placePos : { x: cue.x, z: cue.z };
+    return {
+      angle: ((this.aimAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2),
+      power: this.power,
+      cueX: pos.x,
+      cueZ: pos.z,
+    };
+  }
+
+  /** Mostra (ou esconde, com null) o taco FANTASMA do adversário
+   * (Versão 2.48): um taco simples e translúcido, montado com as cores
+   * do taco dele quando cueStyle vier — sem a arte complexa do taco
+   * local e sem nenhuma guia de mira. O posicionamento reaproveita a
+   * lógica do cuePivot: atrás da branca, rotation.y = π/2 − angle, e o
+   * taco recua conforme a força, como o taco local no charging. O App
+   * é quem decide quando mostrar (vez do adversário, mira fresca, sem
+   * tacada em voo); aqui só se obedece — e o beginStrike apaga o
+   * fantasma assim que qualquer tacada começa. */
+  setOpponentAim(aim: OpponentAimState | null) {
+    if (!this.opponentCueInScene) {
+      const tilt = new THREE.Group();
+      tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
+      tilt.add(this.opponentCueMesh);
+      this.opponentCuePivot.add(tilt);
+      this.opponentCuePivot.visible = false;
+      this.scene.add(this.opponentCuePivot);
+      this.opponentCueInScene = true;
+    }
+    if (!aim) {
+      this.opponentCuePivot.visible = false;
+      return;
+    }
+    this.buildOpponentCue(
+      aim.cueStyle ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
+    );
+    // o taco recua conforme a força, como o taco local no charging
+    const gap = 0.078 + aim.power * 0.3;
+    this.opponentCuePivot.position.set(aim.cueX, BALL_R + 0.014, aim.cueZ);
+    this.opponentCuePivot.rotation.y = Math.PI / 2 - aim.angle;
+    this.opponentCuePivot.scale.setScalar(0.9);
+    this.opponentCueMesh.position.z = -gap;
+    this.opponentCuePivot.visible = true;
+  }
+
+  /** (Re)monta o taco fantasma com as cores do adversário — o mesmo
+   * traço do taco local (ponta, virola, haste, junta, empunhadura,
+   * anéis e tampa), mas translúcido e sem arte, brilho de habilidade
+   * ou efeitos. Só reconstrói quando as cores mudam. */
+  private buildOpponentCue(style: { shaft: string; wrap: string; tip: string; glow?: string }) {
+    const key = `${style.shaft}|${style.wrap}|${style.tip}|${style.glow ?? ""}`;
+    if (key === this.opponentCueStyleKey && this.opponentCueMesh.children.length > 0) return;
+    this.opponentCueStyleKey = key;
+    for (const child of [...this.opponentCueMesh.children]) {
+      const mesh = child as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+      this.opponentCueMesh.remove(child);
+    }
+    const mat = (color: string, emissive?: string) =>
+      new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.4,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        emissive: new THREE.Color(emissive ?? color),
+        emissiveIntensity: emissive ? 0.5 : 0.12,
+      });
+    const shaftMat = mat(style.shaft, style.glow);
+    const wrapMat = mat(style.wrap, style.glow);
+    const tipMat = mat(style.tip);
+    const ferruleMat = mat("#f5f2e8");
+    const goldMat = mat("#f5c542");
+    const capMat = mat("#0a0a0e");
+    const seg = (
+      rTop: number,
+      rBottom: number,
+      len: number,
+      z: number,
+      m: THREE.Material,
+    ) => {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, len, 20), m);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.z = z;
+      return mesh;
+    };
+    // ponta na frente (z ≈ 0) e o corpo para -z, como o taco local
+    this.opponentCueMesh.add(
+      seg(0.0145, 0.0145, 0.016, -0.008, tipMat),
+      seg(0.0148, 0.0148, 0.032, -0.032, ferruleMat),
+      seg(0.015, 0.0215, 1.0, -0.548, shaftMat),
+      seg(0.0225, 0.0225, 0.034, -1.065, goldMat),
+      seg(0.0215, 0.0335, 0.6, -1.382, wrapMat),
+      seg(0.0285, 0.0285, 0.05, -1.21, goldMat),
+      seg(0.0305, 0.0305, 0.026, -1.335, goldMat),
+      seg(0.032, 0.032, 0.05, -1.47, goldMat),
+      seg(0.0335, 0.031, 0.026, -1.695, capMat),
+    );
   }
 
   /** Snap the authoritative server state (already in engine seats:

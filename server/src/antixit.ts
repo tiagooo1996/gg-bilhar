@@ -90,26 +90,41 @@ export interface ShotParams {
 
 export function evaluateShot(
   shot: ShotParams,
-  limits?: { maxPower: number },
+  limits?: { maxPower?: number; maxSpin?: number },
 ): RuleVerdict {
   const { angle, power, spinX, spinY } = shot;
   const reasons: string[] = [];
   if (![angle, power, spinX, spinY].every(Number.isFinite)) {
     reasons.push("parametro_nao_finito");
   }
-  if (Number.isFinite(angle) && (angle < 0 || angle > Math.PI * 2)) {
+  // Versão 2.48 (falso positivo do AntiXit, 08/12/2026): o ângulo é
+  // uma DIREÇÃO no círculo — o motor acumula a mira sem normalizar
+  // (aimAngle cresce/diminui a cada arraste), então uma tacada
+  // legítima chega com -0,5 rad ou 7,3 rad e era recusada como
+  // "angulo_fora_do_intervalo". Qualquer ângulo finito é a mesma
+  // direção de um ângulo em [0, 2π): normaliza antes de julgar, em
+  // vez de recusar. Só valor não-finito continua impossível.
+  const normAngle = Number.isFinite(angle)
+    ? ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
+    : angle;
+  if (Number.isFinite(normAngle) && (normAngle < 0 || normAngle > Math.PI * 2)) {
     reasons.push("angulo_fora_do_intervalo");
   }
   if (Number.isFinite(power) && (power < 0 || power > 1)) {
     reasons.push("forca_fora_do_intervalo");
   }
-  if (Number.isFinite(spinX) && (spinX < -1 || spinX > 1)) {
+  // Versão 2.48: o efeito legítimo passa de ±1 — o pad é ±1, o stat
+  // Efeito multiplica até ~1,3 e a Chama Tripla trava em ±1,8 (o
+  // recordMatch já tolerava até 1,85, mas o ao vivo julgava com o
+  // teto cru de ±1 e recusava tacada honesta com efeito alto).
+  const maxSpin = limits?.maxSpin ?? 1;
+  if (Number.isFinite(spinX) && (spinX < -maxSpin || spinX > maxSpin)) {
     reasons.push("efeito_x_fora_do_intervalo");
   }
-  if (Number.isFinite(spinY) && (spinY < -1 || spinY > 1)) {
+  if (Number.isFinite(spinY) && (spinY < -maxSpin || spinY > maxSpin)) {
     reasons.push("efeito_y_fora_do_intervalo");
   }
-  if (limits && Number.isFinite(power) && power > limits.maxPower) {
+  if (limits && Number.isFinite(power) && limits.maxPower !== undefined && power > limits.maxPower) {
     reasons.push("forca_acima_do_limite_do_jogo");
   }
   return { ok: reasons.length === 0, reasons };

@@ -80,7 +80,6 @@ AD_TIERS,
 AI_LEVELS,
 AI_NAMES,
 BALL_COLORS,
-DEMO_OPPONENTS,
 EXCHANGE_PACKS,
 MISSIONS,
 PASS_TIERS,
@@ -108,6 +107,7 @@ import {
   type GameMode,
   type HudState,
   type LiveEngineState,
+  type LiveShotParams,
   type LiveShotSettled,
   type MatchConfig,
 } from "./game/engine";
@@ -624,7 +624,7 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
             <p>2. As moedas e os diamantes do jogo são itens virtuais: valem apenas dentro do jogo, não podem ser sacados, transferidos entre jogadores nem convertidos de volta em dinheiro ou prêmios.</p>
             <p>3. Pacotes de moedas/diamantes e o Passe de Elite podem ser comprados com dinheiro real na Área de Recarga; a compra entrega apenas o item virtual descrito, sem qualquer direito a reembolso em dinheiro do saldo virtual já utilizado.</p>
             <p>4. É proibido usar programas de trapaça. Em partidas online (quando disponíveis), contas infratoras podem ser suspensas.</p>
-            <p>5. Torneios desta versão são de demonstração e pagam apenas moedas virtuais.</p>
+            <p>5. Torneios são eventos com jogadores de verdade; a premiação configurada (moedas, diamantes e/ou item) é paga ao campeão.</p>
           </div>
         </Modal>
       )}
@@ -983,12 +983,16 @@ function GameScreen({
   launch,
   onExit,
   onTournamentResult,
+  onRematchAccepted,
   toast,
 }: {
   state: GameState;
   launch: LaunchInfo;
   onExit: () => void;
   onTournamentResult: (won: boolean) => void;
+  /** Versão 2.48 (revanche): a revanche aceita criou uma sessão nova —
+   * o App troca o launch para ela (e a GameScreen remonta pela key). */
+  onRematchAccepted?: (sessionId: number) => void;
   toast: (m: string) => void;
 }) {
   const { profile } = state;
@@ -1091,6 +1095,33 @@ function GameScreen({
   const liveReplayingRef = useRef(false);
   const liveSubmittingRef = useRef(false);
   const liveTimeoutSentRef = useRef(false);
+  // Versão 2.48 (ao vivo): quando a minha tacada começou (para o
+  // shotStartedAt do submit e para travar o liveTimeout enquanto a
+  // física rola), a última tacada do adversário já reproduzida via
+  // shotInFlight (para o replay via lastShot não duplicar) e a última
+  // mira enviada ao adversário (só envia quando mudar)
+  const liveShotStartedAtRef = useRef(0);
+  const liveShotInFlightRef = useRef(false);
+  const liveReplayedShotRef = useRef<(LiveShotParams & { at: number }) | null>(null);
+  const liveAimLastSentRef = useRef({ angle: 0, power: 0, cueX: 0, cueZ: 0 });
+  // Versão 2.48 (aposta + revanche): o último estado da sessão ao vivo
+  // (para mostrar a aposta no HUD e a revanche no fim) e o relógio da
+  // contagem de 30 s do pedido de revanche. Os refs guardam o pedido
+  // anterior (para avisar quando expirar) e a troca de sessão já feita.
+  const [liveView, setLiveView] = useState<LiveSessionView | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
+  const rematchOfferRef = useRef<number | null>(null);
+  const rematchRefusedRef = useRef(false);
+  const rematchSwitchingRef = useRef(false);
+  const tournamentResultSentRef = useRef(false);
+  const [rematchBusy, setRematchBusy] = useState(false);
+  const onRematchAcceptedRef = useRef(onRematchAccepted);
+  onRematchAcceptedRef.current = onRematchAccepted;
+  useEffect(() => {
+    if (!liveView?.wager || liveView.wager.offerBySeat === null) return;
+    const iv = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(iv);
+  }, [liveView?.wager?.offerBySeat, liveView?.wager?.offerExpiresAt]);
   const [rewards, setRewards] = useState<ApiResponse<typeof api, "recordMatch"> | null>(null);
   const [finalWinner, setFinalWinner] = useState<0 | 1 | null>(null);
   const dragRef = useRef<{ lastX: number; lastY: number } | null>(null);
@@ -1122,9 +1153,15 @@ function GameScreen({
     setFinalWinner(winner);
     if (isLive) {
       // ao vivo, o servidor já liquidou os dois lados quando a
-      // partida terminou — as recompensas chegam pelo poll/submit
+      // partida terminou — as recompensas chegam pelo poll/submit.
+      // Numa partida de torneio, o vencedor avança a chave (o App
+      // chama updateTournament com a prova da vitória no histórico).
       const s = liveSessionRef.current;
       if (s?.myRewards) setRewards(s.myRewards);
+      if (launch.tournament && !tournamentResultSentRef.current) {
+        tournamentResultSentRef.current = true;
+        onTournamentResult(winner === 0);
+      }
       return;
     }
     if (recordedRef.current) return;
@@ -1163,6 +1200,11 @@ function GameScreen({
         baseVersion: liveVersionRef.current,
         shot: shot.params,
         result: { ...shot.result, balls: shot.balls },
+        // Versão 2.48 (timer): a tacada começou antes do prazo do turno
+        // (o onShotStarted guardou o instante) — o servidor não aplica
+        // a falta por tempo a ESTE envio, mesmo que o prazo tenha
+        // estourado enquanto as bolas rolavam
+        ...(liveShotStartedAtRef.current > 0 ? { shotStartedAt: liveShotStartedAtRef.current } : {}),
       });
       liveVersionRef.current = session.version;
       liveSessionRef.current = session;
@@ -1182,11 +1224,35 @@ function GameScreen({
         // o poll continua tentando
       }
     } finally {
+      // a tacada resolveu (ou falhou): não há mais nada em voo — o
+      // liveTimeout volta a valer na próxima vez
+      liveShotInFlightRef.current = false;
+      liveShotStartedAtRef.current = 0;
       liveSubmittingRef.current = false;
     }
   };
   const liveShotRef = useRef(handleLiveShotSettled);
   liveShotRef.current = handleLiveShotSettled;
+
+  // Versão 2.48 (ao vivo): o taco foi solto — avisa o servidor na hora
+  // (trava a falta por tempo e o adversário assiste à tacada em tempo
+  // real), sem bloquear a animação; erro silencioso, o submit depois
+  // leva o shotStartedAt e o servidor decide
+  const handleLiveShotStarted = (shot: { params: LiveShotParams; startedAt: number }) => {
+    if (!launch.live) return;
+    liveShotInFlightRef.current = true;
+    liveShotStartedAtRef.current = shot.startedAt;
+    void api
+      .liveShotStarted({
+        profileId: profile.id,
+        sessionId: launch.live.sessionId,
+        startedAt: shot.startedAt,
+        shot: shot.params,
+      })
+      .catch(() => undefined);
+  };
+  const liveShotStartedRef = useRef(handleLiveShotStarted);
+  liveShotStartedRef.current = handleLiveShotStarted;
 
   const handleLiveRemoteSettled = () => {
     liveReplayingRef.current = false;
@@ -1224,12 +1290,58 @@ function GameScreen({
     onExit();
   };
 
+  // Versão 2.48 (revanche): pedir revanche dobra a aposta para o
+  // próximo jogo da série (no máximo 3 jogos). Quem pede aguarda — o
+  // poll detecta a sessão nova quando o adversário aceita. Saldo
+  // insuficiente (ou qualquer recusa do servidor) chega como toast
+  // com a mensagem dele.
+  const requestRematch = async () => {
+    if (!launch.live || !liveView?.wager || rematchBusy) return;
+    setRematchBusy(true);
+    try {
+      const { session } = await api.requestRematch({ profileId: profile.id, sessionId: launch.live.sessionId });
+      liveSessionRef.current = session;
+      setLiveView(session);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível pedir a revanche.");
+    } finally {
+      setRematchBusy(false);
+    }
+  };
+  const respondRematch = async (accept: boolean) => {
+    if (!launch.live || !liveView?.wager || rematchBusy) return;
+    setRematchBusy(true);
+    try {
+      const { session } = await api.respondRematch({ profileId: profile.id, sessionId: launch.live.sessionId, accept });
+      if (!accept) {
+        rematchRefusedRef.current = true;
+        liveSessionRef.current = session;
+        setLiveView(session);
+        toast("Revanche recusada — a série terminou.");
+        return;
+      }
+      if (session.sessionId !== launch.live.sessionId && !rematchSwitchingRef.current) {
+        rematchSwitchingRef.current = true;
+        onRematchAcceptedRef.current?.(session.sessionId);
+      } else {
+        liveSessionRef.current = session;
+        setLiveView(session);
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível responder à revanche.");
+    } finally {
+      setRematchBusy(false);
+    }
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
     if (!canvas || !wrap) return;
     recordedRef.current = false;
+    tournamentResultSentRef.current = false;
     setRewards(null);
+    setLiveView(null);
     setFinalWinner(null);
     setHud(null);
     setEngineReady(false);
@@ -1244,6 +1356,7 @@ function GameScreen({
         () => setEngineReady(true),
         (shot) => liveShotRef.current?.(shot),
         () => liveRemoteRef.current?.(),
+        (shot) => liveShotStartedRef.current?.(shot),
       );
     } catch (err) {
       // the constructor rethrows scene-build failures; without this catch the
@@ -1275,65 +1388,203 @@ function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
 
-  // Versão 2.45 (ao vivo): poll de 1s da sessão — o servidor é a
-  // fonte da verdade. Uma tacada nova do adversário (versão +1) é
-  // reproduzida no motor (remoteStrike) e só então o estado autoritativo
-  // entra; qualquer outro avanço (posicionamento, falta por tempo,
-  // abandono, fim) entra direto via applyLiveState. Pulo de versão
-  // maior que 1 (posicionamento + tacada entre dois polls) não tem
-  // replay — entra direto, sem animação, para nunca dessincronizar.
+  // Versão 2.48 (ao vivo): long-poll da sessão — o servidor segura a
+  // resposta até a versão mudar, a mira mudar ou uma tacada começar
+  // (waitMs 4000), e o próximo tick dispara na hora, sem intervalo fixo
+  // de 1 s. A mira e a tacada em voo NÃO mexem na versão, por isso o
+  // estado é processado mesmo quando a versão não mudou (o retorno
+  // precoce por versão igual da v2.45 perderia os dois).
+  // Uma tacada nova do adversário (shotInFlight) é reproduzida no ato
+  // (remoteStrike) e só então o estado autoritativo entra; qualquer
+  // outro avanço (posicionamento, falta por tempo, abandono, fim)
+  // entra direto via applyLiveState. Pulo de versão maior que 1
+  // (posicionamento + tacada entre dois polls) não tem replay — entra
+  // direto, sem animação, para nunca dessincronizar.
   useEffect(() => {
     if (!isLive || !engineReady) return;
     let stopped = false;
     const tick = async () => {
       if (stopped) return;
       try {
-        const { session } = await api.getLiveSession({ profileId: profile.id });
-        if (stopped || !session) return;
-        liveSessionRef.current = session;
-        if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
-        // o relógio do turno vem do servidor (-1 = sem prazo, bola na mão)
-        if (session.turnProfileId === profile.id) {
-          const secs = session.turnSecondsLeft >= 0 ? session.turnSecondsLeft : 30;
-          timeLeftRef.current = secs;
-          setTimeLeft(secs);
+        const { session } = await api.getLiveSession({
+          profileId: profile.id,
+          sinceVersion: liveVersionRef.current,
+          waitMs: 4000,
+        });
+        if (!stopped && session) {
+          liveSessionRef.current = session;
+          setLiveView(session);
+          // Versão 2.48 (revanche): quem pediu aguarda aqui — quando o
+          // adversário aceita, o getLiveSession devolve a sessão NOVA
+          // (playing) no lugar da antiga (finished); troca para ela.
+          // O pedido expirado some sozinho no poll (o servidor limpa):
+          // avisa uma vez que a série terminou.
+          if (
+            session.status !== "finished" &&
+            launch.live &&
+            session.sessionId !== launch.live.sessionId &&
+            !rematchSwitchingRef.current
+          ) {
+            rematchSwitchingRef.current = true;
+            onRematchAcceptedRef.current?.(session.sessionId);
+          }
+          const prevOffer = rematchOfferRef.current;
+          const curOffer = session.wager?.offerBySeat ?? null;
+          if (curOffer !== null) rematchRefusedRef.current = false;
+          if (
+            prevOffer !== null &&
+            curOffer === null &&
+            session.status === "finished" &&
+            launch.live &&
+            session.sessionId === launch.live.sessionId &&
+            !rematchRefusedRef.current
+          ) {
+            toast("O pedido de revanche expirou — a série terminou.");
+          }
+          rematchOfferRef.current = curOffer;
+          if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
+          // o relógio do turno vem do servidor (-1 = sem prazo, bola na mão)
+          if (session.turnProfileId === profile.id) {
+            const secs = session.turnSecondsLeft >= 0 ? session.turnSecondsLeft : 30;
+            timeLeftRef.current = secs;
+            setTimeLeft(secs);
+          }
+          const eng = engineRef.current;
+          const inFlight = session.shotInFlight;
+          const oppInFlight = inFlight !== null && inFlight.seat !== session.mySeat;
+          if (oppInFlight && inFlight.at > liveShotAtRef.current && !liveReplayingRef.current && eng) {
+            // Bug 2: a tacada do adversário já começou no aparelho dele —
+            // reproduz no ato, sem esperar o resultado chegar (submit).
+            // O replay via lastShot depois não duplica: o lastShot
+            // guarda os MESMOS parâmetros (o `at` dele é o horário do
+            // envio, posterior ao início) e o guarda abaixo o reconhece
+            liveShotAtRef.current = inFlight.at;
+            liveReplayingRef.current = true;
+            liveReplayedShotRef.current = { ...inFlight };
+            eng.remoteStrike({
+              angle: inFlight.angle,
+              power: inFlight.power,
+              spinX: inFlight.spinX,
+              spinY: inFlight.spinY,
+              speedFactor: inFlight.speedFactor,
+            });
+          } else {
+            // Bug 1: taco fantasma do adversário — só na vez dele, com a
+            // mira fresca (< 2,5 s) e sem tacada dele em voo; fora disso
+            // o fantasma some. As cores vêm do taco equipado dele
+            // (opponentCueId resolvido no catálogo do cliente); sem
+            // resolver, as cores padrão do taco clássico
+            const aim = session.aim;
+            const freshAim =
+              aim !== null &&
+              aim.seat !== session.mySeat &&
+              session.turnSeat === aim.seat &&
+              Date.now() - aim.at < 2500 &&
+              !oppInFlight;
+            if (freshAim && eng) {
+              const item = session.opponentCueId ? itemById(session.opponentCueId) : null;
+              const resolved = !!item && item.id === session.opponentCueId;
+              const classic = { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" };
+              const colors = resolved ? (item.cueColors ?? classic) : classic;
+              eng.setOpponentAim({
+                angle: aim.angle,
+                power: aim.power,
+                cueX: aim.cueX,
+                cueZ: aim.cueZ,
+                cueStyle: { ...colors, glow: resolved ? item.cueGlow : undefined },
+              });
+            } else {
+              eng?.setOpponentAim(null);
+            }
+            if (session.version !== liveVersionRef.current) {
+              const jump = session.version - liveVersionRef.current;
+              const lastShot = session.lastShot;
+              // a tacada já reproduzida via shotInFlight chega aqui como
+              // lastShot com os mesmos parâmetros e `at` posterior (o
+              // envio) — não é uma tacada nova, não reproduz de novo
+              const replayed = liveReplayedShotRef.current;
+              const alreadyReplayed =
+                !!replayed &&
+                !!lastShot &&
+                lastShot.angle === replayed.angle &&
+                lastShot.power === replayed.power &&
+                lastShot.spinX === replayed.spinX &&
+                lastShot.spinY === replayed.spinY &&
+                lastShot.speedFactor === replayed.speedFactor &&
+                lastShot.at - replayed.at >= 0 &&
+                lastShot.at - replayed.at < 15000;
+              if (
+                lastShot &&
+                lastShot.seat !== session.mySeat &&
+                lastShot.at > liveShotAtRef.current &&
+                jump === 1 &&
+                !liveReplayingRef.current &&
+                !alreadyReplayed &&
+                eng
+              ) {
+                liveShotAtRef.current = lastShot.at;
+                liveVersionRef.current = session.version;
+                liveReplayingRef.current = true;
+                liveReplayedShotRef.current = { ...lastShot };
+                eng.remoteStrike({
+                  angle: lastShot.angle,
+                  power: lastShot.power,
+                  spinX: lastShot.spinX,
+                  spinY: lastShot.spinY,
+                  speedFactor: lastShot.speedFactor,
+                });
+              } else {
+                liveVersionRef.current = session.version;
+                eng?.applyLiveState(toEngineLiveState(session));
+              }
+            }
+          }
         }
-        if (session.version === liveVersionRef.current) return;
-        const jump = session.version - liveVersionRef.current;
-        const lastShot = session.lastShot;
-        if (
-          lastShot &&
-          lastShot.seat !== session.mySeat &&
-          lastShot.at > liveShotAtRef.current &&
-          jump === 1 &&
-          !liveReplayingRef.current &&
-          engineRef.current
-        ) {
-          liveShotAtRef.current = lastShot.at;
-          liveVersionRef.current = session.version;
-          liveReplayingRef.current = true;
-          engineRef.current.remoteStrike({
-            angle: lastShot.angle,
-            power: lastShot.power,
-            spinX: lastShot.spinX,
-            spinY: lastShot.spinY,
-            speedFactor: lastShot.speedFactor,
-          });
-          return;
-        }
-        liveVersionRef.current = session.version;
-        engineRef.current?.applyLiveState(toEngineLiveState(session));
       } catch {
-        // o poll continua na próxima batida
+        // erro de rede: espera 500 ms antes da próxima batida
+        await new Promise<void>((r) => setTimeout(r, 500));
       }
+      if (!stopped) void tick();
     };
     tick();
-    const iv = setInterval(tick, 1000);
     return () => {
       stopped = true;
-      clearInterval(iv);
     };
   }, [isLive, engineReady, gameKey]);
+
+  // Versão 2.48 (ao vivo): enquanto for minha vez e eu estiver mirando,
+  // envia a mira para o adversário ver o taco fantasma — a cada ~250 ms
+  // e só quando mudar (ângulo, força ou posição). Nada durante a tacada
+  // nem quando não for minha vez; o servidor limita a 1 envio a cada
+  // 200 ms e erros são silenciosos (a próxima batida tenta de novo)
+  useEffect(() => {
+    if (!isLive || !launch.live || !myTurn || !hud?.aiming || hud.gameOver || paused) return;
+    const sessionId = launch.live.sessionId;
+    const iv = setInterval(() => {
+      const eng = engineRef.current;
+      if (!eng || liveShotInFlightRef.current) return;
+      const aim = eng.getAimState();
+      const last = liveAimLastSentRef.current;
+      const changed =
+        Math.abs(aim.angle - last.angle) > 0.01 ||
+        Math.abs(aim.power - last.power) > 0.01 ||
+        Math.abs(aim.cueX - last.cueX) > 0.005 ||
+        Math.abs(aim.cueZ - last.cueZ) > 0.005;
+      if (!changed) return;
+      liveAimLastSentRef.current = aim;
+      void api
+        .liveAim({
+          profileId: profile.id,
+          sessionId,
+          angle: aim.angle,
+          power: aim.power,
+          cueX: aim.cueX,
+          cueZ: aim.cueZ,
+        })
+        .catch(() => undefined);
+    }, 250);
+    return () => clearInterval(iv);
+  }, [isLive, myTurn, hud?.aiming, hud?.gameOver, paused, gameKey]);
 
   // turn timer (Versão 2.25: 30s per play — the owner set the number:
   // "tem q ser 30 segundo cada, se passa disso perde a vez"). Every
@@ -1368,10 +1619,13 @@ function GameScreen({
 
   // Versão 2.45 (ao vivo): quando o relógio do servidor zera na minha
   // vez, avisa o servidor para aplicar a falta (o poll aplicaria de
-  // qualquer jeito na próxima batida — isso só adianta o relógio)
+  // qualquer jeito na próxima batida — isso só adianta o relógio).
+  // Versão 2.48 (timer): NÃO envia enquanto uma tacada minha estiver
+  // em voo — o tiro começou antes do prazo e o submit leva o
+  // shotStartedAt; mandar a falta aqui roubaria a vez no meio da física
   useEffect(() => {
     if (!isLive || !launch.live || !myTurn || !hud?.aiming || hud.gameOver || paused) return;
-    if (timeLeft > 0 || liveTimeoutSentRef.current) return;
+    if (timeLeft > 0 || liveTimeoutSentRef.current || liveShotInFlightRef.current) return;
     liveTimeoutSentRef.current = true;
     void api
       .liveTimeout({ profileId: profile.id, sessionId: launch.live.sessionId })
@@ -1633,6 +1887,9 @@ function GameScreen({
 
   const gameOver = hud?.gameOver || finalWinner !== null;
   const winner = finalWinner ?? hud?.winner ?? null;
+  // Versão 2.48 (aposta): o líquido da aposta vem no myRewards ao
+  // vivo (o recordMatch local não tem esse campo — por isso o cast).
+  const liveWagerNet = (rewards as unknown as { wager?: number } | null)?.wager ?? 0;
 
   return (
     <div
@@ -1714,6 +1971,20 @@ function GameScreen({
         </div>
         {plate(1)}
       </div>
+
+      {/* Versão 2.48 (aposta + torneio): o valor da aposta vale para os
+          dois antes e durante a partida — "Jogo X de 3" é a série da
+          revanche (aposta dobra a cada jogo). Partida de torneio não
+          tem aposta: mostra o torneio e a fase. */}
+      {isLive && liveView && (liveView.wager || liveView.tournament) && !gameOver && (
+        <div className="flex justify-center px-2 pt-1">
+          <span className="rounded-full border border-[rgba(245,197,66,0.55)] bg-black/55 px-3 py-1 text-[11px] leading-none font-black whitespace-nowrap text-[var(--gold)]">
+            {liveView.wager
+              ? `Aposta: ${fmt(liveView.wager.amount)} fichas • Jogo ${liveView.wager.game} de 3`
+              : `Torneio • ${STAGE_LABELS[liveView.tournament!.stage] ?? "Fase do torneio"}`}
+          </span>
+        </div>
+      )}
 
       {/* live match notices — Versão 2.20: a slim strip of its own
           BETWEEN the plates and the table, OUTSIDE the table: smaller
@@ -2266,6 +2537,15 @@ function GameScreen({
                   <Zap size={16} /> +{rewards.xpEarned} XP
                   {rewards.leveledUp ? ` — subiu para o nível ${rewards.newLevel}!` : ""}
                 </p>
+                {/* Versão 2.48 (aposta): o líquido da aposta desta
+                    partida — positivo para quem ganhou, negativo para
+                    quem perdeu; 0 quando não houve aposta. */}
+                {isLive && liveWagerNet !== 0 && (
+                  <p className="flex items-center justify-center gap-1.5 text-[var(--gold)]">
+                    <Coins size={16} /> Aposta: {liveWagerNet > 0 ? "+" : ""}
+                    {fmt(liveWagerNet)} fichas
+                  </p>
+                )}
                 {rewards.unlocked.map((id) => {
                   const def = ACHIEVEMENTS.find((a) => a.id === id);
                   return def ? (
@@ -2277,6 +2557,72 @@ function GameScreen({
               </div>
             ) : (
               <p className="mt-4 text-sm font-semibold text-[var(--dim)]">Salvando resultado…</p>
+            )}
+            {/* Versão 2.48 (revanche): ao fim da partida com aposta e
+                com jogo sobrando na série (Jogo 1 ou 2 de 3), um dos
+                dois pede a revanche e a aposta DOBRA. Quem pediu
+                aguarda; o outro aceita ou recusa em 30 s. Partida de
+                torneio não tem aposta — nem revanche. */}
+            {isLive && liveView?.status === "finished" && liveView.wager && liveView.wager.game < 3 && (
+              <div className="mt-4 rounded-xl border border-[rgba(245,197,66,0.5)] bg-black/40 p-3">
+                {liveView.wager.offerBySeat === null && (
+                  <>
+                    <p className="text-sm font-black text-[var(--gold)]">Revanche — aposta dobra!</p>
+                    <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
+                      O próximo jogo vale {fmt(liveView.wager.amount * 2)} fichas (Jogo {liveView.wager.game + 1} de 3).
+                    </p>
+                    <button
+                      type="button"
+                      className="gg-btn-gold mt-2 w-full px-4 py-2.5 text-sm disabled:opacity-45"
+                      onClick={() => void requestRematch()}
+                      disabled={rematchBusy}
+                    >
+                      {rematchBusy ? "Pedindo…" : `Pedir revanche — ${fmt(liveView.wager.amount * 2)} fichas`}
+                    </button>
+                  </>
+                )}
+                {liveView.wager.offerBySeat !== null && liveView.wager.offerBySeat === liveView.mySeat && (
+                  <>
+                    <p className="text-sm font-black text-[var(--gold)]">Revanche pedida — aguardando o adversário…</p>
+                    <p className="mt-0.5 text-xs font-semibold text-[var(--dim)] tabular-nums">
+                      Aposta do próximo jogo: {fmt(liveView.wager.amount * 2)} fichas • expira em{" "}
+                      {Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000))}s
+                    </p>
+                  </>
+                )}
+                {liveView.wager.offerBySeat !== null && liveView.wager.offerBySeat !== liveView.mySeat && (
+                  <>
+                    <p className="text-sm font-black text-[var(--gold)]">
+                      Adversário pediu revanche (aposta {fmt(liveView.wager.amount * 2)} fichas)
+                    </p>
+                    <p className="mt-0.5 text-xs font-semibold text-[var(--dim)] tabular-nums">
+                      Responda em {Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000))}s — se
+                      expirar, a série termina.
+                    </p>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        className="gg-btn-gold px-4 py-2.5 text-sm disabled:opacity-45"
+                        onClick={() => void respondRematch(true)}
+                        disabled={rematchBusy}
+                      >
+                        {rematchBusy ? "Aceitando…" : "Aceitar"}
+                      </button>
+                      <button
+                        type="button"
+                        className="gg-btn-ghost px-4 py-2.5 text-sm disabled:opacity-45"
+                        onClick={() => void respondRematch(false)}
+                        disabled={rematchBusy}
+                      >
+                        Recusar
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+            {isLive && liveView?.status === "finished" && liveView.wager && liveView.wager.game >= 3 && (
+              <p className="mt-4 text-xs font-bold text-[var(--dim)]">Fim da série — foram 3 jogos.</p>
             )}
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button type="button" className="gg-btn-ghost px-4 py-3" onClick={exitMatch}>
@@ -2995,13 +3341,16 @@ function OnlineScreen({
 
   // Versão 2.45 (ao vivo): com o par formado a sessão já existe — o
   // heartbeat mantém a presença fresca enquanto o jogador decide
-  // entrar na partida (sem ele, 75s parado marcaria abandono)
-  useQuery({
+  // entrar na partida (sem ele, 75s parado marcaria abandono).
+  // Versão 2.48 (aposta): a sessão já traz a aposta do par — mostra
+  // o valor aqui, antes da partida começar.
+  const liveHeartbeatQ = useQuery({
     queryKey: ["live-heartbeat", profile.id],
     queryFn: () => api.getLiveSession({ profileId: profile.id }),
     enabled: phase === "matched",
     refetchInterval: phase === "matched" ? 5000 : false,
   });
+  const matchedWager = liveHeartbeatQ.data?.session?.wager ?? null;
 
   // leaving the screen while in the queue cancels the search for real —
   // the server frees the partner (if any) back to waiting
@@ -3254,6 +3603,11 @@ function OnlineScreen({
                 Cancelar
               </button>
             </div>
+            {matchedWager && (
+              <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.55)] bg-black/40 px-3 py-1 text-xs font-black text-[var(--gold)]">
+                <Coins size={13} aria-hidden /> Aposta: {fmt(matchedWager.amount)} fichas • Jogo {matchedWager.game} de 3
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -6435,7 +6789,8 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
               </p>
               <p className="text-[11px] font-semibold text-[var(--dim)]">
                 {new Date(m.createdAt).toLocaleDateString("pt-BR")} • {fmt(m.ballsPotted)}{" "}
-                {m.ballsPotted === 1 ? "bola encaçapada" : "bolas encaçapadas"} • +{fmt(m.xpEarned)} XP
+                {m.ballsPotted === 1 ? "bola encaçapada" : "bolas encaçapadas"} • +{fmt(m.xpEarned)} XP •{" "}
+                {m.origin === "online" ? "Online" : m.origin === "local" ? "Local" : "IA"}
               </p>
             </div>
             {m.coinsEarned > 0 && (
@@ -6787,6 +7142,12 @@ function AchievementsScreen({ state, back }: { state: GameState; back: () => voi
 }
 
 // -------------------------------------------------------------- tournaments --
+// Versão 2.48: torneio virou EVENTO com jogadores de verdade — sem
+// bots, sem adversário de teste. A chave nasce vazia ("A definir") e
+// só enche com inscrições reais; a partida de cada fase é ao vivo
+// (ensureLiveSession com tournamentId + tournamentStage) e só o
+// vencedor avança a chave (updateTournament, com a prova da vitória
+// no histórico). Rascunhos não aparecem aqui: só open/active/finished.
 interface BracketMatch {
   stage: string;
   a: string;
@@ -6794,28 +7155,154 @@ interface BracketMatch {
   winner: string | null;
 }
 
+type TournamentListItem = ApiResponse<typeof api, "listTournaments">["tournaments"][number];
+
 const STAGE_LABELS: Record<string, string> = {
   quarters: "Quartas de final",
   semis: "Semifinais",
   final: "Final",
 };
-const STAGE_DIFF: Record<string, Difficulty> = {
-  quarters: "facil",
-  semis: "medio",
-  final: "dificil",
+
+const TOURNAMENT_STATUS_LABEL: Record<string, string> = {
+  open: "Inscrições abertas",
+  active: "Em andamento",
+  finished: "Encerrado",
+  draft: "Rascunho",
+  cancelled: "Encerrado",
 };
 
-function makeBracket(playerName: string): BracketMatch[] {
-  const opps = [...DEMO_OPPONENTS].sort(() => Math.random() - 0.5);
-  return [
-    { stage: "quarters", a: playerName, b: opps[0]!, winner: null },
-    { stage: "quarters", a: opps[1]!, b: opps[2]!, winner: null },
-    { stage: "quarters", a: opps[3]!, b: opps[4]!, winner: null },
-    { stage: "quarters", a: opps[5]!, b: opps[6]!, winner: null },
-    { stage: "semis", a: "A definir", b: "A definir", winner: null },
-    { stage: "semis", a: "A definir", b: "A definir", winner: null },
-    { stage: "final", a: "A definir", b: "A definir", winner: null },
-  ];
+function tournamentPrizeText(t: {
+  prizeCoins: number;
+  prizeGems: number;
+  prizeItemId: string | null;
+}): string {
+  const parts: string[] = [];
+  if (t.prizeCoins > 0) parts.push(`${fmt(t.prizeCoins)} moedas`);
+  if (t.prizeGems > 0) parts.push(`${fmt(t.prizeGems)} diamantes`);
+  if (t.prizeItemId) {
+    const item = getShopItems().find((i) => i.id === t.prizeItemId);
+    parts.push(item ? item.name : t.prizeItemId);
+  }
+  return parts.length > 0 ? parts.join(" + ") : "Sem prêmio configurado";
+}
+
+function fmtEventDate(iso: string | null): string | null {
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-");
+  return d && m && y ? `${d}/${m}/${y}` : iso;
+}
+
+/** Chaveamento redesenhado (pedido do dono): colunas claras por fase
+ * (Quartas → Semis → Final), com rolagem horizontal no celular, linhas
+ * ligando quem venceu para a próxima fase, vencedor destacado em
+ * dourado, fase atual marcada e campeão no fim. Vagas vazias mostram
+ * "Aguardando jogador" — nunca um bot. */
+function BracketView({ bracket, profileName }: { bracket: BracketMatch[]; profileName: string }) {
+  const byStage = (stage: string) => bracket.filter((m) => m.stage === stage);
+  const quarters = byStage("quarters");
+  const semis = byStage("semis");
+  const finals = byStage("final");
+  const currentStage =
+    (["quarters", "semis", "final"] as const).find((s) =>
+      byStage(s).some((m) => !m.winner && m.a !== "A definir" && m.b !== "A definir"),
+    ) ?? null;
+  const champion = finals[0]?.winner ?? null;
+
+  const row = (name: string, m: BracketMatch) => {
+    const waiting = name === "A definir";
+    const won = m.winner === name;
+    return (
+      <span
+        className={`flex min-w-0 items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-[13px] font-bold ${
+          won
+            ? "bg-[rgba(245,197,66,0.18)] text-[var(--gold)]"
+            : waiting
+              ? "bg-black/30 text-[var(--dim)] italic"
+              : "bg-black/30"
+        } ${name === profileName ? "ring-1 ring-[var(--accent)]" : ""}`}
+      >
+        <span className="min-w-0 truncate">{waiting ? "Aguardando jogador" : name}</span>
+        {won && <Trophy size={13} className="shrink-0" aria-label="Vencedor" />}
+      </span>
+    );
+  };
+  const matchCard = (m: BracketMatch, key: number) => (
+    <div key={key} className="space-y-1 rounded-xl border border-[var(--border)] bg-black/25 p-1.5">
+      {row(m.a, m)}
+      {row(m.b, m)}
+    </div>
+  );
+  const column = (stage: "quarters" | "semis" | "final", matches: BracketMatch[], label: string) => (
+    <div className="flex w-[196px] shrink-0 flex-col">
+      <h4 className="mb-1.5 flex h-5 items-center gap-1.5 text-sm font-black text-[var(--gold)]">
+        {stage === "final" ? <Crown size={15} aria-hidden /> : <Swords size={15} aria-hidden />} {label}
+        {currentStage === stage && (
+          <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase">
+            Atual
+          </span>
+        )}
+      </h4>
+      <div className="flex h-[400px] flex-col justify-around gap-2">
+        {matches.map((m, i) => matchCard(m, i))}
+      </div>
+    </div>
+  );
+  // Linhas do chaveamento: os centros dos confrontos caem nas frações
+  // 1/8, 3/8, 5/8, 7/8 (quartas), 1/4, 3/4 (semis) e 1/2 (final) da
+  // altura de 400 px — o SVG liga cada vencedor à próxima fase.
+  const connector = (from: "quarters" | "semis") => (
+    <div className="w-[20px] shrink-0 pt-[26px]" aria-hidden>
+      <svg className="h-[400px] w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+        {from === "quarters" ? (
+          <>
+            <path
+              d="M0 12.5 H50 V37.5 M50 25 H100"
+              fill="none"
+              stroke="#f5c542"
+              strokeWidth="3"
+              vectorEffect="non-scaling-stroke"
+              opacity="0.75"
+            />
+            <path
+              d="M0 62.5 H50 V87.5 M50 75 H100"
+              fill="none"
+              stroke="#f5c542"
+              strokeWidth="3"
+              vectorEffect="non-scaling-stroke"
+              opacity="0.75"
+            />
+          </>
+        ) : (
+          <path
+            d="M0 25 H50 V75 M50 50 H100"
+            fill="none"
+            stroke="#f5c542"
+            strokeWidth="3"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.75"
+          />
+        )}
+      </svg>
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="flex items-stretch gap-0 overflow-x-auto pb-1">
+        {column("quarters", quarters, "Quartas")}
+        {connector("quarters")}
+        {column("semis", semis, "Semis")}
+        {connector("semis")}
+        {column("final", finals, "Final")}
+      </div>
+      {champion && (
+        <p className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-[rgba(245,197,66,0.6)] bg-[rgba(245,197,66,0.12)] px-3 py-2.5 text-center text-sm font-black text-[var(--gold)]">
+          <Crown size={17} aria-hidden /> Campeão: {champion}
+          {champion === profileName && " — você venceu o torneio!"}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function TournamentsScreen({
@@ -6835,101 +7322,148 @@ function TournamentsScreen({
     queryKey: ["tournaments", profile.id],
     queryFn: () => api.listTournaments({ profileId: profile.id }),
   });
+  // Diretório público de jogadores: resolve o nome do adversário da
+  // chave para o id do perfil que o ensureLiveSession exige.
+  const playersQ = useQuery({ queryKey: ["players"], queryFn: () => api.listPlayers({}) });
+  const [enteringId, setEnteringId] = useState<number | null>(null);
+  const [startingLive, setStartingLive] = useState(false);
+
   const enter = useMutation({
-    mutationFn: async () =>
-      api.enterTournament({
-        profileId: profile.id,
-        name: "Torneio Semanal GG",
-        prize: 5000,
-        bracket: makeBracket(profile.name),
-      }),
-    onSuccess: () => {
-      toast("Inscrição confirmada! Boa sorte nas quartas.");
+    mutationFn: async (tournamentId: number) => {
+      setEnteringId(tournamentId);
+      return api.enterTournament({ profileId: profile.id, tournamentId });
+    },
+    onSuccess: (r) => {
+      toast(
+        r.status === "active"
+          ? "Inscrição confirmada — as 8 vagas fecharam e o torneio começou! Boa sorte."
+          : "Inscrição confirmada! Boa sorte no torneio.",
+      );
       void queryClient.invalidateQueries({ queryKey: ["tournaments", profile.id] });
     },
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao entrar no torneio."),
+    onSettled: () => setEnteringId(null),
   });
 
   const tournaments = listQ.data?.tournaments ?? [];
-  const active = tournaments.find((t) => t.status === "active");
-  const history = tournaments.filter((t) => t.status !== "active");
-  const myNext = active
-    ? active.bracket.find(
+  const joinedActive = tournaments.find((t) => t.status === "active" && t.joined);
+  const finished = tournaments.filter((t) => t.status === "finished");
+  const myNext = joinedActive
+    ? joinedActive.bracket.find(
         (m) => !m.winner && (m.a === profile.name || m.b === profile.name) && m.a !== "A definir" && m.b !== "A definir",
       )
     : undefined;
 
-  const playMatch = () => {
-    if (!active || !myNext) return;
+  // A partida da fase é AO VIVO contra o outro jogador da chave — o
+  // servidor valida o confronto antes de abrir a sessão (sem aposta).
+  const playMatch = async () => {
+    if (!joinedActive || !myNext || startingLive) return;
     const opponentName = myNext.a === profile.name ? myNext.b : myNext.a;
-    const table = itemById(profile.equippedTable);
-    // same rule as the lobby: the golden-cue trial only fills in over the
-    // default classic cue; an equipped cue/skin always wins
-    const cue =
-      profile.trialCueUntil > Date.now() && profile.equippedCue === "cue-classic"
-        ? itemById("cue-gold")
-        : itemById(profile.equippedCue);
-    const fx = itemById(profile.equippedEffect);
-    startMatch({
-      config: {
+    const opp = playersQ.data?.players.find((p) => p.name === opponentName);
+    if (!opp) {
+      toast("Não encontrei o perfil do adversário — tente de novo em instantes.");
+      return;
+    }
+    setStartingLive(true);
+    try {
+      const stage = myNext.stage as "quarters" | "semis" | "final";
+      const { session } = await api.ensureLiveSession({
+        profileId: profile.id,
+        opponentProfileId: opp.id,
         mode: "8ball",
-        opponent: "ai",
-        difficulty: STAGE_DIFF[myNext.stage] ?? "medio",
-        playerName: profile.name,
-        opponentName,
-        feltColor: table.felt ?? "#1577d2",
-        railColor: table.rail ?? "#3a2a1c",
-        ballColors: ballSetColors(profile.equippedBalls),
-        ballDisc: ballSetDisc(profile.equippedBalls),
-        cueColors: cue.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
-        cueGlow: cue.cueGlow,
-        cueShape: cue.cueShape,
-        cueDesign: cue.cueDesign,
-        fxColor: fx.fxColor ?? "",
-        cueStats: cue.stats,
-        cueAbility: cue.ability,
-      },
-      tournament: {
-        id: active.id,
-        stage: myNext.stage as "quarters" | "semis" | "final",
-      },
-    });
+        tournamentId: joinedActive.id,
+        tournamentStage: stage,
+      });
+      const config = buildMatchConfig(profile, "8ball", "ai", "medio");
+      config.opponentName = opp.name;
+      config.online = true;
+      config.opponentAvatarKey = opp.avatar;
+      config.opponentPhotoUrl = opp.photoUrl || undefined;
+      config.opponentLevel = opp.level;
+      config.live = true;
+      startMatch({
+        config,
+        live: { sessionId: session.sessionId },
+        tournament: { id: joinedActive.id, stage },
+      });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível abrir a partida do torneio.");
+    } finally {
+      setStartingLive(false);
+    }
   };
 
-  const bracketView = (bracket: BracketMatch[]) => (
-    <div className="space-y-4">
-      {(["quarters", "semis", "final"] as const).map((stage) => (
-        <div key={stage}>
-          <h4 className="mb-1.5 flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
-            {stage === "final" ? <Crown size={15} /> : <Swords size={15} />} {STAGE_LABELS[stage]}
-          </h4>
-          <div className="space-y-1.5">
-            {bracket
-              .filter((m) => m.stage === stage)
-              .map((m, i) => {
-                const row = (name: string) => (
-                  <span
-                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm font-bold ${
-                      m.winner === name ? "bg-[rgba(245,197,66,0.16)] text-[var(--gold)]" : "bg-black/30"
-                    } ${name === profile.name ? "ring-1 ring-[var(--accent)]" : ""}`}
-                  >
-                    {name}
-                    {m.winner === name && <Trophy size={13} aria-label="Vencedor" />}
-                  </span>
-                );
-                return (
-                  <div key={i} className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
-                    {row(m.a)}
-                    <span className="text-[10px] font-black text-[var(--dim)]">VS</span>
-                    {row(m.b)}
-                  </div>
-                );
-              })}
-          </div>
+  const tournamentCard = (t: TournamentListItem) => {
+    const date = fmtEventDate(t.eventDate);
+    return (
+      <div key={t.id} className="gg-panel p-4">
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 flex-1 text-base leading-snug font-black break-words">{t.name}</p>
+          <span
+            className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-black whitespace-nowrap ${
+              t.status === "open"
+                ? "bg-green-500/20 text-green-300"
+                : t.status === "active"
+                  ? "bg-[rgba(245,197,66,0.2)] text-[var(--gold)]"
+                  : "bg-black/40 text-[var(--dim)]"
+            }`}
+          >
+            {TOURNAMENT_STATUS_LABEL[t.status] ?? t.status}
+          </span>
         </div>
-      ))}
-    </div>
-  );
+        <div className="mt-2 space-y-1 text-sm font-bold">
+          {date && (
+            <p className="flex items-center gap-1.5 text-[var(--dim)]">
+              <CalendarCheck size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> Data do evento:{" "}
+              <span className="text-white">{date}</span>
+            </p>
+          )}
+          <p className="flex items-center gap-1.5 text-[var(--dim)]">
+            <Trophy size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> Prêmio:{" "}
+            <span className="text-[var(--gold)]">{tournamentPrizeText(t)}</span>
+          </p>
+          <p className="flex items-center gap-1.5 text-[var(--dim)]">
+            <Users size={15} className="shrink-0" aria-hidden /> Vagas:{" "}
+            <span className="text-white">
+              {t.slotsFilled}/8
+            </span>
+            {t.joined && (
+              <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black text-white">
+                VOCÊ ESTÁ INSCRITO
+              </span>
+            )}
+          </p>
+          {t.minLevel !== null && (
+            <p className="flex items-center gap-1.5 text-[var(--dim)]">
+              <Medal size={15} className="shrink-0" aria-hidden /> Rank mínimo:{" "}
+              <span className="text-white">nível {t.minLevel}</span>
+            </p>
+          )}
+          {t.invitedIds.length > 0 && (
+            <p className="text-xs font-semibold text-[var(--dim)]">
+              Torneio por convite — {t.invitedIds.length}{" "}
+              {t.invitedIds.length === 1 ? "convidado" : "convidados"}.
+            </p>
+          )}
+        </div>
+        {!t.canEnter && t.enterReason && (
+          <p className="mt-2 rounded-lg bg-black/30 px-2.5 py-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+            {t.enterReason}
+          </p>
+        )}
+        {t.canEnter && (
+          <button
+            type="button"
+            className="gg-btn-gold mt-3 w-full px-6 py-3 disabled:opacity-45"
+            onClick={() => enter.mutate(t.id)}
+            disabled={enter.isPending}
+          >
+            {enteringId === t.id ? "Inscrevendo…" : "Entrar no torneio"}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
@@ -6939,58 +7473,85 @@ function TournamentsScreen({
         style={{ background: "linear-gradient(160deg, rgba(124,58,237,0.45), rgba(21,11,38,0.97) 65%)" }}
       >
         <Trophy size={40} className="mx-auto text-[var(--gold)]" fill="#f5c542" aria-hidden />
-        <h2 className="gg-gold-text mt-1 text-2xl font-black italic">TORNEIO GG BILHAR</h2>
-        <p className="text-sm font-bold text-[var(--dim)]">
-          Premiação: <span className="text-[var(--gold)]">5.000 moedas virtuais</span> • 8 jogadores • mata-mata
+        <h2 className="gg-gold-text mt-1 text-2xl font-black italic">TORNEIOS GG BILHAR</h2>
+        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          Torneios de evento com jogadores de verdade — sem bots, sem adversário de teste. Entre num
+          evento liberado, vença as quartas, a semifinal e a final ao vivo para levar a premiação.
         </p>
-        <p className="mx-auto mt-1 max-w-md text-xs font-semibold text-[var(--dim)]">
-          Torneio de demonstração contra adversários de teste, sem prêmios em dinheiro. Vença as quartas,
-          a semifinal e a final para levantar o troféu.
-        </p>
-        {!active && (
-          <button type="button" className="gg-btn-gold mt-4 px-6 py-3" onClick={() => enter.mutate()} disabled={enter.isPending}>
-            {enter.isPending ? "Inscrevendo…" : "Participar grátis"}
-          </button>
-        )}
-        {active && myNext && (
-          <button type="button" className="gg-btn-gold gg-pop mt-4 px-6 py-3" onClick={playMatch}>
-            <Play size={16} className="mr-1 inline" fill="currentColor" />
-            Jogar {STAGE_LABELS[myNext.stage]} vs {myNext.a === profile.name ? myNext.b : myNext.a}
-          </button>
-        )}
-        {active && !myNext && (
-          <p className="mt-3 text-sm font-bold text-[var(--dim)]">Aguardando definição do próximo confronto…</p>
-        )}
       </div>
 
-      {active && (
+      {listQ.isPending && <p className="mt-4 text-sm font-bold text-[var(--dim)]">Carregando torneios…</p>}
+      {listQ.isError && (
+        <p className="mt-4 text-sm font-bold text-red-300">Não foi possível carregar os torneios. Volte e tente de novo.</p>
+      )}
+      {!listQ.isPending && tournaments.length === 0 && (
+        <p className="mt-4 text-sm font-bold text-[var(--dim)]">
+          Nenhum torneio liberado por aqui ainda — quando a Staff abrir um evento, ele aparece aqui.
+        </p>
+      )}
+
+      {joinedActive && (
         <div className="gg-panel mt-4 p-4">
-          <h3 className="mb-3 font-black">Chave do torneio atual</h3>
-          {bracketView(active.bracket)}
+          <h3 className="mb-1 font-black">{joinedActive.name} — chave do torneio</h3>
+          <p className="mb-3 text-xs font-semibold text-[var(--dim)]">
+            Prêmio: <span className="text-[var(--gold)]">{tournamentPrizeText(joinedActive)}</span>
+          </p>
+          <BracketView bracket={joinedActive.bracket} profileName={profile.name} />
+          {myNext && (
+            <button
+              type="button"
+              className="gg-btn-gold gg-pop mt-4 w-full px-6 py-3 disabled:opacity-45"
+              onClick={() => void playMatch()}
+              disabled={startingLive}
+            >
+              <Play size={16} className="mr-1 inline" fill="currentColor" />
+              {startingLive
+                ? "Abrindo partida…"
+                : `Jogar ${STAGE_LABELS[myNext.stage] ?? "fase"} vs ${myNext.a === profile.name ? myNext.b : myNext.a}`}
+            </button>
+          )}
+          {!myNext && (
+            <p className="mt-3 text-center text-sm font-bold text-[var(--dim)]">
+              Aguardando definição do próximo confronto…
+            </p>
+          )}
         </div>
       )}
 
-      {history.length > 0 && (
+      {tournaments.length > 0 && (
         <>
           <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-            <Flag size={16} className="text-[var(--gold)]" /> Histórico de campeonatos
+            <Swords size={16} className="text-[var(--gold)]" /> Torneios
+          </h3>
+          <div className="space-y-2">{tournaments.filter((t) => t.id !== joinedActive?.id).map(tournamentCard)}</div>
+        </>
+      )}
+
+      {finished.length > 0 && (
+        <>
+          <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
+            <Flag size={16} className="text-[var(--gold)]" /> Torneios encerrados
           </h3>
           <div className="space-y-2">
-            {history.map((t) => (
-              <div key={t.id} className="gg-panel p-4">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="font-black">{t.name}</p>
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-xs font-black ${
-                      t.status === "champion" ? "bg-[rgba(245,197,66,0.2)] text-[var(--gold)]" : "bg-black/40 text-[var(--dim)]"
-                    }`}
-                  >
-                    {t.status === "champion" ? "CAMPEÃO" : "ELIMINADO"}
-                  </span>
+            {finished.map((t) => {
+              const champion = t.bracket.find((m) => m.stage === "final")?.winner ?? null;
+              return (
+                <div key={t.id} className="gg-panel p-4">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="min-w-0 flex-1 font-black break-words">{t.name}</p>
+                    <span className="shrink-0 rounded-md bg-black/40 px-2 py-0.5 text-xs font-black text-[var(--dim)]">
+                      ENCERRADO
+                    </span>
+                  </div>
+                  {champion && (
+                    <p className="mb-2 flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
+                      <Crown size={15} aria-hidden /> Campeão: {champion}
+                    </p>
+                  )}
+                  <BracketView bracket={t.bracket} profileName={profile.name} />
                 </div>
-                {bracketView(t.bracket)}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -7118,10 +7679,21 @@ export function App() {
     setScreen("lobby");
   };
 
+  // Versão 2.48 (torneio de evento): SÓ o vencedor avança a chave —
+  // o perdedor só vê a chave atualizada no próximo poll da lista, e
+  // ninguém decide os outros confrontos (cada vencedor avança o seu
+  // quando vence a partida ao vivo dele). fillNext: semi[i].a/b são os
+  // vencedores das quartas[2i]/[2i+1]; final.a/b, os das semis[0]/[1].
+  // A coroação (champion) paga a premiação configurada.
   const handleTournamentResult = async (won: boolean) => {
     if (!launch?.tournament || profileId == null || !stateQ.data) return;
     const { id, stage } = launch.tournament;
     const playerName = stateQ.data.profile.name;
+    if (!won) {
+      toast("Eliminado do torneio. Boa sorte no próximo!");
+      void queryClient.invalidateQueries({ queryKey: ["tournaments", profileId] });
+      return;
+    }
     try {
       const { tournaments } = await api.listTournaments({ profileId });
       const t = tournaments.find((x) => x.id === id);
@@ -7131,33 +7703,40 @@ export function App() {
         (m) => m.stage === stage && !m.winner && (m.a === playerName || m.b === playerName),
       );
       if (!mine) return; // match already decided (e.g. replay) — never rewrite the bracket
-      mine.winner = won ? playerName : mine.a === playerName ? mine.b : mine.a;
-      for (const m of bracket) {
-        if (m.stage === stage && !m.winner && m.a !== "A definir" && m.b !== "A definir" && m !== mine) {
-          m.winner = Math.random() < 0.5 ? m.a : m.b;
-        }
-      }
+      mine.winner = playerName;
       const fillNext = (from: string, to: string) => {
         const winners = bracket.filter((m) => m.stage === from).map((m) => m.winner);
         const targets = bracket.filter((m) => m.stage === to);
         targets.forEach((m, i) => {
-          if (m.a === "A definir") {
-            m.a = winners[i * 2] ?? "A definir";
-            m.b = winners[i * 2 + 1] ?? "A definir";
-          }
+          const wa = winners[i * 2] ?? null;
+          const wb = winners[i * 2 + 1] ?? null;
+          if (wa && m.a === "A definir") m.a = wa;
+          if (wb && m.b === "A definir") m.b = wb;
         });
       };
       if (stage === "quarters") fillNext("quarters", "semis");
       if (stage === "semis") fillNext("semis", "final");
-      const status = !won ? "eliminated" : stage === "final" ? "champion" : "active";
-      const res = await api.updateTournament({ profileId, tournamentId: id, status, bracket });
-      if (status === "champion") toast(`CAMPEÃO DO TORNEIO! Prêmio de ${fmt(res.prizePaid)} moedas e ${fmt(res.gemsPaid)} gemas creditado.`);
-      else if (!won) toast("Eliminado do torneio. O próximo já está aberto para inscrição!");
-      else toast("Vitória! Você avançou na chave do torneio.");
+      const res = await api.updateTournament({ profileId, tournamentId: id, bracket });
+      if (res.champion) {
+        const itemName = res.prizePaid.itemId
+          ? (getShopItems().find((i) => i.id === res.prizePaid.itemId)?.name ?? res.prizePaid.itemId)
+          : null;
+        const prizeParts: string[] = [];
+        if (res.prizePaid.coins > 0) prizeParts.push(`${fmt(res.prizePaid.coins)} moedas`);
+        if (res.prizePaid.gems > 0) prizeParts.push(`${fmt(res.prizePaid.gems)} diamantes`);
+        if (itemName) prizeParts.push(itemName);
+        toast(
+          prizeParts.length > 0
+            ? `CAMPEÃO DO TORNEIO! Você ganhou ${prizeParts.join(" + ")}.`
+            : "CAMPEÃO DO TORNEIO!",
+        );
+      } else {
+        toast("Vitória! Você avançou na chave do torneio.");
+      }
       void queryClient.invalidateQueries({ queryKey: ["tournaments", profileId] });
       void queryClient.invalidateQueries({ queryKey: ["state", profileId] });
-    } catch {
-      toast("Não foi possível atualizar a chave do torneio.");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível atualizar a chave do torneio.");
     }
   };
 
@@ -7197,10 +7776,14 @@ export function App() {
     return (
       <>
         <GameScreen
+          key={launch.live ? `live-${launch.live.sessionId}` : "solo"}
           state={state}
           launch={launch}
           toast={toast}
           onTournamentResult={(won) => void handleTournamentResult(won)}
+          onRematchAccepted={(sessionId) =>
+            setLaunch((prev) => (prev ? { ...prev, live: { sessionId } } : prev))
+          }
           onExit={() => {
             const wasTournament = !!launch.tournament;
             setLaunch(null);

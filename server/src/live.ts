@@ -62,6 +62,32 @@ export const LIVE_STALE_MS = 75_000;
 export const LIVE_MAX_POTTED_PER_SHOT = 5;
 /** 4+ bolas numa tacada são tão raras que viram sinal no AntiXit. */
 export const LIVE_SUSPICIOUS_POTTED = 4;
+/** Tempo máximo para uma tacada em andamento se resolver (física no
+ * aparelho + rede): enquanto a tacada está em voo, o relógio do turno
+ * PARA — o prazo de 30 s é para MIRAR, não para as bolas rolarem.
+ * Passado isso sem o envio do resultado, a falta por tempo volta a valer. */
+export const LIVE_SHOT_SETTLE_MS = 25_000;
+/** Intervalo mínimo entre dois envios de mira do mesmo jogador. */
+export const LIVE_AIM_MIN_MS = 200;
+/** Mira mais velha que isso é considerada parada: o adversário deixa
+ * de ver o taco fantasma. */
+export const LIVE_AIM_STALE_MS = 2_500;
+/** Máximo de revanches por série (jogo 1 + 2 revanches = 3 jogos). */
+export const LIVE_REMATCH_MAX = 2;
+/** Quanto tempo o adversário tem para aceitar uma revanche. */
+export const LIVE_REMATCH_OFFER_MS = 30_000;
+
+/** Aposta da partida online (Versão 2.48): cada jogo vale fichas
+ * conforme o MENOR nível do par — os dois pagam o mesmo e o nível
+ * mais baixo fica protegido. Fórmula calibrada nos dois pontos do
+ * dono: nível 20 → 1.200 fichas; nível 80 → 9.600 (≈ 10.000).
+ * stake = nível² + 40×nível, arredondado para a centena mais próxima,
+ * mínimo de 100 fichas. Na revanche a aposta DOBRA a cada jogo:
+ * jogo 1 = base, jogo 2 = 2×base, jogo 3 = 4×base. */
+export function wagerStakeForLevel(level: number): number {
+  const raw = level * level + 40 * level;
+  return Math.max(100, Math.round(raw / 100) * 100);
+}
 
 /** Por quanto tempo o resultado de uma partida encerrada continua
  * visível no poll (para os dois jogadores verem o placar e as
@@ -107,6 +133,44 @@ export interface LiveLastShot {
   at: number;
 }
 
+/** Mira ao vivo do jogador da vez (Versão 2.48): ângulo, força e
+ * posição da branca, para o adversário ver o taco mirando na mesa.
+ * Viaja sem mexer na versão da sessão (é presença, não jogada). */
+export interface LiveAim {
+  seat: LiveSeat;
+  angle: number;
+  power: number;
+  cueX: number;
+  cueZ: number;
+  at: number;
+}
+
+/** Tacada em andamento (Versão 2.48): o taco já foi solto e a física
+ * está rolando no aparelho de quem tacou. Enquanto ela existir, o
+ * relógio do turno PARA (o prazo é para mirar) e o adversário já
+ * pode assistir à tacada em tempo real, em vez de esperar o envio
+ * do resultado depois das bolas pararem. */
+export interface LiveShotInFlight {
+  seat: LiveSeat;
+  angle: number;
+  power: number;
+  spinX: number;
+  spinY: number;
+  speedFactor: number;
+  at: number;
+}
+
+/** Aposta e série de revanches da partida (Versão 2.48). `base` é a
+ * aposta do jogo 1; `amount` é a aposta do jogo atual (dobra a cada
+ * revanche); `game` é 1, 2 ou 3. `offer` é o pedido de revanche
+ * aguardando aceite (some quando aceito, recusado ou expirado). */
+export interface LiveWager {
+  base: number;
+  amount: number;
+  game: number;
+  offer: { bySeat: LiveSeat; expiresAt: number } | null;
+}
+
 /** Estado autoritativo da sessão, guardado como JSON na tabela
  * live_sessions. `groups` e `pottedBy` são indexados por SEAT (0 =
  * playerA, 1 = playerB); o cliente mapeia o seu seat para o índice 0
@@ -123,6 +187,21 @@ export interface LiveState {
   lastShot: LiveLastShot | null;
   shotCount: number;
   message: string;
+  /** Mira ao vivo do jogador da vez (Versão 2.48) — null quando
+   * ninguém está mirando. */
+  aim: LiveAim | null;
+  /** Tacada em andamento (Versão 2.48) — null fora da física. */
+  shotInFlight: LiveShotInFlight | null;
+  /** Último envio de mira aceito (epoch ms, para o throttle). */
+  lastAimAt: number;
+  /** Aposta e série de revanches (Versão 2.48) — null em partidas
+   * sem aposta (nunca acontece no ao vivo: toda partida online tem). */
+  wager: LiveWager | null;
+  /** Partida de torneio (Versão 2.48): o torneio e a fase que esta
+   * sessão decide — null em partida online comum. Partida de torneio
+   * não tem aposta (o prêmio é o do evento) e o resultado alimenta a
+   * prova de torneio no histórico (quarters/semis/final). */
+  tournament: { id: number; stage: "quarters" | "semis" | "final" } | null;
   /** Último poll (heartbeat) de cada seat, epoch ms. */
   lastSeen: [number, number];
   /** Quando cada seat saiu da partida (epoch ms, 0 = presente). */
@@ -139,6 +218,9 @@ export interface LiveState {
       newLevel: number;
       leveledUp: boolean;
       unlocked: string[];
+      /** Aposta líquida da partida: +valor para o vencedor, -valor
+       * para o perdedor, 0 sem aposta (Versão 2.48). */
+      wager: number;
     }
   >;
 }
@@ -213,7 +295,13 @@ export function buildRack(mode: LiveMode): LiveBallState[] {
   return balls;
 }
 
-export function initialLiveState(mode: LiveMode, breakerSeat: LiveSeat, now: number): LiveState {
+export function initialLiveState(
+  mode: LiveMode,
+  breakerSeat: LiveSeat,
+  now: number,
+  wager?: { base: number; amount: number; game: number },
+  tournament?: { id: number; stage: "quarters" | "semis" | "final" },
+): LiveState {
   return {
     balls: buildRack(mode),
     groups: [null, null],
@@ -227,6 +315,11 @@ export function initialLiveState(mode: LiveMode, breakerSeat: LiveSeat, now: num
     lastShot: null,
     shotCount: 0,
     message: "Posicione a bola branca para a saída",
+    aim: null,
+    shotInFlight: null,
+    lastAimAt: 0,
+    wager: wager ? { ...wager, offer: null } : null,
+    tournament: tournament ?? null,
     lastSeen: [now, now],
     leftAt: [0, 0],
   };
@@ -255,13 +348,18 @@ export function validateLiveShot(
   result: LiveShotResult,
   _mode: LiveMode,
 ): LiveValidation {
-  // 1) Parâmetros da tacada (AntiXit evaluateShot).
-  const v = evaluateShot({
-    angle: params.angle,
-    power: params.power,
-    spinX: params.spinX,
-    spinY: params.spinY,
-  });
+  // 1) Parâmetros da tacada (AntiXit evaluateShot). O ângulo já é
+  // normalizado dentro de evaluateShot (Versão 2.48) e o teto de
+  // efeito é o do jogo ao vivo (1,85 — Chama Tripla trava em 1,8).
+  const v = evaluateShot(
+    {
+      angle: params.angle,
+      power: params.power,
+      spinX: params.spinX,
+      spinY: params.spinY,
+    },
+    { maxSpin: 1.85 },
+  );
   if (!v.ok) {
     return fail("tacada_invalida", `Parâmetros impossíveis para o motor do jogo: ${v.reasons.join(", ")}.`);
   }
@@ -507,6 +605,9 @@ export function resolveLiveShot(
   state.shotCount = prev.shotCount + 1;
   state.foulMessage = "";
   state.ballInHandSeat = null;
+  // a tacada resolveu: a mira e o voo terminam junto com ela
+  state.aim = null;
+  state.shotInFlight = null;
 
   // Crédito das bolas: as que caíram AGORA (diff da mesa). Com os
   // grupos definidos, a bola do adversário NÃO pontua para quem
@@ -662,6 +763,8 @@ export function applyTimeoutFoul(prev: LiveState): LiveState {
   state.ballInHandSeat = other;
   state.foulMessage = "Tempo esgotado! Falta.";
   state.message = state.foulMessage;
+  state.aim = null;
+  state.shotInFlight = null;
   return state;
 }
 

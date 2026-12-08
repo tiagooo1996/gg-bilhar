@@ -271,6 +271,9 @@ export const matchHistory = pgTable("match_history", {
   // no schema SQLite.
   tournamentId: integer("tournament_id"),
   tournamentStage: text("tournament_stage"),
+  // Rank Global (Versão 2.48): origem da partida — ver o comentário
+  // no schema SQLite. Só "online" alimenta o Rank Global.
+  origin: text("origin").notNull().default("ia"),
   createdAt: epochMs("created_at")
     .notNull()
     .$defaultFn(() => new Date()),
@@ -331,12 +334,21 @@ export const rouletteState = pgTable("roulette_state", {
 
 export const tournaments = pgTable("tournaments", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  // Versão 2.48: o torneio virou EVENTO — profile_id é o dono/Staff
+  // que criou o torneio. Premiação, acesso e ciclo: ver o comentário
+  // no schema SQLite.
   profileId: integer("profile_id").notNull(),
   name: text("name").notNull(),
   prize: integer("prize").notNull(),
-  status: text("status", { enum: ["active", "champion", "eliminated"] })
+  prizeCoins: integer("prize_coins").notNull().default(5000),
+  prizeGems: integer("prize_gems").notNull().default(0),
+  prizeItemId: text("prize_item_id"),
+  minLevel: integer("min_level"),
+  invitedIds: text("invited_ids").notNull().default("[]"),
+  eventDate: text("event_date"),
+  status: text("status", { enum: ["draft", "open", "active", "finished", "cancelled"] })
     .notNull()
-    .default("active"),
+    .default("draft"),
   bracket: text("bracket").notNull().default("[]"),
   // GG AntiXit V1: array JSON com os estágios cujo bônus já foi pago.
   paidStages: text("paid_stages").notNull().default("[]"),

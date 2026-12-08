@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Banknote,
+  Calendar,
   Check,
   ChevronLeft,
   Clapperboard,
@@ -16,6 +17,7 @@ import {
   Database,
   Gem,
   Gift,
+  Medal,
   Package,
   Play,
   Plus,
@@ -26,6 +28,7 @@ import {
   Shield,
   SlidersHorizontal,
   Trash2,
+  Trophy,
   Undo2,
   Users,
   Wallet,
@@ -1705,8 +1708,6 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
         </label>
       </div>
 
-      <PassEditor toast={toast} callerId={callerId} />
-
       <div className="gg-panel p-4">
         <p className="flex items-center gap-2 font-black">
           <Clapperboard size={18} className="text-[var(--accent)]" aria-hidden /> Anúncios — Assistir e Ganhar
@@ -2494,6 +2495,419 @@ function BancoTab({ callerId }: { callerId: number }) {
 // Troca do PIN de segurança do Painel Admin (Versão 2.47): pede o PIN
 // atual e o novo (4–8 dígitos). O servidor valida o atual e guarda só
 // o hash do novo — o PIN em texto claro nunca é salvo.
+// ---------------------------------------------------------- tournaments tab --
+// Torneios de evento (Versão 2.48): o dono cria o torneio como
+// rascunho (fechado), edita tudo (nome, premiação, rank mínimo,
+// convidados, data), libera com "Liberar torneio" (draft → open) e
+// encerra quando precisar. O prêmio pode ser só moedas, só diamantes,
+// só item ou a combinação — e só é pago na coroação do campeão, nunca
+// por aqui. Torneio terminado (finished/cancelled) não é editável.
+type AdminTournament = ApiResponse<typeof api, "adminListTournaments">["tournaments"][number];
+
+const ADMIN_TOURNAMENT_STATUS: Record<string, string> = {
+  draft: "Rascunho",
+  open: "Inscrições abertas",
+  active: "Em andamento",
+  finished: "Encerrado",
+  cancelled: "Encerrado",
+};
+
+function adminPrizeText(t: { prizeCoins: number; prizeGems: number; prizeItemId: string | null }): string {
+  const parts: string[] = [];
+  if (t.prizeCoins > 0) parts.push(`${fmt(t.prizeCoins)} moedas`);
+  if (t.prizeGems > 0) parts.push(`${fmt(t.prizeGems)} diamantes`);
+  if (t.prizeItemId) {
+    const item = getShopItems().find((i) => i.id === t.prizeItemId);
+    parts.push(item ? item.name : t.prizeItemId);
+  }
+  return parts.length > 0 ? parts.join(" + ") : "Sem prêmio configurado";
+}
+
+function TournamentsTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const listQ = useQuery({
+    queryKey: ["admin-tournaments"],
+    queryFn: () => api.adminListTournaments({ ...adminAuth(callerId) }),
+  });
+  const playersQ = useQuery({
+    queryKey: ["admin-profiles"],
+    queryFn: () => api.adminListProfiles({ ...adminAuth(callerId) }),
+  });
+  const tournaments = listQ.data?.tournaments ?? [];
+  const players = playersQ.data?.profiles ?? [];
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [name, setName] = useState("");
+  const [prizeCoins, setPrizeCoins] = useState("5000");
+  const [prizeGems, setPrizeGems] = useState("0");
+  const [prizeItemId, setPrizeItemId] = useState("");
+  const [minLevel, setMinLevel] = useState("");
+  const [invitedIds, setInvitedIds] = useState<number[]>([]);
+  const [eventDate, setEventDate] = useState("");
+  const [inviteSearch, setInviteSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName("");
+    setPrizeCoins("5000");
+    setPrizeGems("0");
+    setPrizeItemId("");
+    setMinLevel("");
+    setInvitedIds([]);
+    setEventDate("");
+    setInviteSearch("");
+  };
+  const openCreate = () => {
+    resetForm();
+    setFormOpen(true);
+  };
+  const openEdit = (t: AdminTournament) => {
+    setEditingId(t.id);
+    setName(t.name);
+    setPrizeCoins(String(t.prizeCoins));
+    setPrizeGems(String(t.prizeGems));
+    setPrizeItemId(t.prizeItemId ?? "");
+    setMinLevel(t.minLevel !== null ? String(t.minLevel) : "");
+    setInvitedIds([...t.invitedIds]);
+    setEventDate(t.eventDate ?? "");
+    setInviteSearch("");
+    setFormOpen(true);
+  };
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["admin-tournaments"] });
+
+  const save = async () => {
+    if (!name.trim()) {
+      toast("Dê um nome ao torneio.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        ...adminAuth(callerId),
+        prizeCoins: Math.max(0, intOf(prizeCoins)),
+        prizeGems: Math.max(0, intOf(prizeGems)),
+        prizeItemId: prizeItemId || null,
+        minLevel: minLevel.trim() ? Math.max(1, intOf(minLevel)) : null,
+        invitedIds,
+        eventDate: eventDate || null,
+      };
+      if (editingId === null) {
+        await api.adminCreateTournament({ ...payload, name: name.trim() });
+        toast(`Torneio criado como rascunho — libere quando quiser abrir as inscrições.`);
+      } else {
+        await api.adminUpdateTournament({ ...payload, tournamentId: editingId, name: name.trim() });
+        toast("Torneio atualizado.");
+      }
+      setFormOpen(false);
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível salvar o torneio.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const release = async (t: AdminTournament) => {
+    setBusyId(t.id);
+    try {
+      await api.adminReleaseTournament({ ...adminAuth(callerId), tournamentId: t.id });
+      toast(`Torneio "${t.name}" liberado — inscrições abertas!`);
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível liberar o torneio.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const setStatus = async (t: AdminTournament, status: "draft" | "cancelled") => {
+    setBusyId(t.id);
+    try {
+      await api.adminUpdateTournament({ ...adminAuth(callerId), tournamentId: t.id, status });
+      toast(status === "cancelled" ? `Torneio "${t.name}" encerrado.` : `Torneio "${t.name}" voltou a rascunho.`);
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Não foi possível mudar o status do torneio.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleInvite = (id: number) =>
+    setInvitedIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const invitedPlayers = players.filter((p) => invitedIds.includes(p.id));
+  const inviteCandidates = players.filter(
+    (p) =>
+      !invitedIds.includes(p.id) &&
+      (inviteSearch.trim() === "" || p.name.toLowerCase().includes(inviteSearch.trim().toLowerCase())),
+  );
+  const shopItems = getShopItems();
+  const itemCategories = [...new Set(shopItems.map((i) => i.category))];
+  const categoryLabel: Record<string, string> = {
+    tacos: "Tacos",
+    mesas: "Mesas",
+    avatares: "Avatares",
+    efeitos: "Efeitos",
+    molduras: "Molduras",
+    peles: "Skins",
+    bolas: "Bolas",
+  };
+
+  if (listQ.isPending) return <p className="mt-4 text-sm font-bold text-[var(--dim)]">Carregando torneios…</p>;
+  if (listQ.isError)
+    return <p className="mt-4 text-sm font-bold text-red-300">Não foi possível carregar os torneios.</p>;
+
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="gg-panel p-4">
+        <p className="text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Torneios de evento com jogadores de verdade — sem bots. Crie como rascunho, libere para abrir
+          as inscrições e o torneio começa sozinho quando as 8 vagas fecharem. A premiação só é paga na
+          coroação do campeão.
+        </p>
+        {!formOpen && (
+          <button type="button" className="gg-btn-gold mt-3 flex items-center gap-1.5 px-4 py-2.5 text-sm" onClick={openCreate}>
+            <Plus size={16} aria-hidden /> Criar torneio
+          </button>
+        )}
+      </div>
+
+      {formOpen && (
+        <div className="gg-panel space-y-3 p-4">
+          <p className="font-black">{editingId === null ? "Novo torneio" : `Editar torneio #${editingId}`}</p>
+          <label className="block">
+            <span className={labelCls}>Nome do torneio</span>
+            <input
+              type="text"
+              maxLength={60}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className={inputCls}
+              placeholder="Ex.: Torneio Semanal GG"
+              aria-label="Nome do torneio"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <NumField label="Prêmio em moedas" value={prizeCoins} onChange={setPrizeCoins} min={0} />
+            <NumField label="Prêmio em diamantes" value={prizeGems} onChange={setPrizeGems} min={0} />
+          </div>
+          <label className="block">
+            <span className={labelCls}>Item do prêmio (opcional — do catálogo da loja)</span>
+            <select
+              value={prizeItemId}
+              onChange={(e) => setPrizeItemId(e.target.value)}
+              className={inputCls}
+              aria-label="Item do prêmio"
+            >
+              <option value="">Sem item — só moedas/diamantes</option>
+              {itemCategories.map((cat) => (
+                <optgroup key={cat} label={categoryLabel[cat] ?? cat}>
+                  {shopItems
+                    .filter((i) => i.category === cat)
+                    .map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <NumField label="Rank mínimo (vazio = sem mínimo)" value={minLevel} onChange={setMinLevel} min={1} />
+            <label className="block">
+              <span className={labelCls}>Data do evento</span>
+              <input
+                type="date"
+                value={eventDate}
+                onChange={(e) => setEventDate(e.target.value)}
+                className={inputCls}
+                aria-label="Data do evento"
+              />
+            </label>
+          </div>
+          <div>
+            <span className={labelCls}>Convidados (vazio = aberto a todos que cumprem o rank)</span>
+            {invitedPlayers.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {invitedPlayers.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="flex items-center gap-1 rounded-full bg-[var(--accent)] px-2.5 py-1 text-xs font-black text-white"
+                    onClick={() => toggleInvite(p.id)}
+                    aria-label={`Remover ${p.name} dos convidados`}
+                  >
+                    {p.name} <X size={12} aria-hidden />
+                  </button>
+                ))}
+              </div>
+            )}
+            <input
+              type="text"
+              value={inviteSearch}
+              onChange={(e) => setInviteSearch(e.target.value)}
+              className={inputCls}
+              placeholder="Buscar jogador pelo nome…"
+              aria-label="Buscar jogador para convidar"
+            />
+            {inviteCandidates.length > 0 && (
+              <div className="mt-1 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[var(--border)] bg-black/30 p-1.5">
+                {inviteCandidates.slice(0, 30).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm font-bold hover:bg-white/5"
+                    onClick={() => toggleInvite(p.id)}
+                  >
+                    <span className="min-w-0 truncate">{p.name}</span>
+                    <span className="shrink-0 text-xs font-bold text-[var(--dim)]">Nv. {p.level}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {players.length === 0 && (
+              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">Nenhum jogador cadastrado ainda.</p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="gg-btn-gold flex flex-1 items-center justify-center gap-1.5 px-4 py-2.5 text-sm disabled:opacity-45"
+              onClick={() => void save()}
+              disabled={busy}
+            >
+              <Save size={16} aria-hidden /> {busy ? "Salvando…" : editingId === null ? "Criar rascunho" : "Salvar"}
+            </button>
+            <button
+              type="button"
+              className="gg-btn-ghost px-4 py-2.5 text-sm"
+              onClick={() => setFormOpen(false)}
+              disabled={busy}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tournaments.length === 0 && (
+        <p className="text-sm font-bold text-[var(--dim)]">Nenhum torneio criado ainda. Crie o primeiro acima.</p>
+      )}
+      {tournaments.map((t) => {
+        const finished = t.status === "finished" || t.status === "cancelled";
+        const champion = t.bracket.find((m) => m.stage === "final")?.winner ?? null;
+        const invitedNames = t.invitedIds.map((id) => players.find((p) => p.id === id)?.name ?? `#${id}`);
+        return (
+          <div key={t.id} className="gg-panel p-4">
+            <div className="flex items-start justify-between gap-2">
+              <p className="min-w-0 flex-1 text-base leading-snug font-black break-words">{t.name}</p>
+              <span
+                className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-black whitespace-nowrap ${
+                  t.status === "draft"
+                    ? "bg-black/40 text-[var(--dim)]"
+                    : t.status === "open"
+                      ? "bg-green-500/20 text-green-300"
+                      : t.status === "active"
+                        ? "bg-[rgba(245,197,66,0.2)] text-[var(--gold)]"
+                        : "bg-black/40 text-[var(--dim)]"
+                }`}
+              >
+                {ADMIN_TOURNAMENT_STATUS[t.status] ?? t.status}
+              </span>
+            </div>
+            <div className="mt-2 space-y-1 text-sm font-bold">
+              <p className="flex items-center gap-1.5 text-[var(--dim)]">
+                <Trophy size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> Prêmio:{" "}
+                <span className="text-[var(--gold)]">{adminPrizeText(t)}</span>
+              </p>
+              <p className="flex items-center gap-1.5 text-[var(--dim)]">
+                <Users size={15} className="shrink-0" aria-hidden /> Vagas:{" "}
+                <span className="text-white">{t.slotsFilled}/8</span>
+                {t.minLevel !== null && (
+                  <>
+                    {" • "}
+                    <Medal size={15} className="shrink-0" aria-hidden /> Rank mínimo:{" "}
+                    <span className="text-white">nível {t.minLevel}</span>
+                  </>
+                )}
+              </p>
+              {t.eventDate && (
+                <p className="flex items-center gap-1.5 text-[var(--dim)]">
+                  <Calendar size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> Data do evento:{" "}
+                  <span className="text-white">
+                    {(() => {
+                      const [y, m, d] = t.eventDate.split("-");
+                      return d && m && y ? `${d}/${m}/${y}` : t.eventDate;
+                    })()}
+                  </span>
+                </p>
+              )}
+              {invitedNames.length > 0 && (
+                <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
+                  Só para convidados ({invitedNames.length}): {invitedNames.join(", ")}
+                </p>
+              )}
+              {champion && (
+                <p className="flex items-center gap-1.5 text-[var(--gold)]">
+                  <Crown size={15} className="shrink-0" aria-hidden /> Campeão: {champion}
+                </p>
+              )}
+            </div>
+            {finished && (
+              <p className="mt-2 rounded-lg bg-black/30 px-2.5 py-1.5 text-xs font-semibold text-[var(--dim)]">
+                Torneio terminado — não pode ser editado.
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {!finished && (
+                <button
+                  type="button"
+                  className="gg-btn-ghost px-3 py-2 text-xs disabled:opacity-45"
+                  onClick={() => openEdit(t)}
+                >
+                  Editar
+                </button>
+              )}
+              {t.status === "draft" && (
+                <button
+                  type="button"
+                  className="gg-btn-gold px-3 py-2 text-xs disabled:opacity-45"
+                  onClick={() => void release(t)}
+                  disabled={busyId === t.id}
+                >
+                  {busyId === t.id ? "Liberando…" : "Liberar torneio"}
+                </button>
+              )}
+              {t.status === "open" && (
+                <button
+                  type="button"
+                  className="gg-btn-ghost px-3 py-2 text-xs disabled:opacity-45"
+                  onClick={() => void setStatus(t, "draft")}
+                  disabled={busyId === t.id}
+                >
+                  Voltar a rascunho
+                </button>
+              )}
+              {!finished && (
+                <button
+                  type="button"
+                  className="gg-btn-ghost px-3 py-2 text-xs text-red-300 disabled:opacity-45"
+                  onClick={() => void setStatus(t, "cancelled")}
+                  disabled={busyId === t.id}
+                >
+                  Encerrar
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: string) => void }) {
   const [open, setOpen] = useState(false);
   const [currentPin, setCurrentPin] = useState("");
@@ -2571,7 +2985,9 @@ export function AdminScreen({
   toast: (m: string) => void;
   currentProfileId: number;
 }) {
-  const [tab, setTab] = useState<"jogadores" | "itens" | "recarga" | "economia" | "roleta" | "antixit" | "banco">("jogadores");
+  const [tab, setTab] = useState<
+    "jogadores" | "itens" | "recarga" | "passe" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+  >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
   // O PIN vive só na memória e é limpo ao sair do painel.
@@ -2598,12 +3014,26 @@ export function AdminScreen({
       type="button"
       role="tab"
       aria-selected={tab === id}
-      className={tab === id ? "gg-btn-primary flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-sm" : "gg-btn-ghost flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-sm"}
+      className={tab === id ? "gg-btn-primary flex shrink-0 items-center justify-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap" : "gg-btn-ghost flex shrink-0 items-center justify-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap"}
       onClick={() => setTab(id)}
     >
       {icon} {label}
     </button>
   );
+
+  // Descrição curta de cada seção — o dono sabe o que cada aba faz sem
+  // precisar abrir.
+  const TAB_INFO: Record<typeof tab, { title: string; desc: string }> = {
+    jogadores: { title: "Jogadores", desc: "Moedas, diamantes, nível, estatísticas, inventário, reset e exclusão de cada jogador." },
+    itens: { title: "Loja e Itens", desc: "Crie, edite e remova itens do catálogo da loja — valem na hora no jogo." },
+    recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
+    passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
+    economia: { title: "Economia do jogo", desc: "Moedas iniciais, recompensa diária, prêmio de vitória e gemas por nível." },
+    torneios: { title: "Torneios", desc: "Crie torneios de evento, edite a premiação e libere as inscrições." },
+    roleta: { title: "Roleta de Prêmios", desc: "Prêmios da roleta, chances de cada um e anúncios premiados." },
+    seguranca: { title: "Segurança / AntiXit", desc: "Alertas de trapaça do GG AntiXit e troca do PIN do painel." },
+    banco: { title: "Banco de dados", desc: "Status da conexão e saúde do banco de dados do jogo." },
+  };
 
   if (!isAdmin) {
     return (
@@ -2733,7 +3163,7 @@ export function AdminScreen({
         <button
           type="button"
           className="gg-panel p-3"
-          onClick={() => setTab("antixit")}
+          onClick={() => setTab("seguranca")}
           aria-label="Ver alertas do GG AntiXit"
         >
           <p className="flex items-center justify-center gap-1 text-lg font-black text-red-300">
@@ -2745,12 +3175,19 @@ export function AdminScreen({
 
       <div className="mt-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Seções do Painel Admin">
         {tabBtn("jogadores", "Jogadores", <Users size={16} aria-hidden />)}
-        {tabBtn("itens", "Itens da loja", <Package size={16} aria-hidden />)}
+        {tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
         {tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
+        {tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
+        {tabBtn("torneios", "Torneios", <Trophy size={16} aria-hidden />)}
         {tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
-        {tabBtn("antixit", "AntiXit", <Shield size={16} aria-hidden />)}
+        {tabBtn("seguranca", "Segurança", <Shield size={16} aria-hidden />)}
         {tabBtn("banco", "Banco de dados", <Database size={16} aria-hidden />)}
+      </div>
+
+      <div className="mt-3">
+        <h2 className="font-black">{TAB_INFO[tab].title}</h2>
+        <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">{TAB_INFO[tab].desc}</p>
       </div>
 
       {tab === "jogadores" && (
@@ -2805,19 +3242,24 @@ export function AdminScreen({
 
       {tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
       {tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
+      {tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
+      {tab === "torneios" && <TournamentsTab toast={toast} callerId={currentProfileId} />}
       {tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}
-      {tab === "antixit" && <AntiXitTab callerId={currentProfileId} />}
+      {tab === "seguranca" && (
+        <>
+          <AntiXitTab callerId={currentProfileId} />
+          <PinChangeSection callerId={currentProfileId} toast={toast} />
+        </>
+      )}
       {tab === "banco" && <BancoTab callerId={currentProfileId} />}
-
-      <PinChangeSection callerId={currentProfileId} toast={toast} />
 
       <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
         <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
         Tudo que você salvar aqui vale na hora: preços e itens novos aparecem na loja, status e habilidades
         novos valem na próxima partida, moedas/diamantes entram direto na carteira do jogador e os preços
         da Recarga R$ e do Passe de Elite passam a valer para os pedidos novos. Moedas e diamantes
-        continuam virtuais: sem saques e sem apostas.
+        continuam virtuais: sem saques — as apostas das partidas ao vivo são em fichas virtuais.
       </p>
     </div>
   );
