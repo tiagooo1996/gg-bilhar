@@ -92,6 +92,7 @@ ballSetColors,
 ballSetDisc,
 getShopItems,
 itemById,
+rankOf,
 type CueStats,
 type Rarity,
 type ShopItem,
@@ -3133,11 +3134,9 @@ function Lobby({
                 >
                   {RARITY_LABELS[cue.rarity]}
                 </span>
-                {cue.rank && (
-                  <span className="shrink-0 text-[11px] font-black italic" style={{ color: RANK_COLORS[cue.rank] }}>
-                    Rank {cue.rank}
-                  </span>
-                )}
+                <span className="shrink-0 text-[11px] font-black italic" style={{ color: RANK_COLORS[rankOf(cue)] }}>
+                  Rank {rankOf(cue)}
+                </span>
               </span>
               <span className="mt-0.5 block truncate text-[11px] font-bold text-[var(--dim)]">
                 {cue.stats
@@ -4087,19 +4086,43 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     // WebGL contexts made phones drop contexts and show blank/broken
     // cue images — previews now mount only near the viewport, and a
     // lost context degrades to a styled still, never a white box.
-    if (item.category === "tacos") return <ItemPreviewLazy item={item} height={170} />;
+    // Moldura padrão de TODOS os cards da loja (Versão 2.51): o mesmo
+    // fundo em gradiente em volta de qualquer arte — 3D girando, imagem
+    // estática, bolas, avatar ou efeito — e o selo de rank no canto
+    // (ver rankOf no catálogo). Antes cada tipo tinha um fundo diferente
+    // (o 3D era transparente sobre o painel, a imagem tinha gradiente,
+    // o avatar/efeito não tinha fundo) e o selo só aparecia nas skins.
+    if (item.category === "tacos")
+      return (
+        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={170} />
+        </div>
+      );
     // avatars render at the SAME badge size as every other avatar —
     // before, the dragon sphere's raw image filled the whole card
     // (owner: "a foto da esfera tá muito grande no inventário")
     if (item.category === "avatares" && item.avatarKey) {
       return (
-        <div className="flex h-[140px] items-center justify-center">
+        <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <AvatarBadge avatarKey={item.avatarKey} size={84} />
         </div>
       );
     }
+    // mesas SEMPRE no preview 3D girando, como as outras mesas: a Mesa
+    // Preta Premium tinha imagem estática e era a única que não girava
+    if (item.category === "mesas")
+      return (
+        <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={140} />
+        </div>
+      );
     const img = ITEM_IMAGES[item.id];
-    if (item.category === "peles" && !img) return <ItemPreviewLazy item={item} height={170} spin={false} />;
+    if (item.category === "peles" && !img)
+      return (
+        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={170} spin={false} />
+        </div>
+      );
     if (img) {
       return (
         // object-contain on a letterbox backdrop: the whole cue art is
@@ -4118,7 +4141,6 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         </div>
       );
     }
-    if (item.category === "mesas") return <ItemPreviewLazy item={item} height={140} />;
     if (item.category === "bolas") {
       // o triângulo tem 6 bolas de altura: o container precisa caber o
       // conteúdo inteiro (6*27+28 = 190px) — com 140px as bolas 11–15
@@ -4131,7 +4153,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     }
     if (item.category === "efeitos") {
       return (
-        <div className="flex h-[140px] items-center justify-center">
+        <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           {item.fxColor ? (
             <span className="relative flex h-16 w-16 items-center justify-center">
               <span className="absolute inset-0 animate-ping rounded-full" style={{ background: item.fxColor, opacity: 0.35 }} />
@@ -4144,7 +4166,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       );
     }
     return (
-      <div className="flex h-[140px] items-center justify-center">
+      <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
         <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
@@ -4191,21 +4213,29 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       {/* tabs wrap into full rows instead of one scrollable strip:
           every category is visible at once, nothing cut at the right edge */}
       <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Categorias da loja">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " grow basis-[calc(25%-6px)] px-2 py-2 text-[13px] whitespace-nowrap"}
-            onClick={() => {
-              setTab(t.id);
-              setSelected(null);
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
+        {tabs.map((t) => {
+          // contador da aba = o que a aba realmente lista na parte atual
+          // (moedas/diamantes): antes o botão "Diamantes (18)" contava
+          // TODOS os itens em diamantes e parecia o total de tacos, mas
+          // a aba Tacos só lista os tacos dessa parte — agora o número
+          // da aba bate com a lista
+          const count = getShopItems().filter((i) => i.category === t.id && inCurrency(i)).length;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " grow basis-[calc(25%-6px)] px-2 py-2 text-[13px] whitespace-nowrap"}
+              onClick={() => {
+                setTab(t.id);
+                setSelected(null);
+              }}
+            >
+              {t.label} ({count})
+            </button>
+          );
+        })}
       </div>
 
       {/* rarity + inventory filter chips (Versão 2.23): "Meu
@@ -4282,15 +4312,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               alt={`Arte de ${selected.name}`}
               className="h-[240px] w-full object-contain"
             />
-            {selected.rank && (
-              <span
-                className="absolute top-2 left-2 flex h-11 w-11 items-center justify-center rounded-xl text-2xl font-black italic"
-                style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[selected.rank], border: `2px solid ${RANK_COLORS[selected.rank]}` }}
-                aria-label={`Rank ${selected.rank}`}
-              >
-                {selected.rank}
-              </span>
-            )}
+            <span
+              className="absolute top-2 left-2 flex h-11 w-11 items-center justify-center rounded-xl text-2xl font-black italic"
+              style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[rankOf(selected)], border: `2px solid ${RANK_COLORS[rankOf(selected)]}` }}
+              aria-label={`Rank ${rankOf(selected)}`}
+            >
+              {rankOf(selected)}
+            </span>
           </div>
           <p className="p-3 text-center text-sm font-black">
             {selected.name}
@@ -4343,14 +4371,12 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                           ? "Efeito de tacada"
                           : "Moldura"}
             </span>
-            {selected.rank && (
-              <span
-                className="rounded-md px-1.5 py-0.5 text-[10px] font-black italic"
-                style={{ color: RANK_COLORS[selected.rank], border: `1px solid ${RANK_COLORS[selected.rank]}` }}
-              >
-                Rank {selected.rank}
-              </span>
-            )}
+            <span
+              className="rounded-md px-1.5 py-0.5 text-[10px] font-black italic"
+              style={{ color: RANK_COLORS[rankOf(selected)], border: `1px solid ${RANK_COLORS[rankOf(selected)]}` }}
+            >
+              Rank {rankOf(selected)}
+            </span>
             <span className="ml-auto text-[11px] font-black">
               {isEquippedFor(selected) ? (
                 <span className="text-green-400">Equipado agora</span>
@@ -4384,7 +4410,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         <div className="gg-panel gg-pop mt-3 p-4">
           <p className="text-sm font-black">
             {selected.name}
-            {selected.rank ? <span style={{ color: RANK_COLORS[selected.rank] }}> — Rank {selected.rank}</span> : ""}
+            <span style={{ color: RANK_COLORS[rankOf(selected)] }}> — Rank {rankOf(selected)}</span>
           </p>
           <div className="mt-3">
             <StatBars stats={selected.stats} />
@@ -4457,15 +4483,16 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             <div key={item.id} className="gg-panel flex h-full flex-col overflow-hidden">
               <button type="button" className="relative block w-full" onClick={() => setSelected(item)} aria-label={`Pré-visualizar ${item.name}`}>
                 {preview(item)}
-                {item.rank && (
-                  <span
-                    className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-lg text-lg font-black italic"
-                    style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[item.rank], border: `2px solid ${RANK_COLORS[item.rank]}` }}
-                    aria-label={`Rank ${item.rank}`}
-                  >
-                    {item.rank}
-                  </span>
-                )}
+                {/* selo de rank em TODOS os cards (Versão 2.51): rankOf
+                    devolve o rank da pele ou o da raridade — antes só as
+                    skins com rank tinham selo e o resto ficava sem */}
+                <span
+                  className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-lg text-lg font-black italic"
+                  style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[rankOf(item)], border: `2px solid ${RANK_COLORS[rankOf(item)]}` }}
+                  aria-label={`Rank ${rankOf(item)}`}
+                >
+                  {rankOf(item)}
+                </span>
                 {item.id === "cue-gold" && profile.trialCueUntil > Date.now() && (
                   <span className="absolute right-2 bottom-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-black text-[var(--gold)]">
                     Teste ativo: {Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000))} min
@@ -5388,7 +5415,118 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   // variável GG_ALLOW_SIMULATED_ADS está ligada no servidor local.
   const adRealRef = useRef(false);
   const spinTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(spinTimer.current), []);
+  // Som da roleta (Versão 2.51): WebAudio gerado no código, sem arquivo
+  // externo — um "tique" a cada segmento que passa e um sonzinho de
+  // vitória quando ela para no prêmio. Tudo dentro de try/catch e só
+  // toca se o som do jogo estiver ligado: se o áudio estiver mudo ou
+  // o navegador bloquear, o giro e o prêmio continuam iguais, em silêncio.
+  const rouletteAudioRef = useRef<AudioContext | null>(null);
+  const rouletteSoundTimersRef = useRef<number[]>([]);
+  const clearRouletteSounds = () => {
+    for (const t of rouletteSoundTimersRef.current) window.clearTimeout(t);
+    rouletteSoundTimersRef.current = [];
+  };
+  useEffect(
+    () => () => {
+      window.clearTimeout(spinTimer.current);
+      clearRouletteSounds();
+    },
+    [],
+  );
+  const rouletteAudio = (): AudioContext | null => {
+    try {
+      if (localStorage.getItem("gg-muted") === "1") return null;
+      if (!rouletteAudioRef.current) rouletteAudioRef.current = new AudioContext();
+      const ac = rouletteAudioRef.current;
+      if (ac.state === "suspended") void ac.resume();
+      return ac.state === "running" ? ac : null;
+    } catch {
+      return null;
+    }
+  };
+  const playRouletteTick = () => {
+    try {
+      const ac = rouletteAudio();
+      if (!ac) return;
+      const t = ac.currentTime;
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.type = "triangle";
+      o.frequency.value = 1900;
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+      o.connect(g).connect(ac.destination);
+      o.start(t);
+      o.stop(t + 0.04);
+    } catch {
+      // sem som, o giro continua igual
+    }
+  };
+  const playRouletteWin = () => {
+    try {
+      const ac = rouletteAudio();
+      if (!ac) return;
+      const t = ac.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        const o = ac.createOscillator();
+        const g = ac.createGain();
+        o.type = "triangle";
+        o.frequency.value = freq;
+        const when = t + i * 0.1;
+        g.gain.setValueAtTime(0.0001, when);
+        g.gain.exponentialRampToValueAtTime(0.12, when + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, when + 0.32);
+        o.connect(g).connect(ac.destination);
+        o.start(when);
+        o.stop(when + 0.35);
+      });
+    } catch {
+      // sem som, o prêmio continua igual
+    }
+  };
+  // A roda gira com transition 5.5s cubic-bezier(0.12, 0.72, 0.06, 1):
+  // para o tique acompanhar a velocidade (rápido no começo, espaçando
+  // no fim), calcula em que instante a roda cruza cada fronteira de
+  // segmento e agenda um tique para cada um — invertendo a curva de
+  // easing por bissecção (a curva é monótona, então a inversão converge).
+  const scheduleRouletteSounds = (startDeg: number, totalDeltaDeg: number, segDeg: number) => {
+    clearRouletteSounds();
+    if (segDeg <= 0 || totalDeltaDeg <= 0) return;
+    const bezierYatX = (u: number) => {
+      const cx = (t: number) => 3 * (1 - t) * (1 - t) * t * 0.12 + 3 * (1 - t) * t * t * 0.06 + t * t * t;
+      const cy = (t: number) => 3 * (1 - t) * (1 - t) * t * 0.72 + 3 * (1 - t) * t * t * 1 + t * t * t;
+      let lo = 0;
+      let hi = 1;
+      let t = u;
+      for (let i = 0; i < 24; i++) {
+        const x = cx(t);
+        if (Math.abs(x - u) < 1e-4) break;
+        if (x < u) lo = t;
+        else hi = t;
+        t = (lo + hi) / 2;
+      }
+      return cy(t);
+    };
+    const timeForProgress = (p: number) => {
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 32; i++) {
+        const mid = (lo + hi) / 2;
+        if (bezierYatX(mid) < p) lo = mid;
+        else hi = mid;
+      }
+      return ((lo + hi) / 2) * 5500;
+    };
+    const first = Math.floor(startDeg / segDeg) + 1;
+    const last = Math.floor((startDeg + totalDeltaDeg) / segDeg);
+    for (let k = first; k <= last; k++) {
+      const p = (k * segDeg - startDeg) / totalDeltaDeg;
+      if (p <= 0 || p >= 1) continue;
+      rouletteSoundTimersRef.current.push(window.setTimeout(playRouletteTick, timeForProgress(p)));
+    }
+    // vitória junto com a revelação do prêmio (mesmo 5650ms do giro)
+    rouletteSoundTimersRef.current.push(window.setTimeout(playRouletteWin, 5650));
+  };
 
   useEffect(() => {
     if (!adOpen) return;
@@ -5418,6 +5556,9 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       setWonPrize(null);
       setSpinning(true);
       setRotation(rotation + 5 * 360 + delta);
+      // som do giro: um tique por segmento que passa (acompanhando a
+      // desaceleração) e a vitória quando a roleta para no prêmio
+      scheduleRouletteSounds(rotation, 5 * 360 + delta, seg);
       spinTimer.current = window.setTimeout(() => {
         setSpinning(false);
         setWonPrize(r.prize);
@@ -5709,11 +5850,6 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
               {nativeAdBusy ? "Carregando…" : "Assistir"}
             </button>
           </div>
-          <p className="text-[11px] leading-relaxed font-semibold text-[var(--dim)]">
-            Prêmio: {spinsPerAd} Rodadas por anúncio assistido até o fim • Limite: {data?.adsLimit ?? 15} anúncios a
-            cada 12h por conta. Aqui na prévia web o anúncio é simulado; no aplicativo, o anúncio de vídeo de verdade
-            abre na hora de assistir.
-          </p>
         </div>
       </div>
 
@@ -5738,10 +5874,6 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
             </li>
           ))}
         </ul>
-        <p className="mt-2.5 text-[11px] leading-relaxed font-semibold text-[var(--dim)]">
-          O sorteio acontece no servidor — a roleta da tela só mostra o resultado.
-          Moedas e diamantes são virtuais: sem apostas, sem saques e sem valor fora do jogo.
-        </p>
       </div>
 
       {/* ad break: in the APK the rewarded ad itself is shown by the
@@ -5968,11 +6100,19 @@ function RechargeScreen({
     // an avatar's raw image never fills the whole card)
     if (item.category === "avatares" && item.avatarKey) {
       return (
-        <div className="flex h-[110px] items-center justify-center">
+        <div className="flex h-[110px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <AvatarBadge avatarKey={item.avatarKey} size={72} />
         </div>
       );
     }
+    // mesas sempre no 3D girando (mesmo fix da loja: a Preta Premium
+    // era a única estática por causa da imagem)
+    if (item.category === "mesas")
+      return (
+        <div className="flex h-[110px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={110} />
+        </div>
+      );
     const img = ITEM_IMAGES[item.id];
     if (img) {
       return (
@@ -5981,13 +6121,17 @@ function RechargeScreen({
         </div>
       );
     }
-    if (item.category === "tacos" || item.category === "peles" || item.category === "mesas") {
+    if (item.category === "tacos" || item.category === "peles") {
       // skins never spin (static art above, static still here); cues spin
-      return <ItemPreviewLazy item={item} height={110} spin={item.category !== "peles"} />;
+      return (
+        <div className="flex h-[110px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={110} spin={item.category !== "peles"} />
+        </div>
+      );
     }
     if (item.category === "efeitos") {
       return (
-        <div className="flex h-[110px] items-center justify-center">
+        <div className="flex h-[110px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <span
             className="h-12 w-12 rounded-full"
             style={{ background: `radial-gradient(circle at 34% 30%, #fff, ${item.fxColor ?? "#a5f3fc"})`, boxShadow: `0 0 24px ${item.fxColor ?? "#a5f3fc"}` }}
@@ -6005,7 +6149,7 @@ function RechargeScreen({
       );
     }
     return (
-      <div className="flex h-[110px] items-center justify-center">
+      <div className="flex h-[110px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
         <AvatarBadge avatarKey={profile.avatar} size={72} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
@@ -6249,15 +6393,13 @@ function RechargeScreen({
             <div key={item.id} className="gg-panel flex h-full flex-col overflow-hidden">
               <div className="relative">
                 {gemPreview(item)}
-                {item.rank && (
-                  <span
-                    className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-lg text-lg font-black italic"
-                    style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[item.rank], border: `2px solid ${RANK_COLORS[item.rank]}` }}
-                    aria-label={`Rank ${item.rank}`}
-                  >
-                    {item.rank}
-                  </span>
-                )}
+                <span
+                  className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-lg text-lg font-black italic"
+                  style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[rankOf(item)], border: `2px solid ${RANK_COLORS[rankOf(item)]}` }}
+                  aria-label={`Rank ${rankOf(item)}`}
+                >
+                  {rankOf(item)}
+                </span>
               </div>
               <div className="flex flex-1 flex-col p-3 pt-1">
                 <div className="flex items-start justify-between gap-2">

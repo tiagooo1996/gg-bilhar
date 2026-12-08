@@ -26,6 +26,22 @@ export const RANK_COLORS: Record<SkinRank, string> = {
   C: "#4ade80",
 };
 
+/** Rank de exibição de um item: o rank próprio da pele, quando ela tem
+ * um; senão o rank da raridade — lendário S, épico A, raro B, comum C.
+ * Assim TODOS os itens da loja mostram o mesmo selo de letra de rank
+ * no canto do card (antes o selo só aparecia nas skins que tinham rank,
+ * e tacos, mesas, bolas, avatares, efeitos e molduras ficavam sem). */
+export const RANK_FOR_RARITY: Record<Rarity, SkinRank> = {
+  lendario: "S",
+  epico: "A",
+  raro: "B",
+  comum: "C",
+};
+
+export function rankOf(item: ShopItem): SkinRank {
+  return item.rank ?? RANK_FOR_RARITY[item.rarity];
+}
+
 // ------------------------------------------------------- cue stats/skills --
 // Every cue and cue skin has its own stat block (each one strong at one
 // thing, weak at another — none is unbeatable) and one ACTIVE ability the
@@ -143,7 +159,11 @@ export type CueDesign =
   | "ice-eternal"
   // Novos tacos (lote 2026-12-08): aurora boreal e eclipse dourado
   | "aurora-art"
-  | "eclipse-art";
+  | "eclipse-art"
+  // Taco Prisma: cristal prismático que refrata a luz em ciano e violeta
+  // (o Taco de Cristal fica com o "crystal" azul-elétrico — os dois
+  // usavam o mesmo design e as mesmas cores, e eram idênticos na loja)
+  | "prism-art";
 
 /** The 12 elemental skins share the generic glow-effect pipeline in the
  * engine (trail, strike burst, contact sparks and pocket explosion all in
@@ -376,10 +396,17 @@ export const SHOP_ITEMS: ShopItem[] = [
     stats: { precisao: 97, forca: 82, efeito: 91, controle: 96 },
     ability: { kind: "mira-neon", name: "Brilho Prismático", desc: "Mostra a trajetória completa da tacada por 8 segundos, refratada como um diamante.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#67e8f9" } },
   // Loja de Diamantes — premium items priced in gems (diamantes)
-  { id: "cue-prisma", name: "Taco Prisma", category: "tacos", rarity: "lendario", price: 2400, currency: "gems", blurb: "Cristal prismático que refrata a luz da mesa em ciano e violeta, com um cristal facetado na extremidade.", cueColors: { shaft: "#eafcff", wrap: "#cfeef7", tip: "#ffffff" }, cueGlow: "#38bdf8", cueShape: "prism", cueDesign: "crystal",
+  // Taco Prisma: cristal prismático que refrata a luz em ciano e
+  // violeta — cores e design próprios, violetas, para não ser idêntico
+  // ao Taco de Cristal (antes os dois tinham as mesmas cores, o mesmo
+  // design "crystal" e o mesmo formato "prism": o mesmo render).
+  { id: "cue-prisma", name: "Taco Prisma", category: "tacos", rarity: "lendario", price: 2400, currency: "gems", blurb: "Cristal prismático que refrata a luz da mesa em ciano e violeta, com um cristal facetado na extremidade.", cueColors: { shaft: "#c4b5fd", wrap: "#4c1d95", tip: "#ffffff" }, cueGlow: "#a855f7", cueShape: "prism", cueDesign: "prism-art",
     stats: { precisao: 94, forca: 80, efeito: 90, controle: 93 },
     ability: { kind: "mira-neon", name: "Mira Prisma", desc: "Mostra a trajetória completa da tacada por 8 segundos.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#22d3ee" } },
-  { id: "skin-gelo-eterno", name: "Pele Gelo Eterno", category: "peles", rarity: "epico", price: 1600, currency: "gems", rank: "B", blurb: "Gelo eterno azul-cristal: cristais de gelo na ponta do taco e brilho frio.", cueColors: { shaft: "#bae6fd", wrap: "#0369a1", tip: "#f0f9ff" }, cueGlow: "#7dd3fc", cueShape: "ice", cueDesign: "ice-eternal",
+  // Pele Gelo Eterno: gelo azul mais profundo e brilho frio mais forte,
+  // para não parecer o mesmo taco claro dos cristais (antes o shaft era
+  // quase branco e o visual era o mesmo render claro do Prisma/Cristal).
+  { id: "skin-gelo-eterno", name: "Pele Gelo Eterno", category: "peles", rarity: "epico", price: 1600, currency: "gems", rank: "B", blurb: "Gelo eterno azul-cristal: cristais de gelo na ponta do taco e brilho frio.", cueColors: { shaft: "#7dd3fc", wrap: "#0369a1", tip: "#e0f2fe" }, cueGlow: "#38bdf8", cueShape: "ice", cueDesign: "ice-eternal",
     stats: { precisao: 88, forca: 72, efeito: 93, controle: 90 },
     ability: { kind: "efeito-perfeito", name: "Zero Absoluto", desc: "Spin máximo na próxima tacada, sem desvio lateral.", uses: 2, cooldownSec: 15, color: "#7dd3fc" } },
   { id: "table-diamond", name: "Mesa Diamante", category: "mesas", rarity: "lendario", price: 800, currency: "gems", blurb: "Feltro azul-diamante profundo com bordas grafite.", felt: "#0b3d91", rail: "#23232b" },

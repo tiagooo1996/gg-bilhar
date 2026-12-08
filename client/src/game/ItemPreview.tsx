@@ -191,11 +191,15 @@ function buildPreviewShape(shape: CueShape, glow?: string): THREE.Group {
       break;
     }
     case "prism": {
-      const prism = std("#a5f3fc", {
+      // o cristal facetado da ponta usa o brilho do próprio item: ciano
+      // no Taco de Cristal, violeta no Taco Prisma — a cor era fixa em
+      // ciano aqui, e os dois tacos ficavam idênticos no preview
+      const tint = new THREE.Color(glowColor).lerp(new THREE.Color("#ffffff"), 0.45);
+      const prism = std("#" + tint.getHexString(), {
         roughness: 0.08,
         transparent: true,
         opacity: 0.92,
-        emissive: new THREE.Color("#22d3ee"),
+        emissive: new THREE.Color(glowColor),
         emissiveIntensity: 0.8,
       });
       g.add(seg(0.037, 0.035, -1.72, std("#f5c542", { metalness: 1, roughness: 0.25, emissive: new THREE.Color("#000000") })));
@@ -502,13 +506,11 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     const group = new THREE.Group();
     if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
       const { shaft, wrap, tip } = item.cueColors;
-      // soft halo disc behind the cue so the silhouette reads on dark panels
-      const halo = new THREE.Mesh(
-        new THREE.CircleGeometry(1.55, 40),
-        new THREE.MeshBasicMaterial({ color: 0x7c3aed, transparent: true, opacity: 0.16, depthWrite: false }),
-      );
-      halo.position.z = -0.7;
-      group.add(halo);
+      // sem disco de halo atrás do taco: o círculo roxo aparecia no
+      // preview 3D (sempre visível nas skins estáticas, piscando nos
+      // tacos que giram) e sumia nos cards de arte estática — com o
+      // mesmo fundo em gradiente em todos os cards, o halo só quebrava
+      // o padrão da moldura
       if (item.cueShape === "skullbat" || item.cueShape === "gohanstaff") {
         // Model cues (Versão 2.29/2.30): no procedural stand-in — the
         // preview shows the owner's REAL 3D model, the same skull

@@ -373,6 +373,24 @@ const DESIGNS: Record<CueDesign, DesignDef> = {
       { k: "ringbands", c: GOLD, a: 0.9, s: 0.12 },
     ],
   },
+  "prism-art": {
+    // Taco Prisma: cristal prismático que refrata a luz em ciano e
+    // violeta — facetas com ondas violetas e estrelas, brilho violeta.
+    // O Taco de Cristal fica com o "crystal" azul-elétrico: os dois
+    // não podem compartilhar design e cores, senão ficam idênticos.
+    finish: { metalness: 0.1, roughness: 0.07, transparent: true, opacity: 0.93, emissiveIntensity: 1.1 },
+    glowDefault: "#a855f7",
+    shaft: [
+      { k: "facets", a: 0.9 },
+      { k: "waves", c: "#a855f7", a: 0.7, g: true },
+      { k: "stars", c: "white", a: 0.8, g: true },
+    ],
+    butt: [
+      { k: "facets", a: 1 },
+      { k: "waves", c: "glow", a: 0.7, g: true },
+      { k: "gem", c: "glow", a: 0.8, s: 0.5, g: true },
+    ],
+  },
 };
 
 // ------------------------------------------------------------ colour utils --

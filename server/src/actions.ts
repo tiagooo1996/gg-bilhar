@@ -1262,7 +1262,7 @@ const shopItemSchema = z.object({
       "wood", "carbon-pro", "gold-engraved", "silver-engraved", "red-flames", "neon-circuit", "crystal", "legend", "elite",
       "trident-regal", "dragon-scales", "pen-gold", "saber-energy", "rocket-art", "glove-art", "umbrella-art", "racket-art", "celery-art",
       "lava", "ice-crystal", "lightning", "phantom-art", "dragonking-art", "phoenix-art", "divine-art", "venom-art", "dragon-stars", "bloodmoon-art", "arcane-art", "ocean-art", "diamond-art", "ice-eternal",
-      "aurora-art", "eclipse-art",
+      "aurora-art", "eclipse-art", "prism-art",
     ])
     .optional(),
   felt: z.string().min(1).max(30).optional(),

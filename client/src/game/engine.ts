@@ -2158,16 +2158,20 @@ export class PoolGame {
     }
     if (this.cfg.cueShape === "prism") {
       // Taco Prisma / Taco de Cristal: a faceted crystal on the butt end —
-      // one big octahedron refracting cyan-violet light with two smaller
-      // shards orbiting its base, held by a gold collar.
+      // one big octahedron refracting the item's own glow (cyan on the
+      // Cristal, violet on the Prisma) with two smaller shards orbiting
+      // its base, held by a gold collar. The colour used to be hardcoded
+      // cyan, so the two tacos were identical on the table too.
+      const glowHex = glow ?? "#22d3ee";
+      const prismTint = new THREE.Color(glowHex).lerp(new THREE.Color("#ffffff"), 0.45);
       const prismMat = new THREE.MeshPhysicalMaterial({
-        color: 0xa5f3fc,
+        color: prismTint,
         roughness: 0.08,
         metalness: 0.15,
         transparent: true,
         opacity: 0.92,
         clearcoat: 1,
-        emissive: new THREE.Color(0x22d3ee),
+        emissive: new THREE.Color(glowHex),
         emissiveIntensity: 0.8,
       });
       this.cueMats.push({ mat: prismMat, base: prismMat.emissiveIntensity });
