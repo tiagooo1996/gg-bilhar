@@ -6797,63 +6797,40 @@ function PassScreen({
 // usado, medalhas | troféus, estatísticas — na mesma ordem da foto.
 // Os componentes abaixo são compartilhados entre o "Meu Perfil" e o
 // card de outro jogador (PlayerCardModal), para os dois terem o mesmo
-// layout.
-
-function LaurelBranch({ flip = false, height = 84 }: { flip?: boolean; height?: number }) {
-  const gid = flip ? "laurelGoldR" : "laurelGoldL";
-  const leaves = [
-    { x: 15, y: 6, r: -18 },
-    { x: 7, y: 18, r: -52 },
-    { x: 23, y: 18, r: 52 },
-    { x: 5, y: 34, r: -68 },
-    { x: 25, y: 34, r: 68 },
-    { x: 6, y: 50, r: -78 },
-    { x: 24, y: 50, r: 78 },
-    { x: 11, y: 64, r: -58 },
-    { x: 19, y: 64, r: 58 },
-  ];
-  return (
-    <svg width={30} height={height} viewBox="0 0 30 72" aria-hidden style={flip ? { transform: "scaleX(-1)" } : undefined}>
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffe9a8" />
-          <stop offset="55%" stopColor="#f5c542" />
-          <stop offset="100%" stopColor="#b97f10" />
-        </linearGradient>
-      </defs>
-      <path d="M15 70 C 9 52, 9 28, 15 4" fill="none" stroke="#b97f10" strokeWidth={2} strokeLinecap="round" />
-      {leaves.map((l, i) => (
-        <ellipse key={i} cx={l.x} cy={l.y} rx={4.2} ry={8.5} fill={`url(#${gid})`} transform={`rotate(${l.r} ${l.x} ${l.y})`} />
-      ))}
-    </svg>
-  );
-}
-
-/** Avatar com coroa dourada e louros, como na foto de referência. */
-function LaurelAvatar({
+/** Avatar do perfil (Versão 2.57): o dono achou a coroa e os louros
+ * dourados feios em volta da foto — removidos por completo, junto com o
+ * `LaurelBranch`. No lugar, um anel fino em gradiente dourado→roxo,
+ * limpo e elegante, com um brilho suave; a foto/avatar é o destaque.
+ * A moldura equipada (frame) continua aparecendo como a cor do anel —
+ * sem coroa nem louros desenhados por cima. */
+function ProfileAvatar({
   avatarKey,
   photoUrl,
   frame,
-  size = 100,
+  size = 76,
 }: {
   avatarKey: string;
   photoUrl?: string;
   frame?: string;
   size?: number;
 }) {
+  const hasFrame = frame !== undefined && frame !== "transparent";
+  const ring = hasFrame
+    ? `linear-gradient(135deg, #ffffff 0%, ${frame} 45%, ${frame} 100%)`
+    : "linear-gradient(135deg, #fff3c4 0%, #f5c542 32%, #a855f7 68%, #7c3aed 100%)";
   return (
-    <span className="relative inline-flex shrink-0" style={{ width: size + 40, height: size + 12 }}>
-      <span className="absolute top-1/2 left-0 -translate-y-1/2">
-        <LaurelBranch height={Math.round(size * 0.86)} />
-      </span>
-      <span className="absolute top-1/2 right-0 -translate-y-1/2">
-        <LaurelBranch flip height={Math.round(size * 0.86)} />
-      </span>
-      <span className="absolute top-0 left-1/2 z-10 -translate-x-1/2">
-        <Crown size={Math.round(size * 0.34)} className="text-[#f5c542]" fill="#f5c542" strokeWidth={2} aria-label="Coroa" />
-      </span>
-      <span className="absolute top-[12px] left-1/2 -translate-x-1/2">
-        <AvatarBadge avatarKey={avatarKey} photoUrl={photoUrl} frame={frame ?? "#f5c542"} size={size} />
+    <span
+      className="relative inline-flex shrink-0 rounded-full"
+      style={{
+        width: size + 6,
+        height: size + 6,
+        padding: 3,
+        background: ring,
+        boxShadow: "0 0 18px rgba(245,197,66,0.28), 0 4px 14px rgba(0,0,0,0.5)",
+      }}
+    >
+      <span className="block overflow-hidden rounded-full" style={{ width: size, height: size }}>
+        <AvatarBadge avatarKey={avatarKey} photoUrl={photoUrl} frame="transparent" size={size} />
       </span>
     </span>
   );
@@ -6939,126 +6916,238 @@ type HeroProfileData = {
   isOwn: boolean;
 };
 
-/** Cartão do jogador da foto de referência: avatar com coroa e louros,
- * nome + lápis, pílula de nível, XP e bola 8 decorativa. */
+/** Cartão do jogador da foto de referência: avatar, nome + lápis,
+ * pílula de nível, XP e bola 8 decorativa.
+ * Versão 2.57: a coroa e os louros dourados foram removidos (o dono
+ * achou feio) — o avatar agora é o `ProfileAvatar`, um anel fino em
+ * gradiente dourado→roxo, limpo e elegante. A bola 8 ficou menor e mais
+ * discreta no canto inferior direito. Nome, pílula de nível e XP são
+ * todos nowrap numa linha só.
+ * Versão 2.58: nome menor (18px, era 21px) e os botões de foto
+ * pequenos DENTRO do card (o dono achou o nome grande demais e os
+ * botões de foto grandes e fora do card). */
 function ProfileHeroCard({
   data,
   onEditName,
   onToggleLike,
   likeBusy = false,
+  photoActions,
 }: {
   data: HeroProfileData;
   onEditName?: () => void;
   onToggleLike?: () => void;
   likeBusy?: boolean;
+  /** Versão 2.58: botões de foto pequenos DENTRO do card (o dono achou
+   * os botões grandes e fora do card). Só no próprio perfil — o card de
+   * outro jogador não recebe photoActions e não mostra os botões. */
+  photoActions?: {
+    busy: boolean;
+    hasPhoto: boolean;
+    removing: boolean;
+    onGallery: () => void;
+    onCamera: () => void;
+    onRemove: () => void;
+  };
 }) {
   const xpPct = Math.min(100, Math.round((data.xp / Math.max(1, data.xpNext)) * 100));
   return (
-    <div className="gg-card-round relative overflow-hidden p-4">
-      <div className="flex items-center gap-3">
-        <LaurelAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} size={100} />
-        <div className="min-w-0 flex-1 pr-20">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-2xl leading-tight font-black">{data.name}</h2>
+    <div className="gg-card-round relative overflow-hidden p-3.5">
+      <div className="flex items-center gap-3.5">
+        <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} size={76} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <h2 className="truncate text-[18px] leading-tight font-black whitespace-nowrap" title={data.name}>
+              {data.name}
+            </h2>
             {onEditName && (
               <button
                 type="button"
-                className="gg-btn-ghost flex h-8 w-8 shrink-0 items-center justify-center !rounded-lg"
+                className="gg-btn-ghost flex h-7 w-7 shrink-0 items-center justify-center !rounded-lg"
                 onClick={onEditName}
                 aria-label="Editar nome"
               >
-                <Pencil size={15} aria-hidden />
+                <Pencil size={14} aria-hidden />
               </button>
             )}
           </div>
-          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm font-black">
-            <span className="flex items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2.5 py-0.5 text-[var(--accent)]">
-              <Star size={13} aria-hidden /> Nível {data.level}
+          <p className="mt-1.5 flex flex-nowrap items-center gap-1.5 text-sm font-black">
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2 py-0.5 whitespace-nowrap text-[var(--accent)]">
+              <Star size={12} aria-hidden /> Nível {data.level}
             </span>
-            <span className="text-[var(--dim)] tabular-nums">
+            <span className="shrink-0 text-[13px] whitespace-nowrap text-[var(--dim)] tabular-nums">
               {fmt(data.xp)} / {fmt(data.xpNext)} XP
             </span>
           </p>
           <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/60" role="progressbar" aria-valuenow={xpPct} aria-label="Experiência">
-            <div className="h-full rounded-full bg-gradient-to-r from-[#c084fc] to-[#7c3aed]" style={{ width: `${xpPct}%` }} />
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#c084fc] to-[#7c3aed]"
+              style={{ width: `${xpPct}%`, boxShadow: "0 0 8px rgba(168,85,247,0.6)" }}
+            />
           </div>
           <div className="mt-2.5">
             <LikeButton count={data.likeCount} liked={data.likedByMe} isOwn={data.isOwn} busy={likeBusy} onToggle={onToggleLike} />
           </div>
         </div>
       </div>
-      <div className="absolute -top-3 -right-2 opacity-95">
-        <EightBallDecor size={84} />
+      {photoActions && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pr-11">
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-black/35 px-2 py-1 text-[11px] font-bold text-[var(--dim)] disabled:opacity-45"
+            disabled={photoActions.busy}
+            onClick={photoActions.onGallery}
+          >
+            <ImagePlus size={12} aria-hidden /> {photoActions.busy ? "Enviando…" : photoActions.hasPhoto ? "Trocar foto" : "Enviar foto"}
+          </button>
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-black/35 px-2 py-1 text-[11px] font-bold text-[var(--dim)] disabled:opacity-45"
+            disabled={photoActions.busy}
+            onClick={photoActions.onCamera}
+          >
+            <Camera size={12} aria-hidden /> Tirar foto
+          </button>
+          {photoActions.hasPhoto && (
+            <button
+              type="button"
+              className="flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--border)] bg-black/35 text-red-300 disabled:opacity-45"
+              disabled={photoActions.removing}
+              onClick={photoActions.onRemove}
+              aria-label="Remover foto"
+              title="Remover foto"
+            >
+              <Trash2 size={12} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+      <div className="absolute right-2 bottom-2 opacity-90">
+        <EightBallDecor size={40} />
       </div>
     </div>
   );
 }
 
-/** Barra de moedas/gemas da foto: valores grandes com botões "+" que
- * levam para a Recarga. */
-function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; onRecharge: () => void }) {
+/** Título de seção do perfil (Versão 2.57): um só estilo para todas as
+ * seções do perfil e do card de jogador — mesmo tamanho, mesmo ícone
+ * dourado, mesmo espaçamento, para o perfil parecer um conjunto só. */
+function ProfileSectionTitle({
+  icon,
+  id,
+  children,
+}: {
+  icon: React.ReactNode;
+  id?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="gg-card-round mt-3 flex items-center px-4 py-3">
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 items-center gap-2"
-        onClick={onRecharge}
-        aria-label={`Saldo: ${fmt(coins)} moedas. Abrir a área de recarga.`}
-      >
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{ background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}
-        >
-          <Coins size={18} className="text-[#5c3d05]" aria-hidden />
-        </span>
-        <span className="min-w-0 flex-1 text-left text-xl font-black text-[var(--gold)] tabular-nums">{fmt(coins)}</span>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#ffd964] to-[#d99a06] text-xl leading-none font-black text-[#3a2703]" aria-hidden>
-          +
-        </span>
-      </button>
-      <span className="mx-3 h-9 w-px shrink-0 bg-[var(--border)]" aria-hidden />
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 items-center gap-2"
-        onClick={onRecharge}
-        aria-label={`Saldo: ${fmt(gems)} diamantes. Abrir a área de recarga.`}
-      >
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{ background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}
-        >
-          <Gem size={18} className="text-[#082f49]" aria-hidden />
-        </span>
-        <span className="min-w-0 flex-1 text-left text-xl font-black text-sky-300 tabular-nums">{fmt(gems)}</span>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#ffd964] to-[#d99a06] text-xl leading-none font-black text-[#3a2703]" aria-hidden>
-          +
-        </span>
-      </button>
+    <h3 id={id} className="mt-5 mb-2 flex scroll-mt-4 items-center gap-2 text-[15px] font-black tracking-wide">
+      <span className="flex shrink-0 text-[var(--gold)]">{icon}</span>
+      {children}
+    </h3>
+  );
+}
+
+/** Formato compacto para saldos grandes: "1,23 mi" / "12,5 mil" — só
+ * quando o número formatado não caberia na barra numa linha só. */
+function fmtWallet(n: number): string {
+  const s = fmt(n);
+  if (s.length <= 7) return s;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} mi`;
+  return `${(n / 1_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+}
+
+/** Tamanho da fonte conforme o tamanho do valor — o número nunca
+ * quebra de linha na barra (o "3.05 / 0" que o dono flagrou na v2.55:
+ * o valor tinha min-w-0 e fonte fixa de 20px, e o "3.050" não cabia
+ * nos ~50px que sobravam entre o ícone e o "+").
+ * Versão 2.58: barra compacta — o dono achou os botões de ouro e
+ * diamante grandes demais. Ícones 26px, "+" 24px, números até 18px
+ * e menos padding: é um resumo de saldo, não um destaque. */
+const walletSize = (s: string) => (s.length <= 5 ? "text-[18px]" : s.length === 6 ? "text-[16px]" : s.length === 7 ? "text-[14px]" : "text-[12px]");
+
+/** Barra de moedas/gemas da foto: valores grandes com botões "+" que
+ * levam para a Recarga. Versão 2.58: compacta (ver walletSize). */
+function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; onRecharge: () => void }) {
+  const coinStr = fmtWallet(coins);
+  const gemStr = fmtWallet(gems);
+  const side = (
+    icon: React.ReactNode,
+    value: string,
+    colorClass: string,
+    iconStyle: React.CSSProperties,
+    label: string,
+  ) => (
+    <button
+      type="button"
+      className="flex min-w-0 flex-1 items-center gap-1.5"
+      onClick={onRecharge}
+      aria-label={label}
+    >
+      <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full" style={iconStyle}>
+        {icon}
+      </span>
+      <span className={`min-w-0 flex-1 overflow-hidden text-left font-black tabular-nums whitespace-nowrap ${walletSize(value)} ${colorClass}`}>
+        {value}
+      </span>
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#ffd964] to-[#d99a06] text-base leading-none font-black text-[#3a2703]" aria-hidden>
+        +
+      </span>
+    </button>
+  );
+  return (
+    <div className="gg-card-round mt-3 flex items-center px-3 py-2">
+      {side(
+        <Coins size={14} className="text-[#5c3d05]" aria-hidden />,
+        coinStr,
+        "text-[var(--gold)]",
+        { background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" },
+        `Saldo: ${fmt(coins)} moedas. Abrir a área de recarga.`,
+      )}
+      <span className="mx-2 h-6 w-px shrink-0 bg-[var(--border)]" aria-hidden />
+      {side(
+        <Gem size={14} className="text-[#082f49]" aria-hidden />,
+        gemStr,
+        "text-sky-300",
+        { background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" },
+        `Saldo: ${fmt(gems)} diamantes. Abrir a área de recarga.`,
+      )}
     </div>
   );
 }
 
-/** Cartão "Taco Usado" da foto: arte do taco equipado + "Ver Detalhes". */
+/** Cartão "Taco Usado" da foto: arte do taco equipado + "Ver Detalhes".
+ * Versão 2.56: o botão "Ver Detalhes" era absoluto sobre a arte e o
+ * cartão tinha 76px de área vazia porque a arte do taco do Gohan
+ * (modelo GLB) nunca carregava — a CSP bloqueava o decodificador
+ * Meshopt (WASM) e não havia arte de reserva (ver ItemPreview). Agora
+ * o botão fica na linha do título (em fluxo, nunca sobre a arte), a
+ * área de arte é compacta (64px) e o nome fica numa linha só. */
 function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => void }) {
   const cue = itemById(cueId);
   return (
-    <div className="gg-card-round relative mt-3 overflow-hidden px-4 py-3">
-      <p className="flex items-center gap-2 text-base font-black">
-        <span className="inline-block h-1.5 w-7 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden />
-        Taco Usado
-      </p>
-      <div className="relative mt-1 h-[76px]">
-        <ItemPreviewLazy item={cue} height={76} spin />
+    <div className="gg-card-round relative mt-3 overflow-hidden px-3.5 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex min-w-0 items-center gap-2 text-[15px] font-black whitespace-nowrap">
+          <span className="inline-block h-1.5 w-7 shrink-0 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden />
+          Taco Usado
+        </p>
         <button
           type="button"
-          className="absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-1 rounded-full border border-[var(--accent)] bg-black/65 px-3 py-1.5 text-sm font-black"
+          className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--accent)] bg-black/65 px-2.5 py-1 text-[13px] font-black whitespace-nowrap"
           onClick={onDetails}
           aria-label={`Ver detalhes do taco ${cue.name}`}
         >
-          Ver Detalhes <ChevronRight size={15} aria-hidden />
+          Ver Detalhes <ChevronRight size={14} aria-hidden />
         </button>
       </div>
-      <p className="mt-1 text-center text-sm font-black text-[var(--dim)]">{cue.name}</p>
+      <div className="mt-1.5 h-[72px]">
+        <ItemPreviewLazy item={cue} height={72} spin />
+      </div>
+      <p className="mt-1 text-center text-sm font-black whitespace-nowrap text-[var(--text)]">{cue.name}</p>
+      <p className="text-center text-[11px] font-bold tracking-wide uppercase" style={{ color: RARITY_COLORS[cue.rarity] }}>
+        {RARITY_LABELS[cue.rarity]}
+      </p>
     </div>
   );
 }
@@ -7066,7 +7155,13 @@ function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => voi
 type SeasonMedalLike = { season: string; seasonLabel: string; board: string; place: number };
 
 /** Cartão "Medalhas | Troféus" da foto: medalhas por colocação
- * (Campeão/Veterano/Expert) à esquerda, troféu + vitórias à direita. */
+ * (Campeão/Veterano/Expert) à esquerda, troféu + vitórias à direita.
+ * Versão 2.56: os rótulos se sobrepunham ("CampeãoVeteranoExpert")
+ * porque cada medalha tinha largura fixa de 64px dentro de uma metade
+ * de ~131px — 3 × 64px não cabia. Agora as medalhas dividem a metade
+ * em partes iguais (flex-1, sem largura fixa), o rótulo é nowrap em
+ * 10px, e a coluna das medalhas é mais larga que a dos troféus
+ * (1.2fr / 0.8fr). */
 function MedalsTrophiesCard({
   medals,
   wins,
@@ -7082,21 +7177,21 @@ function MedalsTrophiesCard({
     { place: 3, label: "Expert", color: "#d08a4e" },
   ] as const;
   return (
-    <div className="gg-card-round mt-3 grid grid-cols-2 divide-x divide-[var(--border)]">
-      <div className="p-4">
-        <p className="flex items-center gap-2 font-black">
-          <Medal size={18} className="text-[var(--gold)]" aria-hidden /> Medalhas
+    <div className="gg-card-round mt-3 grid grid-cols-[1.2fr_0.8fr] divide-x divide-[var(--border)]">
+      <div className="min-w-0 p-3.5">
+        <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
+          <Medal size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Medalhas
         </p>
-        <div className="mt-3 flex items-start justify-around">
+        <div className="mt-3 flex items-start">
           {MEDAL_META.map((meta) => {
             const earned = medals.find((m) => m.place === meta.place);
             return (
-              <div key={meta.place} className="flex w-16 flex-col items-center gap-1 text-center" style={{ opacity: earned ? 1 : 0.4 }}>
-                <Medal size={42} style={{ color: earned ? meta.color : "var(--dim)" }} fill={earned ? meta.color : "none"} aria-hidden />
-                <span className="text-xs leading-tight font-black">{meta.label}</span>
+              <div key={meta.place} className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center" style={{ opacity: earned ? 1 : 0.4 }}>
+                <Medal size={34} style={{ color: earned ? meta.color : "var(--dim)" }} fill={earned ? meta.color : "none"} aria-hidden />
+                <span className="text-[10px] leading-tight font-black whitespace-nowrap">{meta.label}</span>
                 {earned && (
-                  <span className="text-[10px] leading-tight font-bold text-[var(--dim)]">
-                    {earned.board === "nivel" ? "Nível" : "Vitórias"} • {earned.seasonLabel}
+                  <span className="text-[9px] leading-tight font-bold whitespace-nowrap text-[var(--dim)]">
+                    {earned.board === "nivel" ? "Nível" : "Vitórias"}
                   </span>
                 )}
               </div>
@@ -7104,19 +7199,23 @@ function MedalsTrophiesCard({
           })}
         </div>
       </div>
-      <div className="p-4">
-        <p className="flex items-center gap-2 font-black">
-          <Trophy size={18} className="text-[var(--gold)]" aria-hidden /> Troféus
+      <div className="min-w-0 p-3.5">
+        <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
+          <Trophy size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Troféus
         </p>
-        <div className="mt-3 flex items-center gap-3">
-          <Trophy size={54} className="shrink-0 text-[var(--gold)]" fill="#f5c542" aria-hidden />
-          <span>
+        <div className="mt-3 flex items-center gap-2">
+          <Trophy size={44} className="shrink-0 text-[var(--gold)]" fill="#f5c542" aria-hidden />
+          <span className="min-w-0">
             <span className="block text-3xl leading-none font-black tabular-nums">{fmt(wins)}</span>
-            <span className="mt-1 block text-xs font-bold text-[var(--dim)]">Vitórias</span>
+            <span className="mt-1 block text-[10px] font-black tracking-wide whitespace-nowrap text-[var(--dim)] uppercase">Vitórias</span>
           </span>
         </div>
         {onAchievements && (
-          <button type="button" className="gg-btn-ghost mt-3 px-2.5 py-1 text-[11px]" onClick={onAchievements}>
+          <button
+            type="button"
+            className="mt-3 flex items-center gap-0.5 rounded-full border border-[var(--accent)] bg-black/65 px-2.5 py-1 text-[12px] font-black whitespace-nowrap"
+            onClick={onAchievements}
+          >
             Ver conquistas
           </button>
         )}
@@ -7126,18 +7225,24 @@ function MedalsTrophiesCard({
 }
 
 /** Cartão "Estatísticas" da foto: 3 caixas — Vitórias, Derrotas,
- * Vitórias %. */
+ * Vitórias %. Versão 2.56: o "100%" quebrava em "100" / "%" (o % pode
+ * iniciar uma linha nova) e o rótulo "Vitórias %" também quebrava.
+ * Agora o valor tem fonte adaptativa por tamanho e nowrap, e o rótulo
+ * é nowrap em 11px — nada quebra dentro da caixa. */
 function StatsRow({ wins, losses, winRate }: { wins: number; losses: number; winRate: number }) {
-  const box = (icon: React.ReactNode, value: string, label: string) => (
-    <div className="rounded-[20px] border border-[var(--border)] bg-black/25 p-3 text-center">
-      <span className="flex justify-center">{icon}</span>
-      <span className="mt-1 block text-2xl leading-none font-black tabular-nums">{value}</span>
-      <span className="mt-1 block text-xs font-bold text-[var(--dim)]">{label}</span>
-    </div>
-  );
+  const box = (icon: React.ReactNode, value: string, label: string) => {
+    const size = value.length <= 2 ? "text-2xl" : value.length === 3 ? "text-[22px]" : "text-xl";
+    return (
+      <div className="rounded-[18px] border border-[var(--border)] bg-black/25 p-2.5 text-center">
+        <span className="flex justify-center">{icon}</span>
+        <span className={`mt-1 block leading-none font-black tabular-nums whitespace-nowrap ${size}`}>{value}</span>
+        <span className="mt-1 block text-[10px] font-black tracking-wide whitespace-nowrap text-[var(--dim)] uppercase">{label}</span>
+      </div>
+    );
+  };
   return (
-    <div className="gg-card-round mt-3 p-4">
-      <p className="flex items-center gap-2 font-black">
+    <div className="gg-card-round mt-3 p-3.5">
+      <p className="flex items-center gap-2 text-[15px] font-black">
         <span className="flex items-end gap-0.5" aria-hidden>
           <span className="w-1.5 rounded-sm bg-[var(--gold)]" style={{ height: 10 }} />
           <span className="w-1.5 rounded-sm bg-[var(--gold)]" style={{ height: 15 }} />
@@ -7146,9 +7251,9 @@ function StatsRow({ wins, losses, winRate }: { wins: number; losses: number; win
         Estatísticas
       </p>
       <div className="mt-3 grid grid-cols-3 gap-2">
-        {box(<Swords size={22} className="text-[var(--gold)]" aria-hidden />, fmt(wins), "Vitórias")}
-        {box(<X size={22} className="text-red-400" aria-hidden />, fmt(losses), "Derrotas")}
-        {box(<Trophy size={22} className="text-[var(--gold)]" aria-hidden />, `${winRate}%`, "Vitórias %")}
+        {box(<Swords size={20} className="text-[var(--gold)]" aria-hidden />, fmt(wins), "Vitórias")}
+        {box(<X size={20} className="text-red-400" aria-hidden />, fmt(losses), "Derrotas")}
+        {box(<Trophy size={20} className="text-[var(--gold)]" aria-hidden />, `${winRate}%`, "Vitórias %")}
       </div>
     </div>
   );
@@ -7172,11 +7277,9 @@ function RareCueShowcase({
     .sort((a, b) => RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity] || b.price - a.price);
   return (
     <>
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Sparkles size={17} className="text-[var(--gold)]" /> Coleção de tacos
-      </h3>
+      <ProfileSectionTitle icon={<Sparkles size={16} aria-hidden />}>Coleção de tacos</ProfileSectionTitle>
       {rareCues.length === 0 ? (
-        <div className="gg-card-round p-4 text-center">
+        <div className="gg-card-round p-3.5 text-center">
           <p className="text-sm font-bold text-[var(--dim)]">Nenhum taco raro ainda — os lendários te esperam na loja.</p>
           <button type="button" className="gg-btn-gold mt-2 px-3 py-1.5 text-sm" onClick={onShop}>
             Ver tacos na loja
@@ -7210,10 +7313,14 @@ function RareCueShowcase({
                     Equipado
                   </span>
                 )}
-                <span className="block h-[84px] overflow-hidden rounded-lg">
-                  <ItemPreviewLazy item={item} height={84} spin />
+                <span className="block h-[76px] overflow-hidden rounded-lg">
+                  <ItemPreviewLazy item={item} height={76} spin />
                 </span>
-                <span className="mt-1 block truncate text-[11px] leading-tight font-black">{item.name.replace("Taco ", "")}</span>
+                {/* Versão 2.56: o nome era truncado ("Dragon d...") — agora
+                    quebra em até 2 linhas curtas e aparece inteiro. */}
+                <span className="mt-1 block min-h-[26px] text-[11px] leading-tight font-black [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden">
+                  {item.name.replace("Taco ", "")}
+                </span>
                 <span className="block text-[10px] font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
                   {RARITY_LABELS[item.rarity]}
                 </span>
@@ -7370,10 +7477,8 @@ function PlayerCardModal({
                 go("shop");
               }}
             />
-            <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-              <Trophy size={17} className="text-[var(--gold)]" /> Troféus
-            </h3>
-            <div className="gg-card-round p-4">
+            <ProfileSectionTitle icon={<Trophy size={16} aria-hidden />}>Troféus</ProfileSectionTitle>
+            <div className="gg-card-round p-3.5">
               <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
                 Troféus — {data.achievements.length} de {ACHIEVEMENTS.length} conquistas
               </p>
@@ -7496,59 +7601,41 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             isOwn: true,
           }}
           onEditName={startRename}
-        />
-      </div>
-      <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
-        <input
-          ref={galleryRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          aria-label="Enviar foto da galeria"
-          onChange={(e) => {
-            onPickPhoto(e.target.files?.[0]);
-            e.target.value = "";
+          photoActions={{
+            busy: photoBusy,
+            hasPhoto: !!profile.photoUrl,
+            removing: removePhoto.isPending,
+            onGallery: () => galleryRef.current?.click(),
+            onCamera: () => cameraRef.current?.click(),
+            onRemove: () => removePhoto.mutate(),
           }}
         />
-        <input
-          ref={cameraRef}
-          type="file"
-          accept="image/*"
-          capture="user"
-          className="hidden"
-          aria-label="Tirar foto com a câmera"
-          onChange={(e) => {
-            onPickPhoto(e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
-        <button
-          type="button"
-          className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
-          disabled={photoBusy}
-          onClick={() => galleryRef.current?.click()}
-        >
-          <ImagePlus size={14} /> {photoBusy ? "Enviando…" : profile.photoUrl ? "Trocar foto" : "Enviar foto"}
-        </button>
-        <button
-          type="button"
-          className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
-          disabled={photoBusy}
-          onClick={() => cameraRef.current?.click()}
-        >
-          <Camera size={14} /> Tirar foto
-        </button>
-        {profile.photoUrl && (
-          <button
-            type="button"
-            className="gg-btn-ghost flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-red-300"
-            disabled={removePhoto.isPending}
-            onClick={() => removePhoto.mutate()}
-          >
-            <Trash2 size={14} /> Remover
-          </button>
-        )}
       </div>
+      {/* inputs ocultos da foto — os botões agora ficam DENTRO do cartão
+          do jogador (v2.58); só os inputs continuam aqui fora */}
+      <input
+        ref={galleryRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        aria-label="Enviar foto da galeria"
+        onChange={(e) => {
+          onPickPhoto(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={cameraRef}
+        type="file"
+        accept="image/*"
+        capture="user"
+        className="hidden"
+        aria-label="Tirar foto com a câmera"
+        onChange={(e) => {
+          onPickPhoto(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
       {photoError && <p className="mt-2 text-center text-sm font-semibold text-red-400">{photoError}</p>}
 
       <WalletBar coins={profile.coins} gems={profile.gems} onRecharge={() => go("recarga")} />
@@ -7558,10 +7645,10 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       <RareCueShowcase ownedItems={state.ownedItems} equippedCue={profile.equippedCue} onShop={() => go("shop")} />
 
       {/* personalization: name + preset avatar (Versão 2.23) */}
-      <h3 id="personalizacao" className="mt-6 mb-2 flex scroll-mt-4 items-center gap-2 font-black">
-        <Sparkles size={17} className="text-[var(--gold)]" /> Personalização
-      </h3>
-      <div className="gg-panel p-4">
+      <ProfileSectionTitle id="personalizacao" icon={<Sparkles size={16} aria-hidden />}>
+        Personalização
+      </ProfileSectionTitle>
+      <div className="gg-card-round p-3.5">
         <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Nome de jogador</p>
         {editingName ? (
           <div className="mt-1.5">
@@ -7658,10 +7745,8 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
           items he earned (the Super Saiyajin medal has a real place
           to live now), temporary prize items with their expiry, and
           the achievement trophies */}
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Trophy size={17} className="text-[var(--gold)]" /> Medalhas e Troféus
-      </h3>
-      <div className="gg-panel p-4">
+      <ProfileSectionTitle icon={<Trophy size={16} aria-hidden />}>Medalhas e Troféus</ProfileSectionTitle>
+      <div className="gg-card-round p-3.5">
         <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Medalhas do Rank Global</p>
         {state.medals.length === 0 ? (
           <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">Sem medalhas — top 3 do Rank Global no fim do mês.</p>
@@ -7737,10 +7822,8 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         <AchievementsGrid achievements={state.achievements} />
       </div>
 
-      <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Swords size={17} className="text-[var(--gold)]" /> Histórico de partidas
-      </h3>
-      <div className="gg-panel divide-y divide-[var(--border)]">
+      <ProfileSectionTitle icon={<Swords size={16} aria-hidden />}>Histórico de partidas</ProfileSectionTitle>
+      <div className="gg-card-round divide-y divide-[var(--border)] overflow-hidden">
         {state.matchHistory.length === 0 && (
           <p className="px-4 py-3 text-sm font-semibold text-[var(--dim)]">
             Nenhuma partida registrada ainda. Jogue uma partida de 8 Ball ou 9 Ball e ela aparece aqui.
