@@ -506,89 +506,111 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     const group = new THREE.Group();
     if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
       const { shaft, wrap, tip } = item.cueColors;
+      const cueColors = item.cueColors;
       // sem disco de halo atrás do taco: o círculo roxo aparecia no
       // preview 3D (sempre visível nas skins estáticas, piscando nos
       // tacos que giram) e sumia nos cards de arte estática — com o
       // mesmo fundo em gradiente em todos os cards, o halo só quebrava
       // o padrão da moldura
+      // Procedural cue from the item's own colours (shaft/butt/tip +
+      // gold ring + 3D silhouette), the same build the non-model cues
+      // use — the SAME painted surface the match cue wears (cueArt.ts),
+      // so the shop preview and the in-match cue are the same object
+      // (Versão 2.26).
+      const buildProceduralCue = (): THREE.Group => {
+        const g = new THREE.Group();
+        // the SAME painted surface the match cue wears (cueArt.ts), so the
+        // shop preview and the in-match cue are the same object — engraved
+        // gold, flames, circuits, facets and all (Versão 2.26)
+        const shaftSurf = item.cueDesign ? cueSurface(item.cueDesign, "shaft", cueColors, item.cueGlow) : null;
+        const buttSurf = item.cueDesign ? cueSurface(item.cueDesign, "butt", cueColors, item.cueGlow) : null;
+        const shaftMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.062, 0.09, 2.5, 16),
+          new THREE.MeshPhysicalMaterial({
+            color: shaftSurf ? 0xffffff : shaft,
+            map: shaftSurf?.map,
+            emissiveMap: shaftSurf?.emissiveMap ?? undefined,
+            emissive: new THREE.Color(shaftSurf ? shaftSurf.emissiveColor : (item.cueGlow ?? shaft)),
+            emissiveIntensity: shaftSurf ? shaftSurf.finish.emissiveIntensity : item.cueGlow ? 0.45 : 0.08,
+            metalness: shaftSurf ? shaftSurf.finish.metalness : 0,
+            transparent: shaftSurf ? (shaftSurf.finish.transparent ?? false) : false,
+            opacity: shaftSurf ? (shaftSurf.finish.opacity ?? 1) : 1,
+            roughness: shaftSurf ? shaftSurf.finish.roughness : 0.3,
+            clearcoat: 0.7,
+          }),
+        );
+        shaftMesh.position.y = 0.55;
+        const buttMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.09, 0.12, 1.5, 16),
+          new THREE.MeshPhysicalMaterial({
+            color: buttSurf ? 0xffffff : wrap,
+            map: buttSurf?.map,
+            emissiveMap: buttSurf?.emissiveMap ?? undefined,
+            emissive: new THREE.Color(buttSurf ? buttSurf.emissiveColor : (item.cueGlow ?? wrap)),
+            emissiveIntensity: buttSurf ? buttSurf.finish.emissiveIntensity * 0.85 : item.cueGlow ? 0.3 : 0.06,
+            metalness: buttSurf ? buttSurf.finish.metalness : 0,
+            transparent: buttSurf ? (buttSurf.finish.transparent ?? false) : false,
+            opacity: buttSurf ? (buttSurf.finish.opacity ?? 1) : 1,
+            roughness: buttSurf ? buttSurf.finish.roughness : 0.45,
+            clearcoat: 0.4,
+          }),
+        );
+        buttMesh.position.y = -1.45;
+        const tipMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.062, 0.062, 0.07, 12),
+          new THREE.MeshStandardMaterial({ color: tip, roughness: 0.7 }),
+        );
+        tipMesh.position.y = 1.83;
+        const ring = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.093, 0.093, 0.08, 16),
+          new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.25, metalness: 1 }),
+        );
+        ring.position.y = -0.72;
+        g.add(shaftMesh, buttMesh, tipMesh, ring);
+        if (item.cueShape && item.cueShape !== "skullbat" && item.cueShape !== "gohanstaff") {
+          // skins with a 3D silhouette get it in the preview too, rebuilt
+          // in the match cue's local frame (tip at the origin, butt
+          // toward -z) and mapped onto this vertical cue: rotated so -z
+          // points down and scaled by the length ratio between the builds
+          const holder = new THREE.Group();
+          holder.add(buildPreviewShape(item.cueShape, item.cueGlow));
+          holder.rotation.x = -Math.PI / 2;
+          holder.scale.setScalar(2.36);
+          holder.position.y = 1.83;
+          g.add(holder);
+        }
+        return g;
+      };
       if (item.cueShape === "skullbat" || item.cueShape === "gohanstaff") {
-        // Model cues (Versão 2.29/2.30): no procedural stand-in — the
-        // preview shows the owner's REAL 3D model, the same skull
-        // baseball bat / Gohan staff that enters the match, standing
-        // upright with the emblem facing the camera. Static, like
-        // every skin: skins never spin (the shop cards show his flat
-        // image; this 3D still is only the fallback preview and the
-        // Admin's). The staff is longer than the bat, so it scales
-        // down to the same span.
+        // Model cues (Versão 2.29/2.30): the preview shows the owner's
+        // REAL 3D model, the same skull baseball bat / Gohan staff that
+        // enters the match, standing upright with the emblem facing the
+        // camera. Static, like every skin: skins never spin (the shop
+        // cards show his flat image; this 3D still is only the fallback
+        // preview and the Admin's). The staff is longer than the bat,
+        // so it scales down to the same span.
+        // Versão 2.56: the procedural cue below is the IMMEDIATE
+        // stand-in — before, the holder started empty and the canvas
+        // stayed blank until (or unless) the GLB arrived, which is the
+        // empty "Taco Usado" the owner screenshotted. The GLB load
+        // could never even start: the CSP blocked the Meshopt WASM
+        // decoder (fixed in client/index.html with 'wasm-unsafe-eval').
+        // When the model arrives it replaces the stand-in; if it fails,
+        // the stand-in stays — the preview is never blank.
+        const fallback = buildProceduralCue();
+        group.add(fallback);
         const holder = new THREE.Group();
         holder.rotation.x = Math.PI / 2; // butt up, emblem toward the camera
         holder.scale.setScalar(item.cueShape === "skullbat" ? 1.8 : 1.46);
         holder.position.y = -1.95;
         group.add(holder);
         void loadModel(item.cueShape).then((root) => {
-          if (!disposed && root) holder.add(root);
+          if (disposed || !root) return;
+          group.remove(fallback);
+          holder.add(root);
         });
       } else {
-      // the SAME painted surface the match cue wears (cueArt.ts), so the
-      // shop preview and the in-match cue are the same object — engraved
-      // gold, flames, circuits, facets and all (Versão 2.26)
-      const shaftSurf = item.cueDesign ? cueSurface(item.cueDesign, "shaft", item.cueColors, item.cueGlow) : null;
-      const buttSurf = item.cueDesign ? cueSurface(item.cueDesign, "butt", item.cueColors, item.cueGlow) : null;
-      const shaftMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.062, 0.09, 2.5, 16),
-        new THREE.MeshPhysicalMaterial({
-          color: shaftSurf ? 0xffffff : shaft,
-          map: shaftSurf?.map,
-          emissiveMap: shaftSurf?.emissiveMap ?? undefined,
-          emissive: new THREE.Color(shaftSurf ? shaftSurf.emissiveColor : (item.cueGlow ?? shaft)),
-          emissiveIntensity: shaftSurf ? shaftSurf.finish.emissiveIntensity : item.cueGlow ? 0.45 : 0.08,
-          metalness: shaftSurf ? shaftSurf.finish.metalness : 0,
-          transparent: shaftSurf ? (shaftSurf.finish.transparent ?? false) : false,
-          opacity: shaftSurf ? (shaftSurf.finish.opacity ?? 1) : 1,
-          roughness: shaftSurf ? shaftSurf.finish.roughness : 0.3,
-          clearcoat: 0.7,
-        }),
-      );
-      shaftMesh.position.y = 0.55;
-      const buttMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.09, 0.12, 1.5, 16),
-        new THREE.MeshPhysicalMaterial({
-          color: buttSurf ? 0xffffff : wrap,
-          map: buttSurf?.map,
-          emissiveMap: buttSurf?.emissiveMap ?? undefined,
-          emissive: new THREE.Color(buttSurf ? buttSurf.emissiveColor : (item.cueGlow ?? wrap)),
-          emissiveIntensity: buttSurf ? buttSurf.finish.emissiveIntensity * 0.85 : item.cueGlow ? 0.3 : 0.06,
-          metalness: buttSurf ? buttSurf.finish.metalness : 0,
-          transparent: buttSurf ? (buttSurf.finish.transparent ?? false) : false,
-          opacity: buttSurf ? (buttSurf.finish.opacity ?? 1) : 1,
-          roughness: buttSurf ? buttSurf.finish.roughness : 0.45,
-          clearcoat: 0.4,
-        }),
-      );
-      buttMesh.position.y = -1.45;
-      const tipMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.062, 0.062, 0.07, 12),
-        new THREE.MeshStandardMaterial({ color: tip, roughness: 0.7 }),
-      );
-      tipMesh.position.y = 1.83;
-      const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.093, 0.093, 0.08, 16),
-        new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.25, metalness: 1 }),
-      );
-      ring.position.y = -0.72;
-      group.add(shaftMesh, buttMesh, tipMesh, ring);
-      if (item.cueShape) {
-        // skins with a 3D silhouette get it in the preview too, rebuilt
-        // in the match cue's local frame (tip at the origin, butt
-        // toward -z) and mapped onto this vertical cue: rotated so -z
-        // points down and scaled by the length ratio between the builds
-        const holder = new THREE.Group();
-        holder.add(buildPreviewShape(item.cueShape, item.cueGlow));
-        holder.rotation.x = -Math.PI / 2;
-        holder.scale.setScalar(2.36);
-        holder.position.y = 1.83;
-        group.add(holder);
-      }
+        group.add(buildProceduralCue());
       }
       // the full cue is ~3.9 units tall; scale + camera distance are tuned
       // so the whole stick fills the card's preview instead of reading as

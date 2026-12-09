@@ -17,7 +17,12 @@
            catálogo é local, mas imagens remotas https não executam
            script — o risco residual é só tracking.
          Sem 'unsafe-inline' em script-src: o bundle é um arquivo
-         próprio e não há JS inline. style-src mantém 'unsafe-inline'
+         próprio e não há JS inline. 'wasm-unsafe-eval' (v2.56) permite
+         SÓ a compilação de WebAssembly — sem ele o decodificador
+         Meshopt (WASM) dos modelos GLB do dono (bastão do Gohan, taco
+         Venom) era bloqueado e o preview 3D desses tacos ficava em
+         branco em todo lugar (loja, perfil, partida). Não libera
+         eval() de JS.
          porque o React aplica estilos via CSSOM e bibliotecas de UI
          podem injetar <style> em runtime — bloquear isso quebraria a
          tela sem ganho real (CSS não executa JS).
@@ -26,7 +31,7 @@
          e plano de rotação antes). -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' https://gg-bilhar.onrender.com https://pljpphsisfjequmhtxzx.supabase.co; script-src 'self' https://gg-bilhar.onrender.com; style-src 'self' 'unsafe-inline' https://gg-bilhar.onrender.com; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https://gg-bilhar.onrender.com https://pljpphsisfjequmhtxzx.supabase.co; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+      content="default-src 'self' https://gg-bilhar.onrender.com https://pljpphsisfjequmhtxzx.supabase.co; script-src 'self' 'wasm-unsafe-eval' https://gg-bilhar.onrender.com; style-src 'self' 'unsafe-inline' https://gg-bilhar.onrender.com; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' https://gg-bilhar.onrender.com https://pljpphsisfjequmhtxzx.supabase.co; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
     />
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
          lives outside the space's routes and fails auth. -->
