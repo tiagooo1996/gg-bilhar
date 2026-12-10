@@ -7,11 +7,14 @@ import {
   Crown,
   Fish,
   Flame,
+  Medal,
   PawPrint,
   Rocket,
+  Shield,
   Skull,
   Sparkles,
   Squirrel,
+  Trophy,
   type LucideIcon,
 } from "lucide-react";
 
@@ -194,10 +197,23 @@ export const ELEMENTAL_SHAPES: CueShape[] = [
 export interface ShopItem {
   id: string;
   name: string;
-  category: "tacos" | "mesas" | "avatares" | "efeitos" | "molduras" | "peles" | "bolas";
+  category: "tacos" | "mesas" | "avatares" | "efeitos" | "molduras" | "peles" | "bolas" | "fotos";
   rarity: Rarity;
   price: number;
   blurb: string;
+  // Fotos do jogo (Versão 2.59): travadas — não estão à venda (sem
+  // preço, sem botão de comprar) e escolher uma como foto de perfil
+  // é grátis. O servidor é a autoridade: buyItem recusa e equipItem
+  // permite equipar sem possuir. Um override do Admin nunca destrava
+  // (ver applyCatalogSync e resolveItemDef no servidor).
+  locked?: boolean;
+  // Fotos com requisito (Versão 2.60): o desbloqueio é decidido no
+  // servidor, nunca no cliente — o cliente só mostra o requisito.
+  // unlockOnlineWins: vitórias ONLINE para liberar (vitória contra a
+  // IA não conta); staffOnly: só moderador/staff; ownerOnly: só o dono.
+  unlockOnlineWins?: number;
+  staffOnly?: boolean;
+  ownerOnly?: boolean;
   // cues and cue skins only: stat block + active ability
   stats?: CueStats;
   ability?: CueAbility;
@@ -308,6 +324,24 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "avatar-robot", name: "Avatar Robô", category: "avatares", rarity: "epico", price: 900, blurb: "Calcula cada ângulo em milissegundos.", avatarKey: "robot" },
   { id: "avatar-queen", name: "Avatar Rainha", category: "avatares", rarity: "epico", price: 1200, blurb: "A mesa é o reino dela.", avatarKey: "queen" },
   { id: "avatar-skull", name: "Avatar Caveira", category: "avatares", rarity: "lendario", price: 3500, blurb: "Os adversários tremem antes da saída.", avatarKey: "skull" },
+  // Fotos do pódio do campeonato (Versão 2.59): as 3 imagens do pódio
+  // geradas para o dono. Categoria própria "fotos" (aba Fotos na
+  // loja), travadas — não estão à venda, escolher como foto de perfil
+  // é grátis. O avatarKey é o próprio id do item: equipItem grava o
+  // id como avatar do perfil e o AvatarBadge rende a imagem (ver
+  // AVATAR_IMAGES em itemImages.ts).
+  { id: "foto-campeao-gg", name: "Foto Campeão do GG", category: "fotos", rarity: "lendario", price: 0, blurb: "Foto de perfil do campeão do GG Bilhar — prêmio do campeonato.", avatarKey: "foto-campeao-gg", locked: true },
+  { id: "foto-vice-campeao-gg", name: "Foto Vice-Campeão do GG", category: "fotos", rarity: "epico", price: 0, blurb: "Foto de perfil do vice-campeão do GG Bilhar — prêmio do campeonato.", avatarKey: "foto-vice-campeao-gg", locked: true },
+  { id: "foto-3-lugar-gg", name: "Foto 3º Lugar do GG", category: "fotos", rarity: "raro", price: 0, blurb: "Foto de perfil do 3º lugar do GG Bilhar — prêmio do campeonato.", avatarKey: "foto-3-lugar-gg", locked: true },
+  // Fotos de vitórias e exclusivas (Versão 2.60): mesmo lugar e tamanho
+  // das do pódio, travadas para compra. O desbloqueio é do servidor:
+  // vitórias ONLINE (IA não conta), moderador/staff e dono. O cliente
+  // só exibe o requisito; equipar sem cumprir é recusado no servidor.
+  { id: "foto-veterano-gg", name: "Foto Veterano do GG", category: "fotos", rarity: "epico", price: 0, blurb: "Foto de perfil de 100 vitórias online — conquista de veterano do GG Bilhar.", avatarKey: "foto-veterano-gg", locked: true, unlockOnlineWins: 100 },
+  { id: "foto-mestre-gg", name: "Foto Mestre do GG", category: "fotos", rarity: "lendario", price: 0, blurb: "Foto de perfil de 500 vitórias online — conquista de mestre do GG Bilhar.", avatarKey: "foto-mestre-gg", locked: true, unlockOnlineWins: 500 },
+  { id: "foto-lenda-gg", name: "Foto Lenda do GG", category: "fotos", rarity: "lendario", price: 0, blurb: "Foto de perfil de 10.000 vitórias online — conquista de lenda do GG Bilhar.", avatarKey: "foto-lenda-gg", locked: true, unlockOnlineWins: 10000 },
+  { id: "foto-moderador-gg", name: "Foto Moderador do GG", category: "fotos", rarity: "lendario", price: 0, blurb: "Foto de perfil exclusiva para moderadores do GG Bilhar.", avatarKey: "foto-moderador-gg", locked: true, staffOnly: true },
+  { id: "foto-dono-gg", name: "Foto Dono do GG", category: "fotos", rarity: "lendario", price: 0, blurb: "Foto de perfil exclusiva do dono do GG Bilhar.", avatarKey: "foto-dono-gg", locked: true, ownerOnly: true },
   // efeitos de tacada
   { id: "fx-none", name: "Sem Efeito", category: "efeitos", rarity: "comum", price: 0, blurb: "Tacada limpa, sem rastro.", fxColor: "" },
   { id: "fx-fire", name: "Rastro de Fogo", category: "efeitos", rarity: "raro", price: 1100, blurb: "A bola branca deixa um rastro em chamas.", fxColor: "#ff7a1a" },
@@ -525,7 +559,9 @@ export function applyCatalogSync(
     if (!removed.has(item.id)) byId.set(item.id, item);
   }
   for (const item of overrides) {
-    if (!removed.has(item.id)) byId.set(item.id, item);
+    // Fotos travadas (Versão 2.59): um override do Admin nunca destrava
+    // uma foto do jogo — o locked do item embutido sobrevive à edição.
+    if (!removed.has(item.id)) byId.set(item.id, { ...item, locked: byId.get(item.id)?.locked ?? item.locked });
   }
   for (const item of customItems) {
     if (!removed.has(item.id)) byId.set(item.id, item);
@@ -563,6 +599,18 @@ export const AVATARS: AvatarDef[] = [
   // profile picture — AvatarBadge renders its real image (AVATAR_IMAGES
   // in itemImages.ts) instead of the fallback icon below
   { key: "dragon-sphere", label: "Esfera do Dragão", icon: Sparkles, bg: "linear-gradient(135deg,#b45309,#f97316)" },
+  // Fotos do pódio do campeonato (Versão 2.59): o AvatarBadge rende a
+  // imagem real (AVATAR_IMAGES) — ícone e fundo aqui são só o fallback
+  // caso a imagem falhe, e o label alimenta o alt da imagem.
+  { key: "foto-campeao-gg", label: "Campeão do GG", icon: Trophy, bg: "linear-gradient(135deg,#713f12,#f5c542)" },
+  { key: "foto-vice-campeao-gg", label: "Vice-Campeão do GG", icon: Medal, bg: "linear-gradient(135deg,#334155,#c0c6d4)" },
+  { key: "foto-3-lugar-gg", label: "3º Lugar do GG", icon: Medal, bg: "linear-gradient(135deg,#7c2d12,#d08a4e)" },
+  // Fotos de vitórias e exclusivas (Versão 2.60): fallback do AvatarBadge.
+  { key: "foto-veterano-gg", label: "Veterano do GG", icon: Trophy, bg: "linear-gradient(135deg,#1e3a8a,#3b82f6)" },
+  { key: "foto-mestre-gg", label: "Mestre do GG", icon: Medal, bg: "linear-gradient(135deg,#14532d,#22c55e)" },
+  { key: "foto-lenda-gg", label: "Lenda do GG", icon: Crown, bg: "linear-gradient(135deg,#7f1d1d,#ef4444)" },
+  { key: "foto-moderador-gg", label: "Moderador do GG", icon: Shield, bg: "linear-gradient(135deg,#1e3a8a,#1e40af)" },
+  { key: "foto-dono-gg", label: "Dono do GG", icon: Crown, bg: "linear-gradient(135deg,#713f12,#f5c542)" },
 ];
 
 export function avatarByKey(key: string): AvatarDef {

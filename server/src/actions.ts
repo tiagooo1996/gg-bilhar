@@ -58,6 +58,16 @@ type PriceDef = {
   eventOnly?: boolean;
   rewardOnly?: boolean;
   passOnly?: boolean;
+  // Fotos do jogo (Versão 2.59): travadas — não estão à venda (buyItem
+  // recusa) e equipar é grátis, sem precisar possuir (equipItem deixa
+  // passar sem ownership). Um override do Admin nunca destrava.
+  locked?: boolean;
+  // Fotos com requisito (Versão 2.60): o desbloqueio é decidido no
+  // servidor — unlockOnlineWins: vitórias ONLINE (IA não conta);
+  // staffOnly: só moderador/staff; ownerOnly: só o dono.
+  unlockOnlineWins?: number;
+  staffOnly?: boolean;
+  ownerOnly?: boolean;
 };
 
 const ITEM_PRICES: Record<string, PriceDef> = {
@@ -141,6 +151,22 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "avatar-dragon-sphere": { price: 0, slot: "avatar", passOnly: true },
   "frame-dragon": { price: 0, slot: "frame", passOnly: true },
   "medal-dragon": { price: 0, slot: "frame", passOnly: true },
+  // Fotos do pódio do campeonato (Versão 2.59): as 3 imagens do pódio
+  // na loja, na parte de Fotos. Travadas — não estão à venda (buyItem
+  // recusa) e escolher uma como foto de perfil é grátis (equipItem
+  // deixa passar sem ownership). O avatar gravado é o próprio id.
+  "foto-campeao-gg": { price: 0, slot: "avatar", locked: true },
+  "foto-vice-campeao-gg": { price: 0, slot: "avatar", locked: true },
+  "foto-3-lugar-gg": { price: 0, slot: "avatar", locked: true },
+  // Fotos de vitórias e exclusivas (Versão 2.60): travadas para compra
+  // como as do pódio, mas com requisito de desbloqueio — o servidor é
+  // a autoridade (ver photoUnlockStatus): vitórias ONLINE (vitória
+  // contra a IA não conta), moderador/staff e dono.
+  "foto-veterano-gg": { price: 0, slot: "avatar", locked: true, unlockOnlineWins: 100 },
+  "foto-mestre-gg": { price: 0, slot: "avatar", locked: true, unlockOnlineWins: 500 },
+  "foto-lenda-gg": { price: 0, slot: "avatar", locked: true, unlockOnlineWins: 10000 },
+  "foto-moderador-gg": { price: 0, slot: "avatar", locked: true, staffOnly: true },
+  "foto-dono-gg": { price: 0, slot: "avatar", locked: true, ownerOnly: true },
 };
 
 // ------------------------------------------------------------- recarga -----
@@ -1238,7 +1264,7 @@ const shopItemSchema = z.object({
     .max(60)
     .regex(/^[a-z0-9-]+$/, "Use apenas letras minúsculas, números e hífens no id."),
   name: z.string().trim().min(1).max(60),
-  category: z.enum(["tacos", "mesas", "avatares", "efeitos", "molduras", "peles", "bolas"]),
+  category: z.enum(["tacos", "mesas", "avatares", "efeitos", "molduras", "peles", "bolas", "fotos"]),
   rarity: z.enum(["comum", "raro", "epico", "lendario"]),
   price: z.number().int().min(0).max(1000000),
   blurb: z.string().max(400),
@@ -1296,6 +1322,7 @@ const CATEGORY_SLOT: Record<ShopItemData["category"], PriceDef["slot"]> = {
   efeitos: "effect",
   molduras: "frame",
   bolas: "balls",
+  fotos: "avatar",
 };
 
 // The price/slot definition the shop actually uses for an item: the admin's
@@ -1319,6 +1346,15 @@ async function resolveItemDef(ctx: Ctx, itemId: string): Promise<PriceDef | null
       eventOnly: item.eventOnly,
       rewardOnly: item.rewardOnly,
       passOnly: item.passOnly,
+      // Fotos travadas (Versão 2.59): um override do Admin nunca
+      // destrava uma foto do jogo — o locked embutido sobrevive.
+      locked: ITEM_PRICES[itemId]?.locked,
+      // Fotos com requisito (Versão 2.60): o requisito embutido também
+      // sobrevive ao override — o Admin não consegue liberar uma foto
+      // de vitória/moderador/dono editando o item.
+      unlockOnlineWins: ITEM_PRICES[itemId]?.unlockOnlineWins,
+      staffOnly: ITEM_PRICES[itemId]?.staffOnly,
+      ownerOnly: ITEM_PRICES[itemId]?.ownerOnly,
     };
   }
   return ITEM_PRICES[itemId] ?? null;
@@ -1846,6 +1882,52 @@ async function isOwnerProfile(ctx: Ctx, profileId: number): Promise<boolean> {
     .orderBy(schema.profiles.id)
     .limit(1);
   return first[0]?.id === profileId;
+}
+
+// Fotos com requisito (Versão 2.60): o servidor é a autoridade do
+// desbloqueio — o cliente só mostra o requisito. Não existe papel de
+// moderador/staff no código (o "Staff" dos torneios é só o dono
+// liberando evento), então moderador/staff E dono usam o mesmo
+// critério: isOwnerProfile (ADMIN_EMAIL ou primeiro perfil). Se um
+// dia existir um papel de moderador, basta trocar isStaffProfile.
+//
+// Vitórias ONLINE: conta só linhas do histórico com won=1 e
+// origin='online' — vitória contra a IA ('ia') ou local NÃO conta.
+async function countOnlineWins(ctx: Ctx, profileId: number): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(schema.matchHistory)
+    .where(
+      and(
+        eq(schema.matchHistory.profileId, profileId),
+        eq(schema.matchHistory.won, 1),
+        eq(schema.matchHistory.origin, "online"),
+      ),
+    );
+  return Number(rows[0]?.n ?? 0);
+}
+
+async function photoUnlockStatus(
+  ctx: Ctx,
+  profileId: number,
+  def: PriceDef,
+): Promise<{ unlocked: boolean; requirement: string }> {
+  if (def.ownerOnly) {
+    const ok = await isOwnerProfile(ctx, profileId);
+    return ok ? { unlocked: true, requirement: "" } : { unlocked: false, requirement: "Exclusiva do dono" };
+  }
+  if (def.staffOnly) {
+    const ok = await isOwnerProfile(ctx, profileId);
+    return ok ? { unlocked: true, requirement: "" } : { unlocked: false, requirement: "Exclusiva para moderadores" };
+  }
+  if (def.unlockOnlineWins) {
+    const wins = await countOnlineWins(ctx, profileId);
+    return wins >= def.unlockOnlineWins
+      ? { unlocked: true, requirement: "" }
+      : { unlocked: false, requirement: `${wins} / ${def.unlockOnlineWins} vitórias online` };
+  }
+  return { unlocked: true, requirement: "" };
 }
 
 // Sessões de login (Versão 2.46, GG AntiXit V2): o id do perfil sozinho
@@ -2487,6 +2569,11 @@ const stateResponse = z.object({
   ),
   /** Likes recebidos no perfil (Versão 2.55) — popularidade. */
   likeCount: z.number(),
+  /** Vitórias online e fotos desbloqueadas (Versão 2.60): o cliente
+   * usa onlineWins para mostrar o progresso e unlockedPhotos para
+   * saber quais fotos o perfil já pode equipar. */
+  onlineWins: z.number(),
+  unlockedPhotos: z.array(z.string()),
 });
 
 async function buildState(ctx: Ctx, profileId: number) {
@@ -2534,6 +2621,16 @@ async function buildState(ctx: Ctx, profileId: number) {
     .from(schema.likes)
     .where(eq(schema.likes.likedProfileId, profileId));
   const likeCount = Number(likeRows[0]?.n ?? 0);
+  // Fotos com requisito (Versão 2.60): vitórias online do histórico e
+  // as fotos que este perfil já pode equipar — o cliente só exibe;
+  // o desbloqueio de verdade é decidido em photoUnlockStatus.
+  const onlineWins = await countOnlineWins(ctx, profileId);
+  const unlockedPhotos: string[] = [];
+  for (const [id, def] of Object.entries(ITEM_PRICES)) {
+    if (!def.locked || def.slot !== "avatar") continue;
+    const st = await photoUnlockStatus(ctx, profileId, def);
+    if (st.unlocked) unlockedPhotos.push(id);
+  }
   const missions = [];
   for (const [missionId, def] of Object.entries(MISSION_DEFS)) {
     const period = periodFor(missionId);
@@ -2596,6 +2693,8 @@ async function buildState(ctx: Ctx, profileId: number) {
       createdAt: r.createdAt.toISOString(),
     })),
     likeCount,
+    onlineWins,
+    unlockedPhotos,
   };
 }
 
@@ -4311,7 +4410,7 @@ export const Actions = {
 
   setProfilePhoto: defineAction({
     description:
-      "Saves the player's own uploaded profile photo (gallery image or camera shot, already center-cropped and resized by the client) as a blob on the profile, so it shows in the profile, the lobby and the match plates.",
+      "DESATIVADO na Versão 2.59: o envio de foto própria foi retirado do perfil — a foto de perfil agora é só uma foto do jogo (loja, parte de Fotos). A ação continua existindo para devolver um erro claro a clientes antigos, em vez de 'ação desconhecida'. Fotos já enviadas antes continuam aparecendo normalmente; nada é apagado.",
     request: z.object({
       profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(),
@@ -4320,21 +4419,9 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), photoUrl: z.string() }),
     async handler(ctx, args): Promise<{ ok: true; photoUrl: string }> {
-      const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
-      const profile = await loadProfile(ctx, args.profileId);
-      const bytes = Buffer.from(args.dataBase64, "base64");
-      if (bytes.length === 0 || bytes.length > 2_000_000) {
-        throw new Error("A foto é muito grande. Escolha uma imagem menor.");
-      }
-      const key = `profile-photo/${profile.id}`;
-      await ctx.blobs.put(key, bytes, { contentType: args.mimeType });
-      await db
-        .update(schema.profiles)
-        .set({ photoBlobKey: key })
-        .where(eq(schema.profiles.id, profile.id));
-      ctx.invalidateQueries();
-      return { ok: true, photoUrl: await ctx.blobs.getUrl(key) };
+      await loadProfile(ctx, args.profileId);
+      throw new Error("O envio de foto foi desativado — escolha uma foto do jogo na loja, na parte de Fotos.");
     },
   }),
 
@@ -4895,6 +4982,9 @@ export const Actions = {
       if (item.passOnly) {
         throw new Error("Este item é exclusivo do Passe de Elite e não está à venda.");
       }
+      if (item.locked) {
+        throw new Error("Esta foto não está à venda — é uma foto de perfil do jogo. Escolha-a de graça no perfil ou na loja, na parte de Fotos.");
+      }
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       const owned = await db
@@ -4985,9 +5075,18 @@ export const Actions = {
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       // permanent inventory OR a still-valid temporary prize item
-      // (Rank Global podium) — both equip exactly the same way
-      if (!(await ownsItem(ctx, profile.id, args.itemId))) {
+      // (Rank Global podium) — both equip exactly the same way.
+      // Fotos do jogo (Versão 2.59): travadas, mas escolher é grátis —
+      // equipar uma foto do jogo não exige possuir o item.
+      if (!(await ownsItem(ctx, profile.id, args.itemId)) && !item.locked) {
         throw new Error("Você ainda não possui este item.");
+      }
+      // Fotos com requisito (Versão 2.60): pódio não tem requisito e
+      // passa direto; vitória/moderador/dono só equipam se o servidor
+      // confirmar o desbloqueio (vitórias online, staff ou dono).
+      if (item.locked && item.slot === "avatar") {
+        const st = await photoUnlockStatus(ctx, profile.id, item);
+        if (!st.unlocked) throw new Error(`Foto travada — ${st.requirement}.`);
       }
       const patch: Partial<ProfileRow> = {};
       if (item.slot === "cue") patch.equippedCue = args.itemId;

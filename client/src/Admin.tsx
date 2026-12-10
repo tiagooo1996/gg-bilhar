@@ -550,6 +550,7 @@ const CATEGORY_LABELS: Record<ShopItem["category"], string> = {
   mesas: "Mesas",
   bolas: "Bolas",
   avatares: "Avatares",
+  fotos: "Fotos",
   efeitos: "Efeitos",
   molduras: "Molduras",
 };

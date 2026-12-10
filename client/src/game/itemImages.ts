@@ -31,6 +31,21 @@ import tacoDragonFree from "../assets/taco-dragon-free.webp";
 import tacoDragonElite from "../assets/taco-dragon-elite.webp";
 import avatarDragonSphere from "../assets/avatar-dragon-sphere.webp";
 import passeDragonBanner from "../assets/passe-dragon-banner.webp";
+// Fotos do pódio do campeonato (Versão 2.59): as 3 imagens do pódio
+// geradas para o dono — Campeão, Vice-Campeão e 3º Lugar do GG —
+// entram na loja, na parte de Fotos, como fotos de perfil do jogo
+// (travadas: não estão à venda, escolher é grátis).
+import fotoCampeaoGg from "../assets/foto-campeao-gg.webp";
+import fotoViceCampeaoGg from "../assets/foto-vice-campeao-gg.webp";
+import foto3LugarGg from "../assets/foto-3-lugar-gg.webp";
+// Fotos de vitórias e exclusivas (Versão 2.60): 100/500/10K vitórias
+// online, moderador e dono — mesmo tratamento das do pódio (imagem
+// inteira, escrita completa, mesmo lugar e tamanho).
+import fotoVeteranoGg from "../assets/foto-veterano-gg.webp";
+import fotoMestreGg from "../assets/foto-mestre-gg.webp";
+import fotoLendaGg from "../assets/foto-lenda-gg.webp";
+import fotoModeradorGg from "../assets/foto-moderador-gg.webp";
+import fotoDonoGg from "../assets/foto-dono-gg.webp";
 
 export const PASSE_DRAGON_BANNER = passeDragonBanner;
 
@@ -38,6 +53,17 @@ export const PASSE_DRAGON_BANNER = passeDragonBanner;
  * instead of the preset Lucide icon), keyed by avatarKey. */
 export const AVATAR_IMAGES: Record<string, string> = {
   "dragon-sphere": avatarDragonSphere,
+  // Fotos do pódio do campeonato (Versão 2.59): a chave é o id do item
+  // da loja (equipItem grava o id como avatar do perfil).
+  "foto-campeao-gg": fotoCampeaoGg,
+  "foto-vice-campeao-gg": fotoViceCampeaoGg,
+  "foto-3-lugar-gg": foto3LugarGg,
+  // Fotos de vitórias e exclusivas (Versão 2.60).
+  "foto-veterano-gg": fotoVeteranoGg,
+  "foto-mestre-gg": fotoMestreGg,
+  "foto-lenda-gg": fotoLendaGg,
+  "foto-moderador-gg": fotoModeradorGg,
+  "foto-dono-gg": fotoDonoGg,
 };
 
 import skinInferno from "../assets/skin-inferno.webp";
@@ -84,4 +110,14 @@ export const ITEM_IMAGES: Record<string, string> = {
   "skin-arcane": skinArcane,
   "skin-ocean-soul": skinOcean,
   "skin-diamond": skinDiamond,
+  // Fotos do pódio do campeonato (Versão 2.59): a arte do card da loja.
+  "foto-campeao-gg": fotoCampeaoGg,
+  "foto-vice-campeao-gg": fotoViceCampeaoGg,
+  "foto-3-lugar-gg": foto3LugarGg,
+  // Fotos de vitórias e exclusivas (Versão 2.60).
+  "foto-veterano-gg": fotoVeteranoGg,
+  "foto-mestre-gg": fotoMestreGg,
+  "foto-lenda-gg": fotoLendaGg,
+  "foto-moderador-gg": fotoModeradorGg,
+  "foto-dono-gg": fotoDonoGg,
 };

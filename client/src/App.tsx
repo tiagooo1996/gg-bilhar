@@ -12,7 +12,6 @@ Banknote,
 Bell,
 Bot,
 CalendarCheck,
-Camera,
 Check,
 ChevronLeft,
 Clock,
@@ -33,7 +32,6 @@ Globe,
 Hand,
 Heart,
 Home,
-ImagePlus,
 Info,
 Languages,
 Loader2,
@@ -58,7 +56,6 @@ Sparkles,
 Star,
 Swords,
 Target,
-Trash2,
 Trophy,
 User,
 UserMinus,
@@ -135,6 +132,16 @@ const fmtK = (n: number): string => {
 const fmtBrl = (cents: number) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
+// Fotos com requisito (Versão 2.60): texto do requisito para exibir
+// na loja e no perfil — o desbloqueio de verdade é do servidor
+// (state.unlockedPhotos); aqui é só exibição.
+function photoRequirementText(item: ShopItem, onlineWins: number): string | null {
+  if (item.ownerOnly) return "Exclusiva do dono";
+  if (item.staffOnly) return "Exclusiva para moderadores";
+  if (item.unlockOnlineWins) return `${onlineWins} / ${item.unlockOnlineWins} vitórias online`;
+  return null;
+}
+
 export function AvatarBadge({
   avatarKey,
   size = 44,
@@ -155,7 +162,12 @@ export function AvatarBadge({
   const a = avatarByKey(avatarKey);
   const Icon = a.icon;
   let badge: React.ReactNode;
-  if (photoUrl) {
+  // Foto do jogo equipada (Versão 2.59b): o avatarKey "foto-..." vence
+  // a foto enviada antes — sem isso, quem já tinha enviado foto nunca
+  // veria a foto do jogo que escolheu, porque photoUrl tinha
+  // prioridade sobre o avatar em todo lugar. Avatar comum continua
+  // perdendo para a foto enviada, como antes.
+  if (photoUrl && !avatarKey.startsWith("foto-")) {
     badge = (
       <img
         src={photoUrl}
@@ -217,40 +229,6 @@ export function AvatarBadge({
       />
     </span>
   );
-}
-
-/** Reads a picked/captured image file, center-crops it to a square,
- * downscales it to at most 512×512 and returns it as JPEG base64 ready
- * for the setProfilePhoto action. */
-async function processPhotoFile(
-  file: File,
-): Promise<{ dataBase64: string; mimeType: "image/jpeg" }> {
-  const bitmap = await createImageBitmap(file);
-  try {
-    const side = Math.min(bitmap.width, bitmap.height);
-    const out = Math.min(512, side);
-    const canvas = document.createElement("canvas");
-    canvas.width = out;
-    canvas.height = out;
-    const g = canvas.getContext("2d");
-    if (!g) throw new Error("Não foi possível preparar a foto.");
-    g.drawImage(
-      bitmap,
-      (bitmap.width - side) / 2,
-      (bitmap.height - side) / 2,
-      side,
-      side,
-      0,
-      0,
-      out,
-      out,
-    );
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-    const dataBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-    return { dataBase64, mimeType: "image/jpeg" };
-  } finally {
-    bitmap.close();
-  }
 }
 
 function BallDot({ n, size = 18, colors = BALL_COLORS, disc = "#f8f7f2" }: { n: number; size?: number; colors?: Record<number, string>; disc?: string }) {
@@ -4035,7 +4013,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   const isEquippedFor = (item: ShopItem) =>
     item.category === "avatares"
       ? profile.avatar === item.avatarKey
-      : item.category === "mesas"
+      : item.category === "fotos"
+        ? profile.avatar === item.avatarKey
+        : item.category === "mesas"
         ? profile.equippedTable === item.id
         : item.category === "efeitos"
           ? profile.equippedEffect === item.id
@@ -4064,8 +4044,11 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
 
   const RARITY_ORDER: Record<Rarity, number> = { comum: 0, raro: 1, epico: 2, lendario: 3 };
   const inCurrency = (i: ShopItem) => (currency === "gems" ? i.currency === "gems" : i.currency !== "gems");
+  // Fotos do jogo (Versão 2.59): travadas, sem preço — não pertencem a
+  // nenhuma das duas partes (Moedas/Diamantes), então a aba Fotos
+  // ignora o filtro de moeda e mostra as 3 sempre.
   const tabItems = getShopItems()
-    .filter((i) => i.category === tab && inCurrency(i))
+    .filter((i) => i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
     .sort((a, b) => RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] || a.price - b.price);
   const items = tabItems.filter((i) =>
     filter === "todas" ? true : filter === "meus" ? owned.has(i.id) : i.rarity === filter,
@@ -4076,6 +4059,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     { id: "mesas", label: "Mesas" },
     { id: "bolas", label: "Bolas" },
     { id: "avatares", label: "Avatares" },
+    { id: "fotos", label: "Fotos" },
     { id: "efeitos", label: "Efeitos" },
     { id: "molduras", label: "Molduras" },
   ];
@@ -4122,6 +4106,20 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         </div>
       );
     const img = ITEM_IMAGES[item.id];
+    // Fotos do jogo (Versão 2.59b): a imagem é quadrada 1600×1600 e a
+    // escrita ("Campeão do GG") fica na faixa de baixo — num quadro
+    // baixo e largo (h-[140px]) ela encolhia para 140px e a escrita
+    // ficava minúscula, parecendo cortada. Quadro QUADRADO = a foto
+    // inteira, grande, com a escrita completa e legível.
+    if (item.category === "fotos" && img)
+      return (
+        <div
+          className="flex aspect-square w-full items-center justify-center"
+          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
+        >
+          <img src={img} alt={`Arte de ${item.name}`} className="h-full w-full object-contain" loading="lazy" />
+        </div>
+      );
     if (item.category === "peles" && !img)
       return (
         <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
@@ -4223,8 +4221,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           // (moedas/diamantes): antes o botão "Diamantes (18)" contava
           // TODOS os itens em diamantes e parecia o total de tacos, mas
           // a aba Tacos só lista os tacos dessa parte — agora o número
-          // da aba bate com a lista
-          const count = getShopItems().filter((i) => i.category === t.id && inCurrency(i)).length;
+          // da aba bate com a lista. A aba Fotos ignora a parte
+          // (fotos travadas não têm preço — Versão 2.59).
+          const count = getShopItems().filter((i) => i.category === t.id && (t.id === "fotos" ? true : inCurrency(i))).length;
           return (
             <button
               key={t.id}
@@ -4284,7 +4283,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         ))}
       </div>
 
-      {currency === "gems" && (
+      {currency === "gems" && tab !== "fotos" && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-sky-300/40 bg-sky-500/10 px-3 py-2.5">
           <p className="min-w-0 flex-1 text-xs leading-relaxed font-semibold text-sky-100">
             Itens premium pagos com diamantes. Sem diamantes? Troque moedas por diamantes ou compre pacotes de moedas na Recarga.
@@ -4292,6 +4291,16 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           <button type="button" className="gg-btn-primary shrink-0 px-3 py-2 text-xs" onClick={goRecharge}>
             Ir para a Recarga
           </button>
+        </div>
+      )}
+
+      {/* Fotos do jogo (Versão 2.59): travadas — não estão à venda,
+          escolher uma como foto de perfil é grátis. */}
+      {tab === "fotos" && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed font-semibold text-[var(--gold)]">
+            Fotos de perfil do jogo — não estão à venda. Escolher uma liberada é grátis: toque em "Usar como foto" ou escolha no seu perfil. Algumas liberam com vitórias online; outras são exclusivas de moderadores e do dono.
+          </p>
         </div>
       )}
 
@@ -4315,7 +4324,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             <img
               src={ITEM_IMAGES[selected.id]}
               alt={`Arte de ${selected.name}`}
-              className="h-[240px] w-full object-contain"
+              className={selected.category === "fotos" ? "aspect-square w-full object-contain" : "h-[240px] w-full object-contain"}
             />
             <span
               className="absolute top-2 left-2 flex h-11 w-11 items-center justify-center rounded-xl text-2xl font-black italic"
@@ -4327,7 +4336,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </div>
           <p className="p-3 text-center text-sm font-black">
             {selected.name}
-            {selected.eventOnly ? " — apenas em eventos" : selected.rewardOnly ? " — recompensa final de Assistir e Ganhar" : ""}
+            {selected.eventOnly ? " — apenas em eventos" : selected.rewardOnly ? " — recompensa final de Assistir e Ganhar" : selected.locked ? " — foto do jogo, não está à venda" : ""}
           </p>
         </div>
       )}
@@ -4372,9 +4381,11 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                       ? "Conjunto de bolas"
                       : selected.category === "avatares"
                         ? "Avatar"
-                        : selected.category === "efeitos"
-                          ? "Efeito de tacada"
-                          : "Moldura"}
+                        : selected.category === "fotos"
+                          ? "Foto de perfil"
+                          : selected.category === "efeitos"
+                            ? "Efeito de tacada"
+                            : "Moldura"}
             </span>
             <span
               className="rounded-md px-1.5 py-0.5 text-[10px] font-black italic"
@@ -4393,21 +4404,29 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 <span className="text-[var(--accent)]">Recompensa do Passe de Elite</span>
               ) : selected.rewardOnly ? (
                 <span className="text-[var(--gold)]">Recompensa de Assistir e Ganhar</span>
+              ) : selected.locked ? (
+                <span className="text-[var(--gold)]">Foto do jogo — não está à venda</span>
               ) : (
                 <span className="text-[var(--dim)]">À venda na loja</span>
               )}
             </span>
           </div>
           <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">{selected.blurb}</p>
-          {(owned.has(selected.id) || isEquippedFor(selected)) && !isEquippedFor(selected) && (
-            <button
-              type="button"
-              className="gg-btn-primary mt-3 w-full px-3 py-2 text-sm"
-              onClick={() => equip.mutate(selected)}
-              disabled={equip.isPending}
-            >
-              Equipar {selected.name}
-            </button>
+          {(owned.has(selected.id) || isEquippedFor(selected) || selected.locked) && !isEquippedFor(selected) && (
+            selected.locked && !(state.unlockedPhotos ?? []).includes(selected.id) ? (
+              <p className="mt-3 text-sm font-black text-[var(--gold)]">
+                Foto travada — {photoRequirementText(selected, state.onlineWins ?? 0) ?? "requisito não cumprido"}.
+              </p>
+            ) : (
+              <button
+                type="button"
+                className="gg-btn-primary mt-3 w-full px-3 py-2 text-sm"
+                onClick={() => equip.mutate(selected)}
+                disabled={equip.isPending}
+              >
+                {selected.locked ? "Usar como foto" : `Equipar ${selected.name}`}
+              </button>
+            )
           )}
         </div>
       )}
@@ -4484,6 +4503,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         {items.map((item) => {
           const has = owned.has(item.id);
           const isEquipped = isEquippedFor(item);
+          // Fotos com requisito (Versão 2.60): o desbloqueio vem do
+          // servidor (state.unlockedPhotos); o cliente só exibe.
+          const fotoUnlocked = (state.unlockedPhotos ?? []).includes(item.id);
           return (
             <div key={item.id} className="gg-panel flex h-full flex-col overflow-hidden">
               <button type="button" className="relative block w-full" onClick={() => setSelected(item)} aria-label={`Pré-visualizar ${item.name}`}>
@@ -4553,6 +4575,31 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                     <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goAds}>
                       <Gift size={15} /> Ganhar em Assistir e Ganhar
                     </button>
+                  ) : item.locked ? (
+                    // Fotos do jogo (Versão 2.59/2.60): travadas — sem
+                    // preço e sem botão de comprar. Com requisito
+                    // (vitórias/staff/dono), mostra o requisito e o
+                    // progresso em vez do botão; sem requisito, "Usar
+                    // como foto" equipa de graça.
+                    <div>
+                      <span className="flex items-center gap-1.5 text-sm font-black text-[var(--dim)]">
+                        <Lock size={15} /> Travada — não está à venda
+                      </span>
+                      {fotoUnlocked ? (
+                        <button
+                          type="button"
+                          className="gg-btn-primary mt-2 w-full px-3 py-2 text-sm"
+                          onClick={() => equip.mutate(item)}
+                          disabled={equip.isPending}
+                        >
+                          Usar como foto
+                        </button>
+                      ) : (
+                        <p className="mt-2 text-xs font-black text-[var(--gold)]">
+                          {photoRequirementText(item, state.onlineWins ?? 0) ?? "Foto travada"}
+                        </p>
+                      )}
+                    </div>
                   ) : item.currency === "gems" ? (
                     <button
                       type="button"
@@ -5981,15 +6028,17 @@ function RechargeScreen({
   const isEquippedFor = (item: ShopItem) =>
     item.category === "avatares"
       ? profile.avatar === item.avatarKey
-      : item.category === "mesas"
-        ? profile.equippedTable === item.id
-        : item.category === "efeitos"
-          ? profile.equippedEffect === item.id
-          : item.category === "molduras"
-            ? profile.equippedFrame === item.id
-            : item.category === "bolas"
-              ? profile.equippedBalls === item.id
-              : profile.equippedCue === item.id;
+      : item.category === "fotos"
+        ? profile.avatar === item.avatarKey
+        : item.category === "mesas"
+          ? profile.equippedTable === item.id
+          : item.category === "efeitos"
+            ? profile.equippedEffect === item.id
+            : item.category === "molduras"
+              ? profile.equippedFrame === item.id
+              : item.category === "bolas"
+                ? profile.equippedBalls === item.id
+                : profile.equippedCue === item.id;
 
   // ------------------------------------------- recarga com dinheiro real --
   // BRL-priced packs, ready for the payment provider: buying creates an
@@ -6818,9 +6867,14 @@ function ProfileAvatar({
   const ring = hasFrame
     ? `linear-gradient(135deg, #ffffff 0%, ${frame} 45%, ${frame} 100%)`
     : "linear-gradient(135deg, #fff3c4 0%, #f5c542 32%, #a855f7 68%, #7c3aed 100%)";
+  // Foto do jogo (Versão 2.59b): a foto é quadrada e tem escrita na
+  // faixa de baixo — no círculo a escrita era cortada. Foto equipada
+  // aparece num quadro arredondado-quadrado, com a foto inteira.
+  // Avatar comum e foto enviada continuam redondos, como antes.
+  const isGamePhoto = avatarKey.startsWith("foto-") && !!AVATAR_IMAGES[avatarKey];
   return (
     <span
-      className="relative inline-flex shrink-0 rounded-full"
+      className={`relative inline-flex shrink-0 ${isGamePhoto ? "rounded-[22px]" : "rounded-full"}`}
       style={{
         width: size + 6,
         height: size + 6,
@@ -6829,8 +6883,17 @@ function ProfileAvatar({
         boxShadow: "0 0 18px rgba(245,197,66,0.28), 0 4px 14px rgba(0,0,0,0.5)",
       }}
     >
-      <span className="block overflow-hidden rounded-full" style={{ width: size, height: size }}>
-        <AvatarBadge avatarKey={avatarKey} photoUrl={photoUrl} frame="transparent" size={size} />
+      <span className={`block overflow-hidden ${isGamePhoto ? "rounded-[19px]" : "rounded-full"}`} style={{ width: size, height: size }}>
+        {isGamePhoto ? (
+          <img
+            src={AVATAR_IMAGES[avatarKey]!}
+            alt="Foto de perfil do jogo"
+            className="block h-full w-full object-cover"
+            style={{ width: size, height: size }}
+          />
+        ) : (
+          <AvatarBadge avatarKey={avatarKey} photoUrl={photoUrl} frame="transparent" size={size} />
+        )}
       </span>
     </span>
   );
@@ -6925,29 +6988,21 @@ type HeroProfileData = {
  * todos nowrap numa linha só.
  * Versão 2.58: nome menor (18px, era 21px) e os botões de foto
  * pequenos DENTRO do card (o dono achou o nome grande demais e os
- * botões de foto grandes e fora do card). */
+ * botões de foto grandes e fora do card).
+ * Versão 2.59: o envio de foto foi retirado — os botões "Enviar foto" /
+ * "Tirar foto" / "Remover" não existem mais. A foto de perfil agora é
+ * só uma foto do jogo (loja, parte de Fotos), escolhida na
+ * Personalização. Fotos já enviadas antes continuam aparecendo. */
 function ProfileHeroCard({
   data,
   onEditName,
   onToggleLike,
   likeBusy = false,
-  photoActions,
 }: {
   data: HeroProfileData;
   onEditName?: () => void;
   onToggleLike?: () => void;
   likeBusy?: boolean;
-  /** Versão 2.58: botões de foto pequenos DENTRO do card (o dono achou
-   * os botões grandes e fora do card). Só no próprio perfil — o card de
-   * outro jogador não recebe photoActions e não mostra os botões. */
-  photoActions?: {
-    busy: boolean;
-    hasPhoto: boolean;
-    removing: boolean;
-    onGallery: () => void;
-    onCamera: () => void;
-    onRemove: () => void;
-  };
 }) {
   const xpPct = Math.min(100, Math.round((data.xp / Math.max(1, data.xpNext)) * 100));
   return (
@@ -6989,38 +7044,6 @@ function ProfileHeroCard({
           </div>
         </div>
       </div>
-      {photoActions && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pr-11">
-          <button
-            type="button"
-            className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-black/35 px-2 py-1 text-[11px] font-bold text-[var(--dim)] disabled:opacity-45"
-            disabled={photoActions.busy}
-            onClick={photoActions.onGallery}
-          >
-            <ImagePlus size={12} aria-hidden /> {photoActions.busy ? "Enviando…" : photoActions.hasPhoto ? "Trocar foto" : "Enviar foto"}
-          </button>
-          <button
-            type="button"
-            className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-black/35 px-2 py-1 text-[11px] font-bold text-[var(--dim)] disabled:opacity-45"
-            disabled={photoActions.busy}
-            onClick={photoActions.onCamera}
-          >
-            <Camera size={12} aria-hidden /> Tirar foto
-          </button>
-          {photoActions.hasPhoto && (
-            <button
-              type="button"
-              className="flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--border)] bg-black/35 text-red-300 disabled:opacity-45"
-              disabled={photoActions.removing}
-              onClick={photoActions.onRemove}
-              aria-label="Remover foto"
-              title="Remover foto"
-            >
-              <Trash2 size={12} aria-hidden />
-            </button>
-          )}
-        </div>
-      )}
       <div className="absolute right-2 bottom-2 opacity-90">
         <EightBallDecor size={40} />
       </div>
@@ -7494,10 +7517,6 @@ function PlayerCardModal({
 function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () => void; go: (s: Screen) => void; toast: (m: string) => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
-  const galleryRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const [photoError, setPhotoError] = useState("");
   // personalization (Versão 2.23): rename + preset-avatar picker —
   // before, the name chosen at sign-up was forever and the avatar
   // could only change buried in the shop's Avatares tab
@@ -7525,41 +7544,18 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
     onError: (e) => toast(e instanceof Error ? e.message : "Erro ao trocar o avatar."),
   });
   const ownedAvatars = getShopItems().filter((i) => i.category === "avatares" && state.ownedItems.includes(i.id));
+  // Fotos do jogo (Versão 2.59): as 3 do pódio + as que vierem depois —
+  // travadas na loja, mas escolher uma como foto de perfil é grátis e
+  // não exige possuir o item (o servidor deixa equipar sem ownership).
+  const gamePhotos = getShopItems().filter((i) => i.category === "fotos");
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
 
-  const uploadPhoto = useMutation({
-    mutationFn: async (file: File) => {
-      const payload = await processPhotoFile(file);
-      return api.setProfilePhoto({ profileId: profile.id, ...payload });
-    },
-    onSuccess: () => {
-      toast("Foto de perfil atualizada!");
-      void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
-      void queryClient.invalidateQueries({ queryKey: ["profiles"] });
-    },
-    onError: (e) => setPhotoError(e instanceof Error ? e.message : "Não foi possível enviar a foto."),
-    onSettled: () => setPhotoBusy(false),
-  });
-  const removePhoto = useMutation({
-    mutationFn: async () => api.removeProfilePhoto({ profileId: profile.id }),
-    onSuccess: () => {
-      toast("Foto removida — avatar padrão de volta.");
-      void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
-      void queryClient.invalidateQueries({ queryKey: ["profiles"] });
-    },
-    onError: (e) => setPhotoError(e instanceof Error ? e.message : "Não foi possível remover a foto."),
-  });
-  const onPickPhoto = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setPhotoError("Escolha um arquivo de imagem (foto da galeria ou da câmera).");
-      return;
-    }
-    setPhotoError("");
-    setPhotoBusy(true);
-    uploadPhoto.mutate(file);
-  };
+  // Versão 2.59: o envio de foto foi retirado — não há mais
+  // uploadPhoto/removePhoto, inputs de arquivo nem botões de foto no
+  // perfil. A foto de perfil é só uma foto do jogo (abaixo, em
+  // "Fotos do jogo"). Fotos já enviadas antes continuam aparecendo
+  // (profile.photoUrl tem prioridade sobre o avatar, como antes).
   const scrollToPersonalizacao = () =>
     document.getElementById("personalizacao")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const startRename = () => {
@@ -7601,42 +7597,8 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             isOwn: true,
           }}
           onEditName={startRename}
-          photoActions={{
-            busy: photoBusy,
-            hasPhoto: !!profile.photoUrl,
-            removing: removePhoto.isPending,
-            onGallery: () => galleryRef.current?.click(),
-            onCamera: () => cameraRef.current?.click(),
-            onRemove: () => removePhoto.mutate(),
-          }}
         />
       </div>
-      {/* inputs ocultos da foto — os botões agora ficam DENTRO do cartão
-          do jogador (v2.58); só os inputs continuam aqui fora */}
-      <input
-        ref={galleryRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        aria-label="Enviar foto da galeria"
-        onChange={(e) => {
-          onPickPhoto(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={cameraRef}
-        type="file"
-        accept="image/*"
-        capture="user"
-        className="hidden"
-        aria-label="Tirar foto com a câmera"
-        onChange={(e) => {
-          onPickPhoto(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      {photoError && <p className="mt-2 text-center text-sm font-semibold text-red-400">{photoError}</p>}
 
       <WalletBar coins={profile.coins} gems={profile.gems} onRecharge={() => go("recarga")} />
       <UsedCueCard cueId={profile.equippedCue} onDetails={() => go("shop")} />
@@ -7703,7 +7665,9 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
           </div>
         )}
         <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Avatar</p>
-        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Sua foto tem prioridade sobre o avatar.</p>
+        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
+          Foto enviada antes tem prioridade sobre o avatar. As fotos do jogo abaixo são grátis.
+        </p>
         <div className="mt-2 flex flex-wrap gap-2">
           {ownedAvatars.map((item) => {
             const active = profile.avatar === item.avatarKey;
@@ -7738,6 +7702,89 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             <span className="text-[10px] font-black">Loja</span>
           </button>
         </div>
+        {/* Fotos do jogo (Versão 2.59): as 3 do pódio do campeonato e
+            as que vierem depois — travadas na loja, mas escolher uma
+            como foto de perfil é grátis (o servidor deixa equipar sem
+            possuir). Mesmo padrão dos avatares acima: mesmo tamanho de
+            botão, mesma borda dourada quando ativa. */}
+        <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Fotos do jogo</p>
+        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Fotos do GG Bilhar — grátis, não estão à venda.</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {gamePhotos.map((item) => {
+            const active = profile.avatar === item.avatarKey;
+            // Fotos com requisito (Versão 2.60): o desbloqueio vem do
+            // servidor (state.unlockedPhotos). Travada mostra cadeado
+            // + requisito curto; tocar nela mostra o requisito cheio.
+            const unlocked = (state.unlockedPhotos ?? []).includes(item.id);
+            const req = photoRequirementText(item, state.onlineWins ?? 0);
+            const lockedLabel = item.ownerOnly
+              ? "Dono"
+              : item.staffOnly
+                ? "Moderador"
+                : item.unlockOnlineWins
+                  ? `${item.unlockOnlineWins >= 1000 ? `${item.unlockOnlineWins / 1000}K` : item.unlockOnlineWins} vitórias`
+                  : "Travada";
+            const shortName = item.name.replace("Foto ", "").replace(" do GG", "");
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="flex flex-col items-center gap-1 rounded-xl border p-2"
+                style={{
+                  borderColor: active ? "var(--gold)" : "var(--border)",
+                  background: active ? "rgba(245,197,66,0.12)" : "rgba(0,0,0,0.25)",
+                }}
+                aria-pressed={active}
+                aria-label={unlocked ? `Usar a foto ${item.name}${active ? " (atual)" : ""}` : `Foto travada: ${item.name} — ${req ?? ""}`}
+                disabled={equipAvatar.isPending || active}
+                onClick={() => {
+                  if (!unlocked) {
+                    toast(`Foto travada — ${req ?? "requisito não cumprido"}.`);
+                    return;
+                  }
+                  if (item.avatarKey) equipAvatar.mutate(item.id);
+                }}
+              >
+                <span className="relative block">
+                  {item.avatarKey && AVATAR_IMAGES[item.avatarKey] ? (
+                    // Foto do jogo (Versão 2.59b): miniatura QUADRADA com a
+                    // foto inteira — o círculo de 44px cortava a escrita
+                    // da faixa e ela ficava ilegível. Foto não é avatar:
+                    // avatares são ícones redondos, fotos são imagens
+                    // quadradas com a escrita visível.
+                    <img
+                      src={AVATAR_IMAGES[item.avatarKey]!}
+                      alt={`Foto ${item.name}`}
+                      className="h-16 w-16 rounded-xl object-cover"
+                    />
+                  ) : (
+                    <AvatarBadge avatarKey={item.avatarKey ?? "astro"} size={44} />
+                  )}
+                  {!unlocked && (
+                    <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/55" aria-hidden>
+                      <Lock size={18} className="text-[var(--gold)]" />
+                    </span>
+                  )}
+                </span>
+                <span className="max-w-20 truncate text-[10px] font-black">{unlocked ? shortName : lockedLabel}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--border)] p-2 text-[var(--dim)]"
+            onClick={() => go("shop")}
+            aria-label="Ver fotos na loja"
+          >
+            <span className="flex h-16 w-16 items-center justify-center">
+              <ChevronRight size={20} aria-hidden />
+            </span>
+            <span className="text-[10px] font-black">Loja</span>
+          </button>
+        </div>
+        <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
+          Suas vitórias online: <span className="font-black text-[var(--gold)]">{state.onlineWins ?? 0}</span>
+        </p>
       </div>
 
       {/* Medalhas e Troféus (Versão 2.31): the display case the owner
