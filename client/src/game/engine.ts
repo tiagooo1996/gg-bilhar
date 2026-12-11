@@ -4239,18 +4239,35 @@ export class PoolGame {
     // so a ball the local rules respotted is not reported as potted —
     // the server's validation requires the list to match the table.
     // Remote replays never report: the server already has that shot.
+    //
+    // Versão 2.65 (falta da branca não passava a vez): resolve8/9
+    // chamam enterPlaceMode na falta, e enterPlaceMode REATIVA a
+    // branca na hora (cue.active = true, no lugar da colocação) —
+    // então o relatório montado DEPOIS delas via
+    // `cuePotted: !this.cueBall().active` saía SEMPRE false, e a
+    // mesa enviada trazia a branca ativa: o servidor nunca via a
+    // falta, e quem tacou ficava com a vez (ou a perdia sem bola na
+    // mão). Por isso a falta é capturada do registro da tacada
+    // (rec.cuePotted, marcado quando a bola caiu) ANTES das regras
+    // mexerem na branca, e a mesa enviada traz a branca INATIVA
+    // quando ela caiu — é o que a validação do servidor exige
+    // (cuePotted ⟺ branca fora da mesa).
     if (this.cfg.live && shooter === 0 && this.lastShotParams && this.onShotSettled) {
       const potted = [...this.downedNumbers()].filter((n) => !this.downedAtShotStart.has(n));
+      const cuePotted = rec.cuePotted;
+      const balls = this.getBallState().map((b) =>
+        b.n === 0 && cuePotted ? { ...b, active: false } : b,
+      );
       this.onShotSettled({
         params: { ...this.lastShotParams },
         result: {
           potted,
-          cuePotted: !this.cueBall().active,
+          cuePotted,
           firstHit: rec.firstHit,
           anyHit: rec.anyHit,
           railAfterHit: rec.railAfterHit,
         },
-        balls: this.getBallState(),
+        balls,
       });
     }
   }

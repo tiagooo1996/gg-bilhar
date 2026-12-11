@@ -3272,6 +3272,10 @@ const liveSessionViewSchema = z.object({
   version: z.number(),
   turnProfileId: z.number(),
   turnSecondsLeft: z.number(),
+  /** Prazo do turno em epoch ms (0 = sem prazo, bola na mão) — o
+   * cliente EXIBE o relógio a partir daqui (v2.65): ele só mostra o
+   * tempo que o servidor manda, sem relógio próprio e sem drift. */
+  turnDeadlineMs: z.number(),
   mySeat: z.number(),
   opponent: invitePerson.nullable(),
   balls: z.array(liveBallSchema),
@@ -3844,7 +3848,11 @@ async function liveSessionView(
     version: row.version,
     turnProfileId: row.turnProfileId,
     turnSecondsLeft:
-      row.turnDeadlineMs > 0 ? Math.max(0, Math.ceil((row.turnDeadlineMs - now) / 1000)) : -1,
+      // v2.65 (timer do servidor): sem prazo correndo (bola na mão) o
+      // relógio está parado nos 30 s cheios — não -1. O cliente exibe
+      // 30 nesse caso; o servidor tem que concordar com ele.
+      row.turnDeadlineMs > 0 ? Math.max(0, Math.ceil((row.turnDeadlineMs - now) / 1000)) : LIVE_TURN_MS / 1000,
+    turnDeadlineMs: row.turnDeadlineMs,
     mySeat,
     opponent,
     balls: state.balls,

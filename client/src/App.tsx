@@ -96,6 +96,7 @@ type Rarity,
 type ShopItem,
 } from "./game/catalog";
 import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImages";
+import { liveUiSignature } from "./game/liveView";
 import mesaHero from "./assets/mesa-preta-premium.webp";
 import logoImg from "./assets/logo-gg-bilhar.webp";
 import { AdminScreen } from "./Admin";
@@ -145,6 +146,37 @@ function photoRequirementText(item: ShopItem, onlineWins: number): string | null
   if (item.unlockOnlineWins)
     return tr("{a} / {b} vitórias online", { a: onlineWins, b: item.unlockOnlineWins });
   return null;
+}
+
+// Sensibilidade do taco (v2.65): 3 níveis salvos no aparelho e usados
+// pela mira na partida (arraste) e no menu da partida. O padrão
+// "normal" é 0.7 — ~30% mais pesado que o 1.0 antigo, que era o que o
+// dono pediu ("deixa pouca coisa mais pesada"). "baixa" é a antiga
+// "Fina" (0.45); "alta" é o 1.0 de antes.
+export type AimSensitivity = "baixa" | "normal" | "alta";
+export const AIM_SENSITIVITY_FACTORS: Record<AimSensitivity, number> = {
+  baixa: 0.45,
+  normal: 0.7,
+  alta: 1,
+};
+export const AIM_SENSITIVITY_KEY = "gg-aim-sens";
+export function readAimSensitivity(): AimSensitivity {
+  try {
+    const v = localStorage.getItem(AIM_SENSITIVITY_KEY);
+    if (v === "baixa" || v === "normal" || v === "alta") return v;
+    // migração do controle antigo (Normal/Fina): "fina" vira "baixa"
+    if (localStorage.getItem("gg-aim") === "fina") return "baixa";
+  } catch {
+    // sem localStorage: padrão
+  }
+  return "normal";
+}
+export function saveAimSensitivity(v: AimSensitivity): void {
+  try {
+    localStorage.setItem(AIM_SENSITIVITY_KEY, v);
+  } catch {
+    // sem localStorage: vale só nesta sessão
+  }
 }
 
 export function AvatarBadge({
@@ -990,7 +1022,7 @@ function GameScreen({
   const [musicOn, setMusicOn] = useState(() => localStorage.getItem("gg-music") === "1");
   const [vibOn, setVibOn] = useState(() => localStorage.getItem("gg-vibration") !== "0");
   const [chatOn, setChatOn] = useState(() => localStorage.getItem("gg-chat") !== "0");
-  const [aimFine, setAimFine] = useState(() => localStorage.getItem("gg-aim") === "fina");
+  const [aimSens, setAimSens] = useState<AimSensitivity>(() => readAimSensitivity());
   const [menuView, setMenuView] = useState<"main" | "lingua" | "controle" | "regras">("main");
   const openMenu = () => {
     setMenuView("main");
@@ -1049,8 +1081,21 @@ function GameScreen({
   const liveSessionRef = useRef<LiveSessionView | null>(null);
   const liveShotAtRef = useRef(0);
   const liveReplayingRef = useRef(false);
+  // Versão 2.65 (trava após falta da branca): quando o replay da
+  // tacada do adversário começou (epoch ms) — se ele não terminar, o
+  // estado autoritativo nunca é aplicado e o jogador fica sem o botão
+  // de posicionar, com a partida travada (não há prazo na bola na mão).
+  const liveReplayStartedAtRef = useRef(0);
   const liveSubmittingRef = useRef(false);
   const liveTimeoutSentRef = useRef(false);
+  // Versão 2.65 (timer): o prazo do turno que o servidor mandou
+  // (epoch ms, 0 = sem prazo, bola na mão) — o intervalo do relógio
+  // conta a partir dele, sem relógio próprio do cliente.
+  const liveDeadlineRef = useRef(0);
+  // Versão 2.65 (travamento na vez do adversário): a assinatura da
+  // última sessão EXIBIDA — o poll só chama setLiveView quando ela
+  // muda; mira do adversário não entra nela (ver liveView.ts).
+  const liveUiSigRef = useRef("");
   // Versão 2.48 (ao vivo): quando a minha tacada começou (para o
   // shotStartedAt do submit e para travar o liveTimeout enquanto a
   // física rola), a última tacada do adversário já reproduzida via
@@ -1166,6 +1211,10 @@ function GameScreen({
       });
       liveVersionRef.current = session.version;
       liveSessionRef.current = session;
+      // v2.65: a resposta traz o prazo do PRÓXIMO turno (ou o fim) —
+      // aplica o deadline e a UI na hora, sem esperar o poll
+      liveDeadlineRef.current = session.turnDeadlineMs;
+      setLiveView(session);
       engineRef.current?.applyLiveState(toEngineLiveState(session));
       if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
     } catch (e) {
@@ -1176,6 +1225,8 @@ function GameScreen({
         if (session) {
           liveVersionRef.current = session.version;
           liveSessionRef.current = session;
+          liveDeadlineRef.current = session.turnDeadlineMs;
+          setLiveView(session);
           engineRef.current?.applyLiveState(toEngineLiveState(session));
         }
       } catch {
@@ -1220,6 +1271,31 @@ function GameScreen({
   const liveRemoteRef = useRef(handleLiveRemoteSettled);
   liveRemoteRef.current = handleLiveRemoteSettled;
 
+  // Versão 2.65 (timer do servidor): quando uma RESPOSTA DIRETA traz a
+  // sessão nova (posicionar a branca, falta por tempo), o relógio tem
+  // que começar na hora — sem esperar o próximo poll. O long-poll
+  // segura a resposta até 4 s, e sem isso o jogador via o 30 parado e
+  // depois um pulo (o "cronômetro bugado"). Atualiza o deadline, a
+  // sessão, a assinatura e a UI no ato, para o poll seguinte não
+  // re-renderizar à toa.
+  const applyLiveSessionNow = (session: LiveSessionView) => {
+    liveVersionRef.current = session.version;
+    liveSessionRef.current = session;
+    liveDeadlineRef.current = session.turnDeadlineMs;
+    liveUiSigRef.current = liveUiSignature({
+      version: session.version,
+      status: session.status,
+      turnSeat: session.turnSeat,
+      ballInHandSeat: session.ballInHandSeat,
+      winnerSeat: session.winnerSeat,
+      turnProfileId: session.turnProfileId,
+      turnDeadlineMs: session.turnDeadlineMs,
+      offerBySeat: session.wager?.offerBySeat ?? null,
+      shotInFlightAt: session.shotInFlight?.at ?? null,
+    });
+    setLiveView(session);
+  };
+
   const confirmLivePlacement = async () => {
     const eng = engineRef.current;
     if (!eng || !launch.live) return;
@@ -1231,8 +1307,7 @@ function GameScreen({
         x: pos.x,
         z: pos.z,
       });
-      liveVersionRef.current = session.version;
-      liveSessionRef.current = session;
+      applyLiveSessionNow(session);
       eng.applyLiveState(toEngineLiveState(session));
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não deu para confirmar a posição."));
@@ -1258,8 +1333,9 @@ function GameScreen({
     setRematchBusy(true);
     try {
       const { session } = await api.requestRematch({ profileId: profile.id, sessionId: launch.live.sessionId });
-      liveSessionRef.current = session;
-      setLiveView(session);
+      // v2.65: aplica o deadline e a UI na hora (mesmo motivo do
+      // posicionamento — sem esperar o poll)
+      applyLiveSessionNow(session);
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não foi possível pedir a revanche."));
     } finally {
@@ -1273,8 +1349,7 @@ function GameScreen({
       const { session } = await api.respondRematch({ profileId: profile.id, sessionId: launch.live.sessionId, accept });
       if (!accept) {
         rematchRefusedRef.current = true;
-        liveSessionRef.current = session;
-        setLiveView(session);
+        applyLiveSessionNow(session);
         toast(tr("Revanche recusada — a série terminou."));
         return;
       }
@@ -1282,8 +1357,7 @@ function GameScreen({
         rematchSwitchingRef.current = true;
         onRematchAcceptedRef.current?.(session.sessionId);
       } else {
-        liveSessionRef.current = session;
-        setLiveView(session);
+        applyLiveSessionNow(session);
       }
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não foi possível responder à revanche."));
@@ -1371,7 +1445,32 @@ function GameScreen({
         });
         if (!stopped && session) {
           liveSessionRef.current = session;
-          setLiveView(session);
+          // Versão 2.65 (travamento na vez do adversário): o poll
+          // acorda a cada mira do adversário (~4×/s) e cada retorno
+          // chamava setLiveView — um re-render completo da tela da
+          // partida a cada mira. Agora o React só atualiza quando
+          // algo VISÍVEL muda (versão, turno, bola na mão, fim,
+          // aposta, tacada em voo, prazo); a mira segue direto para
+          // o motor (fantasma), sem passar pelo React.
+          const sig = liveUiSignature({
+            version: session.version,
+            status: session.status,
+            turnSeat: session.turnSeat,
+            ballInHandSeat: session.ballInHandSeat,
+            winnerSeat: session.winnerSeat,
+            turnProfileId: session.turnProfileId,
+            turnDeadlineMs: session.turnDeadlineMs,
+            offerBySeat: session.wager?.offerBySeat ?? null,
+            shotInFlightAt: session.shotInFlight?.at ?? null,
+          });
+          if (sig !== liveUiSigRef.current) {
+            liveUiSigRef.current = sig;
+            setLiveView(session);
+          }
+          // o prazo do turno vem do servidor (v2.65): o intervalo do
+          // relógio conta a partir dele — aqui só guardamos o
+          // deadline mais recente (0 = sem prazo, bola na mão)
+          liveDeadlineRef.current = session.turnDeadlineMs;
           // Versão 2.48 (revanche): quem pediu aguarda aqui — quando o
           // adversário aceita, o getLiveSession devolve a sessão NOVA
           // (playing) no lugar da antiga (finished); troca para ela.
@@ -1401,12 +1500,6 @@ function GameScreen({
           }
           rematchOfferRef.current = curOffer;
           if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
-          // o relógio do turno vem do servidor (-1 = sem prazo, bola na mão)
-          if (session.turnProfileId === profile.id) {
-            const secs = session.turnSecondsLeft >= 0 ? session.turnSecondsLeft : 30;
-            timeLeftRef.current = secs;
-            setTimeLeft(secs);
-          }
           const eng = engineRef.current;
           const inFlight = session.shotInFlight;
           const oppInFlight = inFlight !== null && inFlight.seat !== session.mySeat;
@@ -1418,6 +1511,7 @@ function GameScreen({
             // envio, posterior ao início) e o guarda abaixo o reconhece
             liveShotAtRef.current = inFlight.at;
             liveReplayingRef.current = true;
+            liveReplayStartedAtRef.current = Date.now();
             liveReplayedShotRef.current = { ...inFlight };
             eng.remoteStrike({
               angle: inFlight.angle,
@@ -1483,6 +1577,7 @@ function GameScreen({
                 liveShotAtRef.current = lastShot.at;
                 liveVersionRef.current = session.version;
                 liveReplayingRef.current = true;
+                liveReplayStartedAtRef.current = Date.now();
                 liveReplayedShotRef.current = { ...lastShot };
                 eng.remoteStrike({
                   angle: lastShot.angle,
@@ -1495,6 +1590,21 @@ function GameScreen({
                 liveVersionRef.current = session.version;
                 eng?.applyLiveState(toEngineLiveState(session));
               }
+            }
+            // Versão 2.65 (trava após falta da branca): se o replay da
+            // tacada do adversário passar de 8 s sem terminar (física
+            // lenta ou travada — no headless o rAF cai para 1 fps e o
+            // replay nunca assenta), força o estado autoritativo. Sem
+            // isso o jogador fica sem o botão de posicionar e a partida
+            // trava, porque não há prazo na bola na mão. O replay
+            // normal dura ~2-3 s, então 8 s não corta nada legítimo;
+            // se ele terminar depois, o settled é idempotente.
+            if (
+              liveReplayingRef.current &&
+              liveReplayStartedAtRef.current > 0 &&
+              Date.now() - liveReplayStartedAtRef.current > 8000
+            ) {
+              liveRemoteRef.current?.();
             }
           }
         }
@@ -1554,9 +1664,14 @@ function GameScreen({
   const TURN_SECONDS = 30;
   const timeLeftRef = useRef(TURN_SECONDS);
   useEffect(() => {
+    // ao vivo o relógio é do servidor (v2.65): resetar para 30 aqui
+    // brigava com o prazo que o servidor já estava contando (a vez
+    // começava mostrando 30 e depois pulava para 26, 22…) — por isso
+    // o relógio parecia bugado. Só o jogo local/IA reseta assim.
+    if (isLive) return;
     timeLeftRef.current = TURN_SECONDS;
     setTimeLeft(TURN_SECONDS);
-  }, [hud?.turn, hud?.aiming, gameKey]);
+  }, [hud?.turn, hud?.aiming, gameKey, isLive]);
   useEffect(() => {
     if (!hud?.aiming || hud.gameOver || paused || !myTurn) return;
     // ao vivo o relógio é do servidor (o poll atualiza timeLeft e
@@ -1575,6 +1690,30 @@ function GameScreen({
     return () => clearInterval(iv);
   }, [hud?.aiming, hud?.gameOver, hud?.turn, paused, myTurn]);
 
+  // Versão 2.65 (ao vivo): o relógio é o PRAZO DO SERVIDOR — o cliente
+  // só EXIBE. A cada 500 ms calcula o restante a partir do deadline
+  // (turnDeadlineMs) com o relógio local: desce de 1 em 1 segundo, sem
+  // pulo e sem drift. Durante a tacada em voo o número CONGELA (o
+  // servidor não aplica a falta no meio da física, então o prazo não
+  // vale enquanto as bolas rolam); sem prazo (bola na mão) mostra 30.
+  // Quando o tempo zera na minha vez, o efeito do liveTimeout abaixo
+  // avisa o servidor — que aplica a falta de qualquer jeito no poll.
+  useEffect(() => {
+    if (!isLive) return;
+    const iv = setInterval(() => {
+      const s = liveSessionRef.current;
+      if (!s || s.status !== "playing") return;
+      if (s.shotInFlight) return; // tacada em voo: o relógio pausa
+      const deadline = liveDeadlineRef.current;
+      const secs = deadline > 0 ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : TURN_SECONDS;
+      if (secs !== timeLeftRef.current) {
+        timeLeftRef.current = secs;
+        setTimeLeft(secs);
+      }
+    }, 500);
+    return () => clearInterval(iv);
+  }, [isLive, gameKey]);
+
   // Versão 2.45 (ao vivo): quando o relógio do servidor zera na minha
   // vez, avisa o servidor para aplicar a falta (o poll aplicaria de
   // qualquer jeito na próxima batida — isso só adianta o relógio).
@@ -1588,8 +1727,9 @@ function GameScreen({
     void api
       .liveTimeout({ profileId: profile.id, sessionId: launch.live.sessionId })
       .then(({ session }) => {
-        liveVersionRef.current = session.version;
-        liveSessionRef.current = session;
+        // v2.65: a resposta traz o prazo do PRÓXIMO turno — aplica na
+        // hora, sem esperar o poll (mesmo motivo do posicionamento)
+        applyLiveSessionNow(session);
         engineRef.current?.applyLiveState(toEngineLiveState(session));
       })
       .catch(() => undefined)
@@ -1735,8 +1875,21 @@ function GameScreen({
     // opponent their own real level
     const persona = !isP0 && cfg.opponent === "ai" && !cfg.online ? AI_LEVELS[cfg.difficulty] : undefined;
     const level = isP0 ? profile.level : (cfg.opponentLevel ?? persona?.level);
-    const photo = isP0 ? profile.photoUrl : cfg.opponentPhotoUrl || undefined;
-    const avatarDef = avatarByKey(isP0 ? profile.avatar : opponentAvatar);
+    // Foto de perfil na partida (v2.65): a placa mostrava um ícone
+    // genérico quando a foto do jogo estava equipada. O avatarKey
+    // "foto-..." tem a imagem real em AVATAR_IMAGES, mas a placa só
+    // olhava photoUrl — que só existe para foto enviada (a foto do
+    // jogo nunca vai para lá, nem no matchmaking nem no getState).
+    // Mesma resolução do AvatarBadge: foto do jogo vence, depois a
+    // foto enviada, depois a imagem do avatar (ex.: Esfera do Dragão),
+    // e só então o ícone.
+    const avatarKey = isP0 ? profile.avatar : opponentAvatar;
+    const rawPhoto = isP0 ? profile.photoUrl : cfg.opponentPhotoUrl || undefined;
+    const plateImg =
+      (avatarKey.startsWith("foto-") ? AVATAR_IMAGES[avatarKey] : undefined) ??
+      rawPhoto ??
+      AVATAR_IMAGES[avatarKey];
+    const avatarDef = avatarByKey(avatarKey);
     const AvatarIcon = avatarDef.icon;
     const frameBorder = isP0 && frameCss && frameCss !== "transparent" ? frameCss : "#f5c542";
     return (
@@ -1755,8 +1908,8 @@ function GameScreen({
           role="img"
           aria-label={tr("Avatar de {name}", { name })}
         >
-          {photo ? (
-            <img src={photo} alt="" className="h-full w-full object-cover" />
+          {plateImg ? (
+            <img src={plateImg} alt="" className="h-full w-full object-cover" />
           ) : (
             <AvatarIcon size={26} strokeWidth={2.2} aria-hidden />
           )}
@@ -1962,7 +2115,15 @@ function GameScreen({
           >
             <p className="overflow-hidden text-[11px] leading-tight font-bold whitespace-nowrap text-ellipsis text-white" style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}>
               {chatPhrase ??
-                (hud.message || (hud.turn === 0 || cfg.opponent === "local" ? tr("Sua vez de jogar") : tr("A IA está pensando…"))) +
+                (hud.message ||
+                  // v2.65: numa partida ONLINE o adversário é uma pessoa
+                  // real — o texto reserva não pode dizer "A IA está
+                  // pensando…" quando é a vez dele. Mostra o nome dele.
+                  (hud.turn === 0 || cfg.opponent === "local"
+                    ? tr("Sua vez de jogar")
+                    : isLive
+                      ? tr("Vez de {name}", { name: cfg.opponentName })
+                      : tr("A IA está pensando…"))) +
                   (!chatPhrase && hud.subMessage && hud.subMessage.length <= 18 ? ` · ${hud.subMessage}` : "")}
             </p>
           </div>
@@ -2000,8 +2161,10 @@ function GameScreen({
             // dragging only aims: the cue turns around the cue ball while
             // the table stays fixed vertical (reference layout). The
             // Configurações → Controle sensitivity scales the drag:
-            // "Fina" turns the cue at 45% speed for precise shots
-            const sens = aimFine ? 0.45 : 1;
+            // "Baixa" turns the cue at 45% speed for precise shots;
+            // "Normal" (0.7) is the default — ~30% heavier than the old
+            // 1.0, which the owner asked to be a bit heavier (v2.65).
+            const sens = AIM_SENSITIVITY_FACTORS[aimSens];
             eng.setAimFromDrag(dx * sens, dy * sens);
           }}
           onPointerUp={() => {
@@ -2388,25 +2551,26 @@ function GameScreen({
             {menuView === "controle" && (
               <div className="px-4 pt-2 pb-4">
                 <p className="text-[13px] font-bold text-sky-100">{tr("Sensibilidade da mira")}</p>
-                <div className="mt-1.5 grid grid-cols-2 gap-2" role="group" aria-label={tr("Sensibilidade da mira")}>
+                <div className="mt-1.5 grid grid-cols-3 gap-2" role="group" aria-label={tr("Sensibilidade da mira")}>
                   {(
                     [
-                      { id: false, label: tr("Normal") },
-                      { id: true, label: tr("Fina") },
+                      { id: "baixa", label: tr("Baixa") },
+                      { id: "normal", label: tr("Normal") },
+                      { id: "alta", label: tr("Alta") },
                     ] as const
                   ).map((opt) => (
                     <button
                       key={opt.label}
                       type="button"
-                      aria-pressed={aimFine === opt.id}
+                      aria-pressed={aimSens === opt.id}
                       onClick={() => {
-                        setAimFine(opt.id);
-                        localStorage.setItem("gg-aim", opt.id ? "fina" : "normal");
+                        setAimSens(opt.id);
+                        saveAimSensitivity(opt.id);
                       }}
                       className="rounded-lg px-3 py-2.5 text-sm font-black text-white"
                       style={{
                         background:
-                          aimFine === opt.id
+                          aimSens === opt.id
                             ? "linear-gradient(180deg, #38bdf8, #0284c7)"
                             : "linear-gradient(180deg, rgba(3,44,99,0.55), rgba(3,44,99,0.55))",
                         border: "1.5px solid rgba(147,197,253,0.85)",
@@ -2417,7 +2581,7 @@ function GameScreen({
                     </button>
                   ))}
                 </div>
-                <p className="mt-2.5 text-xs leading-relaxed font-semibold text-sky-200/90">{tr("Arraste o dedo na mesa para girar a mira em volta da bola branca. Na barra de Força, puxe de cima para baixo e solte para tacar — a mira Fina gira o taco mais devagar, pra ajustar o ângulo nos detalhes.")}</p>
+                <p className="mt-2.5 text-xs leading-relaxed font-semibold text-sky-200/90">{tr("Arraste o dedo na mesa para girar a mira em volta da bola branca. Na barra de Força, puxe de cima para baixo e solte para tacar — a mira Baixa gira o taco mais devagar, pra ajustar o ângulo nos detalhes.")}</p>
                 <div className="my-3.5 border-t border-white/25" aria-hidden />
                 {!isLive && (
                   <button
@@ -2738,6 +2902,9 @@ function Lobby({
   const { lang, setLang } = useLang();
   const [sheet, setSheet] = useState<GameMode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  // Versão 2.65: sensibilidade do taco nas Configurações (mesma
+  // escolha do menu da partida, salva no aparelho).
+  const [aimSens, setAimSens] = useState<AimSensitivity>(() => readAimSensitivity());
   const [showStreak, setShowStreak] = useState(false);
   // Download do app (Versão 2.44): botão discreto no fim da tela
   // inicial — só aparece quando o APK existe no servidor (o probe HEAD
@@ -3349,13 +3516,50 @@ function Lobby({
                 ))}
               </span>
             </div>
+            {/* Versão 2.65: sensibilidade do taco — a mesma do menu da
+                partida, salva no aparelho e aplicada na mira na hora.
+                "Normal" (padrão) já é ~30% mais pesada que o 1.0 antigo.
+                Empilhada (rótulo em cima, botões embaixo): na fileira
+                única o "Baixa" sobrepunha o "Sensibilidade" porque o
+                modal é mais estreito que a tela. */}
+            <div className="gg-btn-ghost w-full px-4 py-3">
+              <span className="flex items-center gap-2 text-[15px] font-bold">
+                <Target size={18} className="shrink-0" />{tr("Sensibilidade do taco")}</span>
+              <span className="mt-2.5 grid grid-cols-3 gap-1.5" role="group" aria-label={tr("Sensibilidade do taco")}>
+                {(
+                  [
+                    { id: "baixa", label: tr("Baixa") },
+                    { id: "normal", label: tr("Normal") },
+                    { id: "alta", label: tr("Alta") },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={aimSens === opt.id}
+                    onClick={() => {
+                      setAimSens(opt.id);
+                      saveAimSensitivity(opt.id);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-[13px] font-black whitespace-nowrap ${
+                      aimSens === opt.id
+                        ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
+                        : "bg-black/40 text-[var(--dim)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </span>
+              <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("A mira fica mais pesada ou mais leve ao arrastar o dedo na mesa.")}</p>
+            </div>
             <button
               type="button"
               className="gg-btn-ghost flex w-full items-center gap-2 px-4 py-3 text-[15px] font-bold"
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.64</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.65</p>
           </div>
         </Modal>
       )}
@@ -3368,8 +3572,10 @@ function Lobby({
 // server pairs two waiting players of the same mode whose levels differ
 // by AT MOST 10 — the band never widens, the search just keeps waiting.
 // While searching, this screen polls the queue every 2.5s; when a pair
-// forms, the opponent's real identity (name, avatar/photo, level) shows
-// here and "Jogar partida" launches the match with them on the plate.
+// forms (v2.65), the match opens BY ITSELF — no confirm button: the
+// opponent's real identity (name, avatar/photo, level) shows briefly
+// while the table loads. The friend-invite flow is separate and keeps
+// its own "Jogar partida" button.
 type OnlineOpponent = {
   profileId: number;
   name: string;
@@ -3396,6 +3602,10 @@ function OnlineScreen({
   const [band, setBand] = useState({ min: Math.max(1, profile.level - 10), max: profile.level + 10 });
   const [elapsed, setElapsed] = useState(0);
   const inQueueRef = useRef(false);
+  // Versão 2.65: achou oponente na fila, entra na mesa direto — sem
+  // botão de confirmar. A trava impede o auto-start de disparar duas
+  // vezes (o efeito roda de novo quando o estado muda).
+  const autoStartRef = useRef(false);
   const searching = phase === "searching";
 
   const pollQ = useQuery({
@@ -3495,15 +3705,26 @@ function OnlineScreen({
       startMatch({ config, live: { sessionId: session.sessionId } });
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não foi possível abrir a partida ao vivo."));
+      // auto-start da fila (v2.65): se abrir a partida falhar, volta
+      // para a busca em vez de ficar preso na tela de encontrada
+      autoStartRef.current = false;
+      setPhase("idle");
+      setOpponent(null);
     } finally {
       setLiveStarting(false);
     }
   };
 
-  const play = () => {
-    if (!opponent) return;
-    startAgainst(opponent, mode);
-  };
+  // Versão 2.65: o par formou na fila pública — entra na mesa direto,
+  // sem botão de confirmar. O convite por código NÃO passa por aqui:
+  // ele tem o próprio botão na tela de convite.
+  useEffect(() => {
+    if (phase === "matched" && opponent && !autoStartRef.current) {
+      autoStartRef.current = true;
+      void startAgainst(opponent, mode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, opponent, mode]);
 
   // ---------------------------------------------------- convite de amigo --
   // Versão 2.15: "Convidar amigo" creates a short code on the server; the
@@ -3670,18 +3891,14 @@ function OnlineScreen({
                 <Medal size={11} aria-hidden /> {tr("Nv. {level}", { level: opponent.level })}
               </span>
             </div>
-            <div className="mt-3 flex justify-center gap-2">
-              <button
-                type="button"
-                className="gg-btn-gold inline-flex items-center gap-1.5 px-5 py-2.5 text-sm disabled:opacity-45"
-                onClick={play}
-                disabled={liveStarting}
-              >
-                <Play size={15} fill="currentColor" aria-hidden /> {liveStarting ? tr("Abrindo partida…") : tr("Jogar partida")}
-              </button>
-              <button type="button" className="gg-btn-ghost px-4 py-2.5 text-sm" onClick={cancelSearch}>
-                Cancelar
-              </button>
+            {/* Versão 2.65: sem botão de confirmar — achou oponente, a
+                partida abre sozinha (o efeito do auto-start dispara
+                startAgainst assim que o par forma). Enquanto abre,
+                mostra o adversário e o carregando. */}
+            <div className="mt-3 flex justify-center">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-black/40 px-4 py-2 text-sm font-black text-white">
+                <Loader2 size={15} className="animate-spin text-[var(--gold)]" aria-hidden /> {tr("Abrindo partida…")}
+              </span>
             </div>
             {matchedWager && (
               <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.55)] bg-black/40 px-3 py-1 text-xs font-black text-[var(--gold)]">
