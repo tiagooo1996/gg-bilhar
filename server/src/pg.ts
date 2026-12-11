@@ -50,7 +50,7 @@
 //   candidatos falharem.
 //
 // Migrations: na subida, o servidor aplica supabase/migrations/
-// 0001–0012.sql na ordem, com UM cliente do pool. Os arquivos são
+// 0001–0014.sql na ordem, com UM cliente do pool. Os arquivos são
 // idempotentes (IF NOT EXISTS / ADD COLUMN IF NOT EXISTS), então
 // rodar de novo com o banco pronto não muda nada — é só uma rede de
 // segurança: se o dono já rodou a migration no SQL Editor do
@@ -87,6 +87,7 @@ const PG_MIGRATION_FILES = [
   "0011_tournament_events_no_bots.sql",
   "0012_seguranca_sessoes_ledger.sql",
   "0013_likes_perfil_publico.sql",
+  "0014_login_streak.sql",
 ] as const;
 
 export interface PgConnection {
@@ -444,7 +445,7 @@ export async function createPgConnection(databaseUrl: string): Promise<PgConnect
   }
 }
 
-/** Aplica as migrations do Supabase (0001–0012) com um cliente do
+/** Aplica as migrations do Supabase (0001–0014) com um cliente do
  * pool. Idempotente: pode rodar toda vez que o servidor sobe. */
 export async function applyPgMigrations(pool: Pool, root: string): Promise<void> {
   const client = await pool.connect();

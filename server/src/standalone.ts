@@ -123,7 +123,7 @@ const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().le
 // ------------------------------------------------------------------ db -----
 // Dois modos, escolhidos pela variável DATABASE_URL (ver schema.ts):
 // - COM DATABASE_URL: Postgres do Supabase (pg.ts + schema pg-core).
-//   As migrations supabase/migrations/0001–0012 são aplicadas na subida
+//   As migrations supabase/migrations/0001–0014 são aplicadas na subida
 //   (idempotente — com o banco pronto, não muda nada). Se a conexão
 //   falhar ou faltar tabela, o servidor MORRE com erro claro no log em
 //   vez de subir fingindo que o banco está ligado.
