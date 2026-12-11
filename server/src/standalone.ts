@@ -123,12 +123,12 @@ const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().le
 // ------------------------------------------------------------------ db -----
 // Dois modos, escolhidos pela variável DATABASE_URL (ver schema.ts):
 // - COM DATABASE_URL: Postgres do Supabase (pg.ts + schema pg-core).
-//   As migrations supabase/migrations/0001–0014 são aplicadas na subida
+//   As migrations supabase/migrations/0001–0015 são aplicadas na subida
 //   (idempotente — com o banco pronto, não muda nada). Se a conexão
 //   falhar ou faltar tabela, o servidor MORRE com erro claro no log em
 //   vez de subir fingindo que o banco está ligado.
 // - SEM DATABASE_URL: SQLite local em disco (libsql + drizzle), com as
-//   migrations drizzle/0001–0024 aplicadas na subida, como sempre.
+//   migrations drizzle/0001–0028 aplicadas na subida, como sempre.
 
 // Os diretórios são criados ANTES de abrir o banco: o cliente libsql
 // falha se a pasta ainda não existir.
@@ -149,7 +149,7 @@ if (databaseUrlConfigured) {
     );
     if (tables < 28) {
       throw new Error(
-        `só ${tables}/28 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0012 no SQL Editor do Supabase`,
+        `só ${tables}/28 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0015 no SQL Editor do Supabase`,
       );
     }
   } catch (e) {
@@ -164,7 +164,7 @@ if (databaseUrlConfigured) {
 } else {
   const libsql = createClient({ url: `file:${DB_PATH}` });
   db = drizzle(libsql, { schema });
-  // Aplica as migrations SQLite (drizzle/0001–0024) na subida. O
+  // Aplica as migrations SQLite (drizzle/0001–0028) na subida. O
   // migrador do drizzle grava o que já foi aplicado e só roda o que
   // falta — subir de novo com o banco pronto não reaplica nada.
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });

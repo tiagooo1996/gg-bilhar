@@ -1125,6 +1125,100 @@ type PassRewardData = PassConfigData["tiers"][number]["free"];
  * swaps its banner and rewrites every tier's rewards (coins, gems or
  * any catalog item, per track) — the pass screen and the reward claims
  * read the saved configuration, never a hardcoded copy. */
+// ------------------------------------------------------------ Liga GG --
+// Versão 2.66: o dono edita os pontos necessários por divisão, o bônus %
+// por vitória online e o prêmio de fim de temporada de cada divisão. A
+// primeira divisão sempre começa em 0 pontos; os pontos precisam subir
+// de divisão em divisão (o servidor valida na hora de salvar).
+const LEAGUE_DIVISION_NAMES_ADMIN = ["Iniciante", "Amador I", "Amador II", "Profissional I", "Profissional II", "Mestre I", "Mestre II", "Lenda GG"];
+type LeagueConfigData = ApiResponse<typeof api, "adminGetSettings">["leagueConfig"];
+type LeagueDivisionData = LeagueConfigData["divisions"][number];
+
+function LeagueEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
+  const [draft, setDraft] = useState<LeagueConfigData | null>(null);
+  const config = draft ?? settingsQ.data?.leagueConfig ?? null;
+
+  const save = useMutation({
+    mutationFn: async () => api.adminUpdateLeagueConfig({ ...adminAuth(callerId), config: config! }),
+    onSuccess: () => {
+      toast("Liga salva — pontos, bônus e prêmios já estão valendo.");
+      setDraft(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["league"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar a liga."),
+  });
+
+  if (!config) {
+    return (
+      <div className="gg-panel p-4">
+        <p className="font-black">Editar a Liga GG</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando a configuração da liga…</p>
+      </div>
+    );
+  }
+
+  const setDivision = (i: number, patch: Partial<LeagueDivisionData>) =>
+    setDraft({ ...config, divisions: config.divisions.map((d, j) => (j === i ? { ...d, ...patch } : d)) });
+
+  return (
+    <div className="gg-panel p-4">
+      <p className="font-black">Editar a Liga GG — divisões, bônus e prêmios</p>
+      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+        Temporada de 7 dias: vitória online vale +10 pontos, derrota tira 3 (mínimo 0). O bônus % é pago
+        em moedas a mais na vitória online, e o prêmio é pago no fim da temporada conforme a divisão
+        alcançada. A primeira divisão sempre começa em 0 pontos e os pontos precisam subir de divisão
+        em divisão.
+      </p>
+      <div className="mt-3 space-y-3">
+        {config.divisions.map((d, i) => (
+          <div key={i} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
+            <p className="font-black">{LEAGUE_DIVISION_NAMES_ADMIN[i] ?? `Divisão ${i + 1}`}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <NumField
+                label="Pontos necessários"
+                value={String(d.points)}
+                onChange={(v) => setDivision(i, { points: Math.max(0, intOf(v)) })}
+                min={0}
+              />
+              <NumField
+                label="Bônus % por vitória"
+                value={String(d.bonusPct)}
+                onChange={(v) => setDivision(i, { bonusPct: Math.max(0, Math.min(500, intOf(v))) })}
+                min={0}
+                max={500}
+              />
+              <NumField
+                label="Prêmio — moedas"
+                value={String(d.prizeCoins)}
+                onChange={(v) => setDivision(i, { prizeCoins: Math.max(0, intOf(v)) })}
+                min={0}
+              />
+              <NumField
+                label="Prêmio — diamantes"
+                value={String(d.prizeGems)}
+                onChange={(v) => setDivision(i, { prizeGems: Math.max(0, intOf(v)) })}
+                min={0}
+              />
+            </div>
+            {i === 0 && <p className="mt-1 text-[11px] font-semibold text-[var(--dim)]">A primeira divisão sempre começa em 0 pontos.</p>}
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="gg-btn-primary mt-4 w-full py-3"
+        disabled={save.isPending || !draft}
+        onClick={() => save.mutate()}
+      >
+        {save.isPending ? "Salvando…" : "Salvar Liga"}
+      </button>
+    </div>
+  );
+}
+
 function PassEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
   const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
@@ -2987,7 +3081,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "itens" | "recarga" | "passe" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "itens" | "recarga" | "passe" | "liga" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -3029,6 +3123,7 @@ export function AdminScreen({
     itens: { title: "Loja e Itens", desc: "Crie, edite e remova itens do catálogo da loja — valem na hora no jogo." },
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
+    liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
     economia: { title: "Economia do jogo", desc: "Moedas iniciais, recompensa diária, prêmio de vitória e gemas por nível." },
     torneios: { title: "Torneios", desc: "Crie torneios de evento, edite a premiação e libere as inscrições." },
     roleta: { title: "Roleta de Prêmios", desc: "Prêmios da roleta, chances de cada um e anúncios premiados." },
@@ -3179,6 +3274,7 @@ export function AdminScreen({
         {tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
         {tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
         {tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
+        {tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
         {tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
         {tabBtn("torneios", "Torneios", <Trophy size={16} aria-hidden />)}
         {tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
@@ -3244,6 +3340,7 @@ export function AdminScreen({
       {tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
       {tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
       {tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
+      {tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
       {tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
       {tab === "torneios" && <TournamentsTab toast={toast} callerId={currentProfileId} />}
       {tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}

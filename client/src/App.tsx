@@ -120,7 +120,7 @@ import { abilityDesc, abilityName, getLang, getLocale, itemBlurb, itemName, Lang
 const FIELDS = actionFields<typeof Actions>();
 
 type GameState = ApiResponse<typeof api, "getState">;
-type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta";
+type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga";
 
 const fmt = (n: number) => n.toLocaleString(getLocale());
 // Compact form for tight spots (XP bars, wallet chips, pack cards):
@@ -3391,6 +3391,7 @@ function Lobby({
       <div className="mt-3 grid grid-cols-4 gap-2">
         {menuBtn(tr("Torneios"), <Swords size={24} />, () => go("tournaments"))}
         {menuBtn(tr("Ranking"), <Trophy size={24} />, () => go("ranking"))}
+        {menuBtn(tr("Liga"), <Crown size={24} />, () => go("liga"))}
         {menuBtn(tr("Missões"), <Target size={24} />, () => go("missions"), pendingMissions)}
         {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"))}
         {menuBtn(tr("Anúncios"), <Clapperboard size={24} />, () => go("ads"))}
@@ -7772,6 +7773,140 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   );
 }
 
+// ------------------------------------------------------------ Liga GG --
+// Versão 2.66: escada de divisões por temporada de 7 dias — uma lista
+// vertical só, sem poluição visual: emblema, nome, pontos necessários,
+// bônus % e prêmio de fim de temporada. A divisão atual fica em
+// destaque (borda dourada + "SUA POSIÇÃO") e o topo mostra a contagem
+// da temporada. Só partidas online valem pontos (+10 vitória, -3 derrota).
+const LEAGUE_DIVISION_STYLE: Array<{ icon: ReactNode; color: string }> = [
+  { icon: <Medal size={26} />, color: "#9aa3b2" },
+  { icon: <Shield size={26} />, color: "#4ade80" },
+  { icon: <Shield size={26} />, color: "#22d3ee" },
+  { icon: <Star size={26} />, color: "#a855f7" },
+  { icon: <Sparkles size={26} />, color: "#8b5cf6" },
+  { icon: <Medal size={26} />, color: "#f5c542" },
+  { icon: <Trophy size={26} />, color: "#f59e0b" },
+  { icon: <Crown size={26} />, color: "#ffd700" },
+];
+const LEAGUE_DIVISION_NAMES = ["Iniciante", "Amador I", "Amador II", "Profissional I", "Profissional II", "Mestre I", "Mestre II", "Lenda GG"] as const;
+
+type LeagueData = ApiResponse<typeof api, "getLeague">;
+
+function leagueCountdown(endsAt: number): string {
+  const ms = Math.max(0, endsAt - Date.now());
+  const d = Math.floor(ms / 86400000);
+  const h = Math.floor((ms % 86400000) / 3600000);
+  return `${d}d ${h}h`;
+}
+
+function LeagueScreen({ state, back }: { state: GameState; back: () => void }) {
+  const { profile } = state;
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((x) => x + 1), 60000);
+    return () => clearInterval(t);
+  }, []);
+  const leagueQ = useQuery({ queryKey: ["league", profile.id], queryFn: () => api.getLeague({ profileId: profile.id }) });
+  const lg: LeagueData | undefined = leagueQ.data;
+  const division = lg ? lg.division : state.league.division;
+  const points = lg ? lg.points : state.league.points;
+  const divisions = lg?.divisions;
+  const next = divisions ? divisions[division + 1] : undefined;
+  const current = divisions ? divisions[division] : undefined;
+  const progress = current && next ? Math.min(1, Math.max(0, (points - current.points) / (next.points - current.points))) : 1;
+  return (
+    <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+      <ScreenHeader title={tr("Liga GG")} onBack={back} />
+      {leagueQ.isPending && !lg ? (
+        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]">{tr("Carregando a Liga…")}</p>
+      ) : (
+        <>
+          <div className="gg-panel mt-4 p-4 text-center">
+            <p className="flex items-center justify-center gap-2 text-sm font-black text-[var(--gold)]">
+              <Clock size={16} aria-hidden /> {tr("A liga acaba em:")} {lg ? leagueCountdown(lg.seasonEndsAt) : leagueCountdown(state.league.seasonEndsAt)}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("Só partidas online contam para a liga: vitória +10 pontos, derrota -3.")}</p>
+          </div>
+
+          {lg?.seasonPrize && (
+            <div className="gg-panel mt-3 p-4 text-center" style={{ border: "1px solid var(--gold)", background: "rgba(245,197,66,0.08)" }}>
+              <p className="font-black text-[var(--gold)]">
+                {lg.seasonPrize.gems > 0
+                  ? tr("Você ganhou {coins} moedas e {gems} diamantes pelo fim da temporada!", { coins: fmt(lg.seasonPrize.coins), gems: fmt(lg.seasonPrize.gems) })
+                  : tr("Você ganhou {coins} moedas pelo fim da temporada!", { coins: fmt(lg.seasonPrize.coins) })}
+              </p>
+              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">{tr("Divisão alcançada:")} {tr(LEAGUE_DIVISION_NAMES[lg.seasonPrize.division] ?? "Iniciante")}</p>
+            </div>
+          )}
+
+          <div className="gg-panel mt-3 p-4 text-center" style={{ border: "1px solid var(--gold)" }}>
+            <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("SUA POSIÇÃO")}</p>
+            <p className="mt-1 flex items-center justify-center gap-2 text-2xl font-black">
+              <span style={{ color: LEAGUE_DIVISION_STYLE[division]?.color }}>{LEAGUE_DIVISION_STYLE[division]?.icon}</span>
+              {tr(LEAGUE_DIVISION_NAMES[division] ?? "Iniciante")}
+            </p>
+            <p className="mt-1 text-sm font-bold text-[var(--dim)]">
+              {fmt(points)} {tr("pontos")} • {tr("Melhor divisão")}: {tr(LEAGUE_DIVISION_NAMES[Math.max(division, lg?.bestDivision ?? state.league.bestDivision)] ?? "Iniciante")}
+            </p>
+            {next ? (
+              <>
+                <div className="mx-auto mt-3 h-2 w-full max-w-xs overflow-hidden rounded-full bg-[var(--border)]">
+                  <div className="h-full rounded-full bg-[var(--gold)]" style={{ width: `${Math.round(progress * 100)}%` }} />
+                </div>
+                <p className="mt-2 text-xs font-black text-[var(--gold)]">
+                  {tr("Próxima divisão:")} {tr(LEAGUE_DIVISION_NAMES[division + 1] ?? "Iniciante")} — {tr("Faltam {n} pontos", { n: fmt(next.points - points) })}
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-xs font-black text-[var(--gold)]">{tr("Você já está na divisão mais alta!")}</p>
+            )}
+          </div>
+
+          <div className="mt-3 space-y-2">
+            {(divisions ?? []).map((d, i) => {
+              const isCurrent = i === division;
+              const style = LEAGUE_DIVISION_STYLE[i]!;
+              return (
+                <div
+                  key={i}
+                  className="gg-panel flex items-center gap-3 p-3"
+                  style={isCurrent ? { border: "1px solid var(--gold)", background: "rgba(245,197,66,0.08)" } : undefined}
+                >
+                  <span className="flex w-10 shrink-0 items-center justify-center" style={{ color: style.color }} aria-hidden>
+                    {style.icon}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2 font-black">
+                      <span className="truncate">{tr(LEAGUE_DIVISION_NAMES[i] ?? "Iniciante")}</span>
+                      {isCurrent && (
+                        <span className="shrink-0 rounded bg-[var(--gold)] px-1.5 py-px text-[9px] font-black tracking-wide text-black uppercase">
+                          {tr("SUA POSIÇÃO")}
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] font-semibold text-[var(--dim)]">
+                      {tr("{n} pontos", { n: fmt(d.points) })} • +{d.bonusPct}% {tr("Bônus por vitória online")}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] font-semibold text-[var(--dim)]">
+                      {tr("Prêmio de fim de temporada")}: {fmt(d.prizeCoins)} {tr("moedas")}
+                      {d.prizeGems > 0 ? ` + ${fmt(d.prizeGems)} ${tr("diamantes")}` : ""}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <button type="button" className="gg-btn-primary mt-4 w-full py-3" onClick={back}>
+            {tr("Entendi")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RankingScreen({ state, back, go, toast }: { state: GameState; back: () => void; go: (s: Screen) => void; toast: (m: string) => void }) {
   const { profile } = state;
   const [board, setBoard] = useState<"nivel" | "vitorias">("nivel");
@@ -7803,6 +7938,10 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
           </p>
         )}
       </div>
+
+      <button type="button" className="gg-btn-ghost mt-3 flex w-full items-center justify-center gap-2 py-2.5 text-sm" onClick={() => go("liga")}>
+        <Crown size={16} aria-hidden /> {tr("Ver Liga")}
+      </button>
 
       <div className="mt-3 grid grid-cols-2 gap-2" role="tablist" aria-label={tr("Quadro do Rank Global")}>
         {(
@@ -8513,6 +8652,20 @@ function AppShell() {
   });
   const [screen, setScreen] = useState<Screen>("lobby");
   const [launch, setLaunch] = useState<LaunchInfo | null>(null);
+  const appRootRef = useRef<HTMLDivElement>(null);
+  // Versão 2.66: ao trocar de tela, voltar ao topo. A raiz rolável do
+  // espaço é um div fixed com overflow auto (o shell do Hatch) — o
+  // window nunca rola — então zerar o scroll dos ancestrais do App.
+  // Sem isso, abrir a Liga (ou qualquer tela) a partir de uma tela
+  // rolada caía no meio da tela nova, escondendo o topo.
+  useEffect(() => {
+    let el: HTMLElement | null = appRootRef.current;
+    while (el) {
+      if (el.scrollTop > 0) el.scrollTop = 0;
+      el = el.parentElement;
+    }
+    window.scrollTo(0, 0);
+  }, [screen]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const toast = (m: string) => {
@@ -8751,7 +8904,7 @@ function AppShell() {
   const pendingMissions = state.missions.filter((m) => m.progress >= m.target && !m.claimed).length;
 
   return (
-    <div className="min-h-dvh pb-24" style={{ background: "radial-gradient(120% 70% at 50% 0%, #22104a 0%, #07030d 55%)", overflowX: "clip" }}>
+    <div ref={appRootRef} className="min-h-dvh pb-24" style={{ background: "radial-gradient(120% 70% at 50% 0%, #22104a 0%, #07030d 55%)", overflowX: "clip" }}>
       {screen === "lobby" && (
         <Lobby state={state} go={setScreen} startMatch={setLaunch} toast={toast} switchProfile={switchProfile} />
       )}
@@ -8779,6 +8932,7 @@ function AppShell() {
       {screen === "friends" && <FriendsScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "profile" && <ProfileScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "ranking" && <RankingScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
+      {screen === "liga" && <LeagueScreen state={state} back={() => setScreen("lobby")} />}
       {screen === "missions" && <MissionsScreen state={state} back={() => setScreen("lobby")} toast={toast} />}
       {screen === "achievements" && <AchievementsScreen state={state} back={() => setScreen("lobby")} />}
       {screen === "tournaments" && (

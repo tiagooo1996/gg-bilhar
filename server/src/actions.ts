@@ -1430,6 +1430,269 @@ export function dailyStreakView(
   return { streak: current, canClaim: !collectedToday, nextDay: next.day, nextCoins: next.coins, nextGems: next.gems, track };
 }
 
+// ---------------------------------------------------------------- Liga GG --
+// Versão 2.66: escada de divisões por temporada de 7 dias, no mesmo
+// espírito da tela de liga que o dono mandou de referência (tênis),
+// mas limpa e nas cores do GG. Só partida ONLINE alimenta a liga —
+// vitória contra a IA (ou local) não soma, igual ao Rank Global.
+// Vitória +10 pontos, derrota -3 (mínimo 0). A divisão dá um bônus
+// em moedas por vitória online, pago pelo servidor junto com as
+// moedas da vitória. No fim da temporada o jogador recebe o prêmio
+// da divisão que alcançou e os pontos zeram — a liquidação é
+// preguiçosa (no getLeague/getState e no próximo resultado online),
+// nunca por cron, e a trava é a atualização condicional por
+// temporada: só o primeiro chamador liquida e paga o prêmio.
+
+const LEAGUE_SEASON_MS = 7 * 24 * 60 * 60 * 1000;
+// Segunda-feira 2026-12-14 00:00 UTC: início da temporada 0.
+const LEAGUE_EPOCH_MS = Date.UTC(2026, 11, 14);
+const LEAGUE_WIN_POINTS = 10;
+const LEAGUE_LOSS_POINTS = 3;
+
+const leagueDivisionSchema = z.object({
+  points: z.number().int().min(0).max(100000),
+  bonusPct: z.number().int().min(0).max(500),
+  prizeCoins: z.number().int().min(0).max(1000000),
+  prizeGems: z.number().int().min(0).max(10000),
+});
+const leagueConfigSchema = z.object({
+  divisions: z.array(leagueDivisionSchema).length(8),
+});
+type LeagueConfig = z.infer<typeof leagueConfigSchema>;
+
+const DEFAULT_LEAGUE_CONFIG: LeagueConfig = {
+  divisions: [
+    { points: 0, bonusPct: 0, prizeCoins: 100, prizeGems: 0 },
+    { points: 20, bonusPct: 10, prizeCoins: 300, prizeGems: 0 },
+    { points: 50, bonusPct: 20, prizeCoins: 600, prizeGems: 5 },
+    { points: 90, bonusPct: 30, prizeCoins: 1000, prizeGems: 10 },
+    { points: 140, bonusPct: 40, prizeCoins: 1500, prizeGems: 15 },
+    { points: 200, bonusPct: 50, prizeCoins: 2500, prizeGems: 25 },
+    { points: 280, bonusPct: 75, prizeCoins: 4000, prizeGems: 40 },
+    { points: 400, bonusPct: 100, prizeCoins: 7000, prizeGems: 75 },
+  ],
+};
+
+/** Nomes das divisões (a ordem é a mesma do config). */
+const LEAGUE_DIVISION_NAMES = [
+  "Iniciante",
+  "Amador I",
+  "Amador II",
+  "Profissional I",
+  "Profissional II",
+  "Mestre I",
+  "Mestre II",
+  "Lenda GG",
+] as const;
+
+async function getLeagueConfig(ctx: Ctx): Promise<LeagueConfig> {
+  const raw = await getTextSetting(ctx, "leagueConfig");
+  if (!raw) return DEFAULT_LEAGUE_CONFIG;
+  try {
+    const parsed = leagueConfigSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // documento corrompido volta para o padrão em vez de quebrar a liga
+  }
+  return DEFAULT_LEAGUE_CONFIG;
+}
+
+/** Id da temporada que contém o instante (períodos de 7 dias desde o epoch). */
+export function leagueSeasonIdOf(nowMs: number): number {
+  return Math.floor((nowMs - LEAGUE_EPOCH_MS) / LEAGUE_SEASON_MS);
+}
+
+/** Fim da temporada em epoch-ms (o instante em que a próxima começa). */
+export function leagueSeasonEndsAt(seasonId: number): number {
+  return LEAGUE_EPOCH_MS + (seasonId + 1) * LEAGUE_SEASON_MS;
+}
+
+/** Índice da divisão (0–7) para a quantidade de pontos. */
+export function leagueDivisionOf(points: number, config: LeagueConfig): number {
+  let div = 0;
+  for (let i = 0; i < config.divisions.length; i++) {
+    if (points >= (config.divisions[i]?.points ?? 0)) div = i;
+  }
+  return div;
+}
+
+/** Liquida a temporada anterior de um perfil, se ela já virou: paga o
+ * prêmio da divisão alcançada e zera os pontos para a nova temporada.
+ * A trava é a atualização condicional por temporada — só o primeiro
+ * chamador vira a temporada e paga o prêmio; os outros relêem o perfil
+ * já liquidado e não pagam nada. Primeira leitura (season 0) só
+ * carimba a temporada atual, sem prêmio. */
+async function settleLeagueSeason(ctx: Ctx, profile: ProfileRow): Promise<{
+  settled: boolean;
+  points: number;
+  seasonId: number;
+  division: number;
+  prizeCoins: number;
+  prizeGems: number;
+  prizeDivision: number;
+}> {
+  const db = ctx.db<typeof schema>();
+  const config = await getLeagueConfig(ctx);
+  const current = leagueSeasonIdOf(Date.now());
+  const oldSeason = profile.leagueSeasonId ?? 0;
+  const pointsNow = profile.leaguePoints ?? 0;
+  if (oldSeason === current) {
+    return {
+      settled: false,
+      points: pointsNow,
+      seasonId: current,
+      division: leagueDivisionOf(pointsNow, config),
+      prizeCoins: 0,
+      prizeGems: 0,
+      prizeDivision: 0,
+    };
+  }
+  if (oldSeason === 0) {
+    await db
+      .update(schema.profiles)
+      .set({ leagueSeasonId: current })
+      .where(
+        and(
+          eq(schema.profiles.id, profile.id),
+          eq(schema.profiles.leagueSeasonId, 0),
+        ),
+      );
+    return {
+      settled: false,
+      points: pointsNow,
+      seasonId: current,
+      division: leagueDivisionOf(pointsNow, config),
+      prizeCoins: 0,
+      prizeGems: 0,
+      prizeDivision: 0,
+    };
+  }
+  const oldDivision = leagueDivisionOf(pointsNow, config);
+  const prize = config.divisions[oldDivision]!;
+  const flipped = await db
+    .update(schema.profiles)
+    .set({
+      leaguePoints: 0,
+      leagueSeasonId: current,
+      leagueBestDivision: sql`CASE WHEN ${schema.profiles.leagueBestDivision} > ${oldDivision} THEN ${schema.profiles.leagueBestDivision} ELSE ${oldDivision} END`,
+    })
+    .where(
+      and(
+        eq(schema.profiles.id, profile.id),
+        eq(schema.profiles.leagueSeasonId, oldSeason),
+      ),
+    )
+    .returning({ id: schema.profiles.id });
+  if (!flipped[0]) {
+    // Outro chamador liquidou primeiro — relê o perfil já virado.
+    const fresh = await loadProfile(ctx, profile.id);
+    const freshPoints = fresh.leaguePoints ?? 0;
+    return {
+      settled: false,
+      points: freshPoints,
+      seasonId: fresh.leagueSeasonId ?? current,
+      division: leagueDivisionOf(freshPoints, config),
+      prizeCoins: 0,
+      prizeGems: 0,
+      prizeDivision: 0,
+    };
+  }
+  if (prize.prizeCoins > 0) {
+    const after = await creditCoins(ctx, profile.id, prize.prizeCoins);
+    await addLedger(ctx, profile.id, prize.prizeCoins, `Liga GG — prêmio da temporada (${LEAGUE_DIVISION_NAMES[oldDivision]})`, after ?? profile.coins + prize.prizeCoins, {
+      currency: "coins",
+      idempotencyKey: `league-season:${profile.id}:${oldSeason}`,
+    });
+  }
+  if (prize.prizeGems > 0) {
+    const after = await creditGems(ctx, profile.id, prize.prizeGems);
+    await addLedger(ctx, profile.id, prize.prizeGems, `Liga GG — prêmio da temporada (${LEAGUE_DIVISION_NAMES[oldDivision]})`, after ?? profile.gems + prize.prizeGems, {
+      currency: "gems",
+      idempotencyKey: `league-season-gems:${profile.id}:${oldSeason}`,
+    });
+  }
+  return {
+    settled: true,
+    points: 0,
+    seasonId: current,
+    division: 0,
+    prizeCoins: prize.prizeCoins,
+    prizeGems: prize.prizeGems,
+    prizeDivision: oldDivision,
+  };
+}
+
+/** Aplica o resultado de UMA partida online na liga: liquida a
+ * temporada se ela virou, soma +10 na vitória ou -3 na derrota
+ * (mínimo 0, por incremento atômico no banco) e devolve o bônus da
+ * divisão que o jogador tinha ANTES desta partida. Chamado só de
+ * applyMatchResult com origin "online" — o recordMatch e a sessão ao
+ * vivo já impedem a mesma partida de ser aplicada duas vezes, e o
+ * incremento atômico impede a perda de pontos em corrida. */
+async function applyLeagueMatch(ctx: Ctx, profile: ProfileRow, won: boolean): Promise<{
+  bonusPct: number;
+  points: number;
+  division: number;
+  divisionBefore: number;
+  settledPrize: { coins: number; gems: number; division: number } | null;
+}> {
+  const db = ctx.db<typeof schema>();
+  const config = await getLeagueConfig(ctx);
+  const settled = await settleLeagueSeason(ctx, profile);
+  const divisionBefore = settled.division;
+  const delta = won ? LEAGUE_WIN_POINTS : -LEAGUE_LOSS_POINTS;
+  const updated = await db
+    .update(schema.profiles)
+    .set({
+      leaguePoints: sql`CASE WHEN ${schema.profiles.leaguePoints} + ${delta} > 0 THEN ${schema.profiles.leaguePoints} + ${delta} ELSE 0 END`,
+    })
+    .where(eq(schema.profiles.id, profile.id))
+    .returning({ leaguePoints: schema.profiles.leaguePoints });
+  const points = updated[0]?.leaguePoints ?? Math.max(0, settled.points + delta);
+  const division = leagueDivisionOf(points, config);
+  if (division > (profile.leagueBestDivision ?? 0)) {
+    await db
+      .update(schema.profiles)
+      .set({ leagueBestDivision: division })
+      .where(
+        and(
+          eq(schema.profiles.id, profile.id),
+          sql`${schema.profiles.leagueBestDivision} < ${division}`,
+        ),
+      );
+  }
+  return {
+    bonusPct: config.divisions[divisionBefore]?.bonusPct ?? 0,
+    points,
+    division,
+    divisionBefore,
+    settledPrize: settled.settled
+      ? { coins: settled.prizeCoins, gems: settled.prizeGems, division: settled.prizeDivision }
+      : null,
+  };
+}
+
+/** Visão da liga para o getState (tela inicial): pontos e divisão
+ * atuais, fim da temporada e pontos para a próxima divisão. */
+async function leagueView(ctx: Ctx, profile: ProfileRow): Promise<{
+  points: number;
+  division: number;
+  bestDivision: number;
+  seasonEndsAt: number;
+  nextPoints: number | null;
+}> {
+  const config = await getLeagueConfig(ctx);
+  const settled = await settleLeagueSeason(ctx, profile);
+  const next = config.divisions[settled.division + 1];
+  return {
+    points: settled.points,
+    division: settled.division,
+    bestDivision: Math.max(profile.leagueBestDivision ?? 0, settled.division),
+    seasonEndsAt: leagueSeasonEndsAt(settled.seasonId),
+    nextPoints: next ? next.points : null,
+  };
+}
+
 function weekKey(): string {
   const d = new Date();
   const day = (d.getUTCDay() + 6) % 7;
@@ -2649,6 +2912,15 @@ const stateResponse = z.object({
    * saber quais fotos o perfil já pode equipar. */
   onlineWins: z.number(),
   unlockedPhotos: z.array(z.string()),
+  /** Liga GG (Versão 2.66): pontos e divisão atuais, melhor divisão,
+   * fim da temporada e pontos para a próxima divisão. */
+  league: z.object({
+    points: z.number(),
+    division: z.number(),
+    bestDivision: z.number(),
+    seasonEndsAt: z.number(),
+    nextPoints: z.number().nullable(),
+  }),
 });
 
 async function buildState(ctx: Ctx, profileId: number) {
@@ -2753,6 +3025,10 @@ async function buildState(ctx: Ctx, profileId: number) {
     adClaimed: adCl.map((r) => r.tier),
     canClaimDaily: profile.lastDaily !== todayKey(),
     dailyStreak: dailyStreakView(profile.lastDaily, profile.loginStreak ?? 0, await getSetting(ctx, "dailyReward")),
+    // Versão 2.66: Liga GG — pontos e divisão atuais, fim da temporada
+    // e pontos para a próxima divisão (a leitura liquida a temporada
+    // anterior e paga o prêmio, se ela já virou).
+    league: await leagueView(ctx, profile),
     matchHistory: hist.map((r) => ({
       id: r.id,
       mode: r.mode,
@@ -3096,6 +3372,15 @@ async function applyMatchResult(
         "bonus_torneio_invalido",
         `Bônus de ${input.tournamentStage} recusado: torneio ${input.tournamentId} ${!t ? "inexistente" : !isParticipant ? "sem você na chave" : t.status !== "active" ? `com status ${t.status}` : "com a fase já paga"}${riskNote(["repeated_reward"])}`,
       );
+    }
+  }
+  // Liga GG (Versão 2.66): só partida ONLINE alimenta a liga. O bônus
+  // da divisão é pago sobre as moedas da vitória (base + dificuldade,
+  // sem o bônus de torneio) e usa a divisão de ANTES desta partida.
+  if (input.origin === "online") {
+    const league = await applyLeagueMatch(ctx, profile, input.won);
+    if (input.won && league.bonusPct > 0) {
+      coinsEarned += Math.round(((winBase + diffBonus) * league.bonusPct) / 100);
     }
   }
   let level = profile.level;
@@ -6880,6 +7165,39 @@ export const Actions = {
     },
   }),
 
+  getLeague: defineAction({
+    description:
+      "Returns the Liga GG state for a profile: current season id and end, league points, current and best division, the 8 divisions (points needed, win bonus % and season-end prize — the owner edits all of it in the Painel Admin) and, when the previous season just settled on this read, the prize that was paid.",
+    request: z.object({ profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(), }),
+    response: z.object({
+      seasonId: z.number(),
+      seasonEndsAt: z.number(),
+      points: z.number(),
+      division: z.number(),
+      bestDivision: z.number(),
+      divisions: z.array(leagueDivisionSchema),
+      seasonPrize: z.object({ coins: z.number(), gems: z.number(), division: z.number() }).nullable(),
+    }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getLeagueConfig(ctx);
+      const settled = await settleLeagueSeason(ctx, profile);
+      return {
+        seasonId: settled.seasonId,
+        seasonEndsAt: leagueSeasonEndsAt(settled.seasonId),
+        points: settled.points,
+        division: settled.division,
+        bestDivision: Math.max(profile.leagueBestDivision ?? 0, settled.division),
+        divisions: config.divisions,
+        seasonPrize: settled.settled
+          ? { coins: settled.prizeCoins, gems: settled.prizeGems, division: settled.prizeDivision }
+          : null,
+      };
+    },
+  }),
+
   buyElitePass: defineAction({
     description:
       "Buys the Passe de Elite for the current season with virtual gems, unlocking the elite reward track.",
@@ -7031,6 +7349,29 @@ export const Actions = {
         return { isAdmin: false };
       }
       return { isAdmin: await isOwnerProfile(ctx, args.profileId) };
+    },
+  }),
+
+  adminUpdateLeagueConfig: defineAction({
+    description:
+      "Admin: saves the Liga GG configuration — the 8 divisions' required points, win bonus % and season-end prizes (coins and gems). The league screen and match rewards use it right away.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), config: leagueConfigSchema }),
+    response: z.object({ config: leagueConfigSchema }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const points = args.config.divisions.map((d) => d.points);
+      if (points[0] !== 0) {
+        throw new Error("A primeira divisão da liga começa em 0 pontos.");
+      }
+      for (let i = 1; i < points.length; i++) {
+        if ((points[i] ?? 0) <= (points[i - 1] ?? 0)) {
+          throw new Error("Os pontos das divisões da liga precisam ser crescentes.");
+        }
+      }
+      await setTextSetting(ctx, "leagueConfig", JSON.stringify(args.config));
+      ctx.invalidateQueries();
+      return { config: await getLeagueConfig(ctx) };
     },
   }),
 
@@ -8849,6 +9190,9 @@ export const Actions = {
       infinitePayWebhookUrl: z.string(),
       infinitePayRedirectUrl: z.string(),
       passConfig: passConfigSchema,
+      // Liga GG (Versão 2.66): as 8 divisões com pontos, bônus % e
+      // prêmio de fim de temporada — o dono edita tudo no Admin.
+      leagueConfig: leagueConfigSchema,
       // A4: avisa no Admin quando o ADMIN_EMAIL não está configurado
       // no ambiente (o dono vira o primeiro perfil criado — o Tiago
       // precisa setar a variável no Render).
@@ -8867,6 +9211,7 @@ export const Actions = {
         infinitePayWebhookUrl: ip.webhookUrl,
         infinitePayRedirectUrl: ip.redirectUrl,
         passConfig: await getPassConfig(ctx),
+        leagueConfig: await getLeagueConfig(ctx),
         ownerEmailConfigured: ADMIN_EMAIL.length > 0,
       };
     },
