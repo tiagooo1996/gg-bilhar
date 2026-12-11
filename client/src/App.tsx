@@ -4299,7 +4299,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       {tab === "fotos" && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2.5">
           <p className="min-w-0 flex-1 text-xs leading-relaxed font-semibold text-[var(--gold)]">
-            Fotos de perfil do jogo — não estão à venda. Escolher uma liberada é grátis: toque em "Usar como foto" ou escolha no seu perfil. Algumas liberam com vitórias online; outras são exclusivas de moderadores e do dono.
+            Fotos de perfil do jogo — não estão à venda. Escolher uma liberada é grátis: toque em "Usar como foto". Algumas liberam com vitórias online; outras são exclusivas de moderadores e do dono.
           </p>
         </div>
       )}
@@ -6992,17 +6992,35 @@ type HeroProfileData = {
  * Versão 2.59: o envio de foto foi retirado — os botões "Enviar foto" /
  * "Tirar foto" / "Remover" não existem mais. A foto de perfil agora é
  * só uma foto do jogo (loja, parte de Fotos), escolhida na
- * Personalização. Fotos já enviadas antes continuam aparecendo. */
+ * Personalização. Fotos já enviadas antes continuam aparecendo.
+ * Versão 2.61: a seção "NOME DE JOGADOR" da Personalização foi
+ * removida (era duplicada com o lápis do topo) e o editor de nome
+ * veio para cá — o lápis ao lado do nome abre a edição inline,
+ * com Salvar/Cancelar, sem sair do cartão. */
 function ProfileHeroCard({
   data,
   onEditName,
   onToggleLike,
   likeBusy = false,
+  editingName = false,
+  nameDraft = "",
+  onNameDraftChange,
+  nameError = "",
+  onSaveName,
+  onCancelRename,
+  renamePending = false,
 }: {
   data: HeroProfileData;
   onEditName?: () => void;
   onToggleLike?: () => void;
   likeBusy?: boolean;
+  editingName?: boolean;
+  nameDraft?: string;
+  onNameDraftChange?: (v: string) => void;
+  nameError?: string;
+  onSaveName?: () => void;
+  onCancelRename?: () => void;
+  renamePending?: boolean;
 }) {
   const xpPct = Math.min(100, Math.round((data.xp / Math.max(1, data.xpNext)) * 100));
   return (
@@ -7010,21 +7028,43 @@ function ProfileHeroCard({
       <div className="flex items-center gap-3.5">
         <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} size={76} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <h2 className="truncate text-[18px] leading-tight font-black whitespace-nowrap" title={data.name}>
-              {data.name}
-            </h2>
-            {onEditName && (
-              <button
-                type="button"
-                className="gg-btn-ghost flex h-7 w-7 shrink-0 items-center justify-center !rounded-lg"
-                onClick={onEditName}
-                aria-label="Editar nome"
-              >
-                <Pencil size={14} aria-hidden />
-              </button>
-            )}
-          </div>
+          {editingName ? (
+            <div className="min-w-0">
+              <input
+                {...FIELDS.renameProfile.name}
+                className="w-full min-w-0 rounded-xl border border-[var(--border)] bg-black/40 px-2.5 py-1.5 text-[15px] font-bold text-[var(--text)]"
+                value={nameDraft}
+                onChange={(e) => onNameDraftChange?.(e.target.value)}
+                aria-label="Novo nome de jogador"
+                autoFocus
+              />
+              <div className="mt-1.5 flex gap-1.5">
+                <button type="button" className="gg-btn-gold px-3 py-1 text-xs" disabled={renamePending} onClick={onSaveName}>
+                  Salvar
+                </button>
+                <button type="button" className="gg-btn-ghost px-3 py-1 text-xs" onClick={onCancelRename}>
+                  Cancelar
+                </button>
+              </div>
+              {nameError && <p className="mt-1 text-xs font-semibold text-red-400">{nameError}</p>}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <h2 className="truncate text-[18px] leading-tight font-black whitespace-nowrap" title={data.name}>
+                {data.name}
+              </h2>
+              {onEditName && (
+                <button
+                  type="button"
+                  className="gg-btn-ghost flex h-7 w-7 shrink-0 items-center justify-center !rounded-lg"
+                  onClick={onEditName}
+                  aria-label="Editar nome"
+                >
+                  <Pencil size={14} aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
           <p className="mt-1.5 flex flex-nowrap items-center gap-1.5 text-sm font-black">
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2 py-0.5 whitespace-nowrap text-[var(--accent)]">
               <Star size={12} aria-hidden /> Nível {data.level}
@@ -7184,15 +7224,22 @@ type SeasonMedalLike = { season: string; seasonLabel: string; board: string; pla
  * de ~131px — 3 × 64px não cabia. Agora as medalhas dividem a metade
  * em partes iguais (flex-1, sem largura fixa), o rótulo é nowrap em
  * 10px, e a coluna das medalhas é mais larga que a dos troféus
- * (1.2fr / 0.8fr). */
+ * (1.2fr / 0.8fr).
+ * Versão 2.61 (continuação): a seção detalhada de troféus e
+ * conquistas foi removida do perfil e o botão "Ver conquistas"
+ * saiu junto — o cartão-resumo acima já cobre o assunto. O botão
+ * virou uma linha de largura total na base do cartão antes de ser
+ * removido; agora o cartão é só Medalhas | Troféus, sem botão.
+ * Ajuste extra: o rótulo "VITÓRIAS" ao lado do número era cortado
+ * na borda do cartão em telas de 320px (e com fonte do sistema
+ * maior) — agora ele fica numa linha própria abaixo da fileira
+ * troféu+número, com a largura total da coluna. */
 function MedalsTrophiesCard({
   medals,
   wins,
-  onAchievements,
 }: {
   medals: SeasonMedalLike[];
   wins: number;
-  onAchievements?: () => void;
 }) {
   const MEDAL_META = [
     { place: 1, label: "Campeão", color: "#f5c542" },
@@ -7200,48 +7247,39 @@ function MedalsTrophiesCard({
     { place: 3, label: "Expert", color: "#d08a4e" },
   ] as const;
   return (
-    <div className="gg-card-round mt-3 grid grid-cols-[1.2fr_0.8fr] divide-x divide-[var(--border)]">
-      <div className="min-w-0 p-3.5">
-        <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
-          <Medal size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Medalhas
-        </p>
-        <div className="mt-3 flex items-start">
-          {MEDAL_META.map((meta) => {
-            const earned = medals.find((m) => m.place === meta.place);
-            return (
-              <div key={meta.place} className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center" style={{ opacity: earned ? 1 : 0.4 }}>
-                <Medal size={34} style={{ color: earned ? meta.color : "var(--dim)" }} fill={earned ? meta.color : "none"} aria-hidden />
-                <span className="text-[10px] leading-tight font-black whitespace-nowrap">{meta.label}</span>
-                {earned && (
-                  <span className="text-[9px] leading-tight font-bold whitespace-nowrap text-[var(--dim)]">
-                    {earned.board === "nivel" ? "Nível" : "Vitórias"}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+    <div className="gg-card-round mt-3 overflow-hidden">
+      <div className="grid grid-cols-[1.25fr_0.75fr] divide-x divide-[var(--border)]">
+        <div className="min-w-0 p-3">
+          <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
+            <Medal size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Medalhas
+          </p>
+          <div className="mt-3 flex items-start">
+            {MEDAL_META.map((meta) => {
+              const earned = medals.find((m) => m.place === meta.place);
+              return (
+                <div key={meta.place} className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center" style={{ opacity: earned ? 1 : 0.4 }}>
+                  <Medal size={30} style={{ color: earned ? meta.color : "var(--dim)" }} fill={earned ? meta.color : "none"} aria-hidden />
+                  <span className="text-[9px] leading-tight font-black break-words">{meta.label}</span>
+                  {earned && (
+                    <span className="text-[9px] leading-tight font-bold whitespace-nowrap text-[var(--dim)]">
+                      {earned.board === "nivel" ? "Nível" : "Vitórias"}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
-      <div className="min-w-0 p-3.5">
-        <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
-          <Trophy size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Troféus
-        </p>
-        <div className="mt-3 flex items-center gap-2">
-          <Trophy size={44} className="shrink-0 text-[var(--gold)]" fill="#f5c542" aria-hidden />
-          <span className="min-w-0">
+        <div className="min-w-0 p-3">
+          <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
+            <Trophy size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Troféus
+          </p>
+          <div className="mt-3 flex items-center gap-2">
+            <Trophy size={40} className="shrink-0 text-[var(--gold)]" fill="#f5c542" aria-hidden />
             <span className="block text-3xl leading-none font-black tabular-nums">{fmt(wins)}</span>
-            <span className="mt-1 block text-[10px] font-black tracking-wide whitespace-nowrap text-[var(--dim)] uppercase">Vitórias</span>
-          </span>
+          </div>
+          <span className="mt-1 block text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">Vitórias</span>
         </div>
-        {onAchievements && (
-          <button
-            type="button"
-            className="mt-3 flex items-center gap-0.5 rounded-full border border-[var(--accent)] bg-black/65 px-2.5 py-1 text-[12px] font-black whitespace-nowrap"
-            onClick={onAchievements}
-          >
-            Ver conquistas
-          </button>
-        )}
       </div>
     </div>
   );
@@ -7535,19 +7573,10 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
     },
     onError: (e) => setNameError(e instanceof Error ? e.message : "Não foi possível renomear."),
   });
-  const equipAvatar = useMutation({
-    mutationFn: async (itemId: string) => api.equipItem({ profileId: profile.id, itemId }),
-    onSuccess: () => {
-      toast("Avatar atualizado!");
-      void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
-    },
-    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao trocar o avatar."),
-  });
-  const ownedAvatars = getShopItems().filter((i) => i.category === "avatares" && state.ownedItems.includes(i.id));
-  // Fotos do jogo (Versão 2.59): as 3 do pódio + as que vierem depois —
-  // travadas na loja, mas escolher uma como foto de perfil é grátis e
-  // não exige possuir o item (o servidor deixa equipar sem ownership).
-  const gamePhotos = getShopItems().filter((i) => i.category === "fotos");
+  // Versão 2.61 (continuação): a seção "Personalização" foi removida
+  // inteira do perfil — o avatar agora só muda pela Loja (aba Fotos >
+  // "Usar como foto", que usa o próprio equipItem). Não há mais
+  // seletor de avatar/foto no perfil.
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
 
@@ -7556,13 +7585,22 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   // perfil. A foto de perfil é só uma foto do jogo (abaixo, em
   // "Fotos do jogo"). Fotos já enviadas antes continuam aparecendo
   // (profile.photoUrl tem prioridade sobre o avatar, como antes).
-  const scrollToPersonalizacao = () =>
-    document.getElementById("personalizacao")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const startRename = () => {
     setNameDraft(profile.name);
     setNameError("");
     setEditingName(true);
-    scrollToPersonalizacao();
+  };
+  // Versão 2.61: a edição do nome agora acontece inline no cartão do
+  // jogador (o lápis do topo) — a seção "NOME DE JOGADOR" da
+  // Personalização foi removida porque duplicava esse controle.
+  const saveRename = () => {
+    const name = nameDraft.trim();
+    if (name.length < 2) {
+      setNameError("O nome precisa de pelo menos 2 caracteres.");
+      return;
+    }
+    setNameError("");
+    rename.mutate(name);
   };
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
@@ -7572,14 +7610,10 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
           <ChevronLeft size={22} aria-hidden />
         </button>
         <h1 className="flex-1 text-center text-2xl font-black tracking-wide">Meu Perfil</h1>
-        <button
-          type="button"
-          onClick={scrollToPersonalizacao}
-          aria-label="Personalização"
-          className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center"
-        >
-          <Settings size={22} aria-hidden />
-        </button>
+        {/* Versão 2.61 (continuação): a engrenagem rolava para a
+            Personalização, que foi removida — o botão saiu junto e
+            ficou um espaçador para o título continuar centralizado. */}
+        <span className="h-11 w-11 shrink-0" aria-hidden />
       </div>
 
       <div className="mt-4">
@@ -7597,277 +7631,24 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             isOwn: true,
           }}
           onEditName={startRename}
+          editingName={editingName}
+          nameDraft={nameDraft}
+          onNameDraftChange={setNameDraft}
+          nameError={nameError}
+          onSaveName={saveRename}
+          onCancelRename={() => {
+            setEditingName(false);
+            setNameError("");
+          }}
+          renamePending={rename.isPending}
         />
       </div>
 
       <WalletBar coins={profile.coins} gems={profile.gems} onRecharge={() => go("recarga")} />
       <UsedCueCard cueId={profile.equippedCue} onDetails={() => go("shop")} />
-      <MedalsTrophiesCard medals={state.medals} wins={profile.wins} onAchievements={() => go("achievements")} />
+      <MedalsTrophiesCard medals={state.medals} wins={profile.wins} />
       <StatsRow wins={profile.wins} losses={profile.losses} winRate={winRate} />
       <RareCueShowcase ownedItems={state.ownedItems} equippedCue={profile.equippedCue} onShop={() => go("shop")} />
-
-      {/* personalization: name + preset avatar (Versão 2.23) */}
-      <ProfileSectionTitle id="personalizacao" icon={<Sparkles size={16} aria-hidden />}>
-        Personalização
-      </ProfileSectionTitle>
-      <div className="gg-card-round p-3.5">
-        <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Nome de jogador</p>
-        {editingName ? (
-          <div className="mt-1.5">
-            <div className="flex gap-2">
-              <input
-                {...FIELDS.renameProfile.name}
-                className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-black/40 px-3 py-2 font-bold text-[var(--text)]"
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                aria-label="Novo nome de jogador"
-                autoFocus
-              />
-              <button
-                type="button"
-                className="gg-btn-gold shrink-0 px-3 py-2 text-sm"
-                disabled={rename.isPending}
-                onClick={() => {
-                  const name = nameDraft.trim();
-                  if (name.length < 2) {
-                    setNameError("O nome precisa de pelo menos 2 caracteres.");
-                    return;
-                  }
-                  setNameError("");
-                  rename.mutate(name);
-                }}
-              >
-                Salvar
-              </button>
-              <button
-                type="button"
-                className="gg-btn-ghost shrink-0 px-3 py-2 text-sm"
-                onClick={() => {
-                  setEditingName(false);
-                  setNameError("");
-                }}
-              >
-                Cancelar
-              </button>
-            </div>
-            {nameError && <p className="mt-1.5 text-sm font-semibold text-red-400">{nameError}</p>}
-          </div>
-        ) : (
-          <div className="mt-1.5 flex items-center justify-between gap-2">
-            <p className="min-w-0 truncate font-black">{profile.name}</p>
-            <button
-              type="button"
-              className="gg-btn-ghost flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-sm"
-              onClick={startRename}
-            >
-              <Pencil size={14} aria-hidden /> Editar nome
-            </button>
-          </div>
-        )}
-        <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Avatar</p>
-        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
-          Foto enviada antes tem prioridade sobre o avatar. As fotos do jogo abaixo são grátis.
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {ownedAvatars.map((item) => {
-            const active = profile.avatar === item.avatarKey;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className="flex flex-col items-center gap-1 rounded-xl border p-2"
-                style={{
-                  borderColor: active ? "var(--gold)" : "var(--border)",
-                  background: active ? "rgba(245,197,66,0.12)" : "rgba(0,0,0,0.25)",
-                }}
-                aria-pressed={active}
-                aria-label={`Usar o avatar ${item.name}${active ? " (atual)" : ""}`}
-                disabled={equipAvatar.isPending || active}
-                onClick={() => item.avatarKey && equipAvatar.mutate(item.id)}
-              >
-                <AvatarBadge avatarKey={item.avatarKey ?? "astro"} size={44} />
-                <span className="max-w-20 truncate text-[10px] font-black">{item.name.replace("Avatar ", "")}</span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--border)] p-2 text-[var(--dim)]"
-            onClick={() => go("shop")}
-            aria-label="Ver mais avatares na loja"
-          >
-            <span className="flex h-11 w-11 items-center justify-center">
-              <ChevronRight size={20} aria-hidden />
-            </span>
-            <span className="text-[10px] font-black">Loja</span>
-          </button>
-        </div>
-        {/* Fotos do jogo (Versão 2.59): as 3 do pódio do campeonato e
-            as que vierem depois — travadas na loja, mas escolher uma
-            como foto de perfil é grátis (o servidor deixa equipar sem
-            possuir). Mesmo padrão dos avatares acima: mesmo tamanho de
-            botão, mesma borda dourada quando ativa. */}
-        <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Fotos do jogo</p>
-        <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">Fotos do GG Bilhar — grátis, não estão à venda.</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {gamePhotos.map((item) => {
-            const active = profile.avatar === item.avatarKey;
-            // Fotos com requisito (Versão 2.60): o desbloqueio vem do
-            // servidor (state.unlockedPhotos). Travada mostra cadeado
-            // + requisito curto; tocar nela mostra o requisito cheio.
-            const unlocked = (state.unlockedPhotos ?? []).includes(item.id);
-            const req = photoRequirementText(item, state.onlineWins ?? 0);
-            const lockedLabel = item.ownerOnly
-              ? "Dono"
-              : item.staffOnly
-                ? "Moderador"
-                : item.unlockOnlineWins
-                  ? `${item.unlockOnlineWins >= 1000 ? `${item.unlockOnlineWins / 1000}K` : item.unlockOnlineWins} vitórias`
-                  : "Travada";
-            const shortName = item.name.replace("Foto ", "").replace(" do GG", "");
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className="flex flex-col items-center gap-1 rounded-xl border p-2"
-                style={{
-                  borderColor: active ? "var(--gold)" : "var(--border)",
-                  background: active ? "rgba(245,197,66,0.12)" : "rgba(0,0,0,0.25)",
-                }}
-                aria-pressed={active}
-                aria-label={unlocked ? `Usar a foto ${item.name}${active ? " (atual)" : ""}` : `Foto travada: ${item.name} — ${req ?? ""}`}
-                disabled={equipAvatar.isPending || active}
-                onClick={() => {
-                  if (!unlocked) {
-                    toast(`Foto travada — ${req ?? "requisito não cumprido"}.`);
-                    return;
-                  }
-                  if (item.avatarKey) equipAvatar.mutate(item.id);
-                }}
-              >
-                <span className="relative block">
-                  {item.avatarKey && AVATAR_IMAGES[item.avatarKey] ? (
-                    // Foto do jogo (Versão 2.59b): miniatura QUADRADA com a
-                    // foto inteira — o círculo de 44px cortava a escrita
-                    // da faixa e ela ficava ilegível. Foto não é avatar:
-                    // avatares são ícones redondos, fotos são imagens
-                    // quadradas com a escrita visível.
-                    <img
-                      src={AVATAR_IMAGES[item.avatarKey]!}
-                      alt={`Foto ${item.name}`}
-                      className="h-16 w-16 rounded-xl object-cover"
-                    />
-                  ) : (
-                    <AvatarBadge avatarKey={item.avatarKey ?? "astro"} size={44} />
-                  )}
-                  {!unlocked && (
-                    <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/55" aria-hidden>
-                      <Lock size={18} className="text-[var(--gold)]" />
-                    </span>
-                  )}
-                </span>
-                <span className="max-w-20 truncate text-[10px] font-black">{unlocked ? shortName : lockedLabel}</span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--border)] p-2 text-[var(--dim)]"
-            onClick={() => go("shop")}
-            aria-label="Ver fotos na loja"
-          >
-            <span className="flex h-16 w-16 items-center justify-center">
-              <ChevronRight size={20} aria-hidden />
-            </span>
-            <span className="text-[10px] font-black">Loja</span>
-          </button>
-        </div>
-        <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
-          Suas vitórias online: <span className="font-black text-[var(--gold)]">{state.onlineWins ?? 0}</span>
-        </p>
-      </div>
-
-      {/* Medalhas e Troféus (Versão 2.31): the display case the owner
-          asked for — season medals from the Rank Global, the medal
-          items he earned (the Super Saiyajin medal has a real place
-          to live now), temporary prize items with their expiry, and
-          the achievement trophies */}
-      <ProfileSectionTitle icon={<Trophy size={16} aria-hidden />}>Medalhas e Troféus</ProfileSectionTitle>
-      <div className="gg-card-round p-3.5">
-        <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Medalhas do Rank Global</p>
-        {state.medals.length === 0 ? (
-          <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">Sem medalhas — top 3 do Rank Global no fim do mês.</p>
-        ) : (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {state.medals.map((m, i) => (
-              <span
-                key={`${m.season}-${m.board}-${m.place}-${i}`}
-                className="flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-black"
-                style={{
-                  borderColor: ["#f5c542", "#c0c6d4", "#d08a4e"][m.place - 1] ?? "var(--border)",
-                  color: ["#f5c542", "#c0c6d4", "#d08a4e"][m.place - 1] ?? "var(--text)",
-                  background: "rgba(0,0,0,0.3)",
-                }}
-              >
-                <Medal size={15} aria-hidden /> {m.place}º — {m.board === "nivel" ? "Nível" : "Vitórias"} • {m.seasonLabel}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {(() => {
-          const medalItems = getShopItems().filter(
-            (i) => state.ownedItems.includes(i.id) && (i.id.startsWith("medal-") || i.modelKey === "saiyanicon"),
-          );
-          if (medalItems.length === 0) return null;
-          return (
-            <>
-              <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Medalhas conquistadas</p>
-              <div className="mt-2 space-y-2">
-                {medalItems.map((item) => (
-                  <div key={item.id} className="flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-black/25 p-2">
-                    <span className="block h-[48px] w-[64px] shrink-0 overflow-hidden rounded-lg">
-                      <ItemPreviewLazy item={item} height={48} spin={false} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-black">{item.name}</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          );
-        })()}
-
-        {state.tempItems.length > 0 && (
-          <>
-            <p className="mt-4 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Prêmios temporários ativos</p>
-            <div className="mt-2 space-y-1.5">
-              {state.tempItems.map((t) => (
-                <p key={t.itemId} className="flex items-center justify-between gap-2 text-sm font-bold">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Sparkles size={14} className="shrink-0 text-[var(--gold)]" aria-hidden />
-                    <span className="truncate">{itemById(t.itemId).name}</span>
-                  </span>
-                  <span className="shrink-0 text-xs font-black text-[var(--gold)] tabular-nums">
-                    expira em {Math.max(1, Math.ceil((t.expiresAt - Date.now()) / 86400000))}d
-                  </span>
-                </p>
-              ))}
-            </div>
-          </>
-        )}
-
-        <div className="mt-4 flex items-center justify-between gap-2">
-          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
-            Troféus — {state.achievements.length} de {ACHIEVEMENTS.length} conquistas
-          </p>
-          <button type="button" className="gg-btn-ghost shrink-0 px-2.5 py-1 text-[11px]" onClick={() => go("achievements")}>
-            Ver conquistas
-          </button>
-        </div>
-        <AchievementsGrid achievements={state.achievements} />
-      </div>
 
       <ProfileSectionTitle icon={<Swords size={16} aria-hidden />}>Histórico de partidas</ProfileSectionTitle>
       <div className="gg-card-round divide-y divide-[var(--border)] overflow-hidden">
