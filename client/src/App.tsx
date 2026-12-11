@@ -3560,7 +3560,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.65</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.66</p>
           </div>
         </Modal>
       )}
