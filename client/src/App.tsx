@@ -111,10 +111,10 @@ import {
   type MatchConfig,
 } from "./game/engine";
 import { BallSetDots, ItemPreview, ItemPreviewLazy } from "./game/ItemPreview";
-// Versão 2.63: idioma PT/EN de toda a interface do jogador (o Admin
+// Versão 2.64: idioma PT/EN de toda a interface do jogador (o Admin
 // fica em português). `tr()` traduz strings fixas; `getLocale()` dá o
 // locale de números e datas no idioma atual.
-import { getLang, getLocale, LangProvider, tr, useLang } from "./i18n";
+import { abilityDesc, abilityName, getLang, getLocale, itemBlurb, itemName, LangProvider, orderTitle, seasonLabel, tr, useLang } from "./i18n";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -192,7 +192,7 @@ export function AvatarBadge({
     badge = (
       <img
         src={avatarImg}
-        alt={tr("Avatar {label}", { label: a.label })}
+        alt={tr("Avatar {label}", { label: tr(a.label) })}
         className="shrink-0 rounded-full object-cover"
         style={{
           width: size,
@@ -214,7 +214,7 @@ export function AvatarBadge({
           border: `2.5px solid ${frame}`,
           boxShadow: "inset 0 -6px 12px rgba(0,0,0,0.35), inset 0 4px 8px rgba(255,255,255,0.18)",
         }}
-        aria-label={`Avatar ${a.label}`}
+        aria-label={tr("Avatar {label}", { label: tr(a.label) })}
       >
         <Icon size={Math.round(size * 0.58)} strokeWidth={2.2} aria-hidden />
       </div>
@@ -382,7 +382,7 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
       onEnter(r.profileId, r.sessionToken);
     },
-    onError: (e) => setRegError(e instanceof Error ? e.message : tr("Erro ao cadastrar.")),
+    onError: (e) => setRegError(e instanceof Error ? tr(e.message) : tr("Erro ao cadastrar.")),
   });
 
   const login = useMutation({
@@ -391,7 +391,7 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
       onEnter(r.profileId, r.sessionToken);
     },
-    onError: (e) => setLoginError(e instanceof Error ? e.message : tr("Erro ao entrar.")),
+    onError: (e) => setLoginError(e instanceof Error ? tr(e.message) : tr("Erro ao entrar.")),
   });
 
   const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
@@ -639,7 +639,7 @@ export function StatBars({ stats, compact = false }: { stats: CueStats; compact?
     { label: tr("Força"), value: stats.forca, color: "#ef4444" },
     { label: tr("Efeito"), value: stats.efeito, color: "#a855f7" },
     { label: tr("Controle"), value: stats.controle, color: "#4ade80" },
-    ...(stats.sorte !== undefined ? [{ label: "Sorte", value: stats.sorte, color: "#f5c542" }] : []),
+    ...(stats.sorte !== undefined ? [{ label: tr("Sorte"), value: stats.sorte, color: "#f5c542" }] : []),
   ];
   return (
     <div className={compact ? "space-y-1" : "space-y-1.5"} role="list" aria-label={tr("Status do taco")}>
@@ -1169,7 +1169,7 @@ function GameScreen({
       engineRef.current?.applyLiveState(toEngineLiveState(session));
       if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("A tacada não foi aceita pelo servidor."));
+      toast(e instanceof Error ? tr(e.message) : tr("A tacada não foi aceita pelo servidor."));
       // ressincroniza com o estado do servidor (a tacada local é desfeita)
       try {
         const { session } = await api.getLiveSession({ profileId: profile.id });
@@ -1235,7 +1235,7 @@ function GameScreen({
       liveSessionRef.current = session;
       eng.applyLiveState(toEngineLiveState(session));
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("Não deu para confirmar a posição."));
+      toast(e instanceof Error ? tr(e.message) : tr("Não deu para confirmar a posição."));
     }
   };
 
@@ -1261,7 +1261,7 @@ function GameScreen({
       liveSessionRef.current = session;
       setLiveView(session);
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("Não foi possível pedir a revanche."));
+      toast(e instanceof Error ? tr(e.message) : tr("Não foi possível pedir a revanche."));
     } finally {
       setRematchBusy(false);
     }
@@ -1286,7 +1286,7 @@ function GameScreen({
         setLiveView(session);
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("Não foi possível responder à revanche."));
+      toast(e instanceof Error ? tr(e.message) : tr("Não foi possível responder à revanche."));
     } finally {
       setRematchBusy(false);
     }
@@ -2019,7 +2019,7 @@ function GameScreen({
           {engineError && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6">
               <div className="gg-panel max-w-sm p-5 text-center">
-                <p className="font-black text-red-400">Erro no motor 3D</p>
+                <p className="font-black text-red-400">{tr("Erro no motor 3D")}</p>
                 <p className="mt-2 text-sm text-[var(--dim)]">{engineError}</p>
                 <button type="button" className="gg-btn-primary mt-4 px-4 py-2" onClick={exitMatch}>{tr("Voltar ao lobby")}</button>
               </div>
@@ -2073,7 +2073,7 @@ function GameScreen({
           {cfg.cueAbility ? (
             <button
               type="button"
-              aria-label={tr("Habilidade ativa: {name}. {desc} Usos restantes: {a} de {b}.", { name: cfg.cueAbility.name, desc: cfg.cueAbility.desc, a: abilityUi?.usesLeft ?? cfg.cueAbility.uses, b: cfg.cueAbility.uses })}
+              aria-label={tr("Habilidade ativa: {name}. {desc} Usos restantes: {a} de {b}.", { name: abilityName(cfg.cueAbility), desc: abilityDesc(cfg.cueAbility), a: abilityUi?.usesLeft ?? cfg.cueAbility.uses, b: cfg.cueAbility.uses })}
               className="flex h-11 w-11 flex-col items-center justify-center rounded-[10px] text-white disabled:opacity-40"
               style={{
                 background:
@@ -2099,14 +2099,14 @@ function GameScreen({
                 const eng = engineRef.current;
                 if (eng?.activateAbility()) {
                   setAbilityUi(eng.getAbilityState());
-                  toast(`Habilidade ativada: ${cfg.cueAbility!.name}!`);
+                  toast(tr("Habilidade ativada: {name}!", { name: abilityName(cfg.cueAbility!) }));
                 }
               }}
             >
               <Zap size={17} fill={cfg.cueAbility.color} style={{ color: cfg.cueAbility.color }} aria-hidden />
               <span className="text-[9px] leading-none font-black tabular-nums">
                 {abilityUi?.armed
-                  ? "Armada!"
+                  ? tr("Armada!")
                   : (abilityUi?.activeLeft ?? 0) > 0
                     ? `${Math.ceil(abilityUi!.activeLeft)}s`
                     : (abilityUi?.cooldownLeft ?? 0) > 0
@@ -2438,7 +2438,7 @@ function GameScreen({
                 )}
                 {equippedCueItem.stats && (
                   <div className="mt-3 rounded-xl p-3 text-left" style={{ background: "rgba(3,44,99,0.45)" }}>
-                    <p className="text-xs font-black text-[var(--gold)]">{equippedCueItem.name}</p>
+                    <p className="text-xs font-black text-[var(--gold)]">{itemName(equippedCueItem)}</p>
                     <div className="mt-2">
                       <StatBars stats={equippedCueItem.stats} />
                     </div>
@@ -2446,7 +2446,7 @@ function GameScreen({
                       <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-snug font-semibold text-sky-100/85">
                         <Zap size={12} className="mt-0.5 shrink-0" style={{ color: equippedCueItem.ability.color }} aria-hidden />
                         <span>
-                          <strong className="text-white">{equippedCueItem.ability.name}</strong> — {equippedCueItem.ability.desc}
+                          <strong className="text-white">{abilityName(equippedCueItem.ability)}</strong> — {abilityDesc(equippedCueItem.ability)}
                         </span>
                       </p>
                     )}
@@ -2481,11 +2481,11 @@ function GameScreen({
             {rewards ? (
               <div className="mt-4 space-y-1 text-sm font-bold">
                 <p className="flex items-center justify-center gap-1.5 text-[var(--gold)]">
-                  <Coins size={16} /> +{fmt(rewards.coinsEarned)} moedas
+                  <Coins size={16} /> +{fmt(rewards.coinsEarned)} {tr("moedas")}
                 </p>
                 {rewards.gemsEarned > 0 && (
                   <p className="flex items-center justify-center gap-1.5 text-sky-300">
-                    <Gem size={16} /> +{fmt(rewards.gemsEarned)} gemas — bônus de nível!
+                    <Gem size={16} /> +{fmt(rewards.gemsEarned)} {tr("gemas")} — {tr("bônus de nível!")}
                   </p>
                 )}
                 <p className="flex items-center justify-center gap-1.5 text-[var(--accent)]">
@@ -2548,7 +2548,7 @@ function GameScreen({
                 {liveView.wager.offerBySeat !== null && liveView.wager.offerBySeat !== liveView.mySeat && (
                   <>
                     <p className="text-sm font-black text-[var(--gold)]">
-                      Adversário pediu revanche (aposta {fmt(liveView.wager.amount * 2)} fichas)
+                      {tr("Adversário pediu revanche (aposta {n} fichas)", { n: fmt(liveView.wager.amount * 2) })}
                     </p>
                     <p className="mt-0.5 text-xs font-semibold text-[var(--dim)] tabular-nums">
                       Responda em {Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000))}s — se
@@ -2639,6 +2639,85 @@ function buildMatchConfig(
   };
 }
 
+// ------------------------------------------- sequência de login ----
+// Versão 2.64 — Sequência de Login Diária: o modal da trilha de 7 dias
+// da recompensa diária. Os valores vêm do servidor (getState.dailyStreak
+// .track, ciclo 1..7); o dia da próxima coleta é `nextDay` — dias antes
+// dele estão coletados, ele é o dia de hoje/amanhã, os depois são o que
+// vem pela frente. Chama desenhada (ícone Flame), sem emoji.
+function DailyStreakModal({
+  info,
+  onClaim,
+  claiming,
+  onClose,
+}: {
+  info: GameState["dailyStreak"];
+  onClaim: () => void;
+  claiming: boolean;
+  onClose: () => void;
+}) {
+  const done = (day: number) => day < info.nextDay || (info.nextDay === 1 && !info.canClaim);
+  const isToday = (day: number) => day === info.nextDay;
+  return (
+    <Modal title={tr("Trilha de 7 dias")} onClose={onClose}>
+      <div className="px-1 pb-1">
+        <p className="flex items-center justify-center gap-1.5 text-center text-base font-black">
+          <Flame size={20} className="text-orange-400" fill="currentColor" aria-hidden />
+          {info.streak > 0
+            ? info.streak === 1
+              ? tr("1 dia seguido")
+              : tr("{n} dias seguidos", { n: info.streak })
+            : tr("Sequência de login")}
+        </p>
+        <p className="mt-1 text-center text-xs font-bold text-[var(--dim)]">
+          {info.canClaim
+            ? info.nextGems > 0
+              ? tr("Próximo: dia {n} — +{c} moedas e +{g} diamantes", { n: info.nextDay, c: fmt(info.nextCoins), g: info.nextGems })
+              : tr("Próximo: dia {n} — +{c} moedas", { n: info.nextDay, c: fmt(info.nextCoins) })
+            : tr("Volte amanhã para o dia {n}", { n: info.nextDay })}
+        </p>
+        <div className="mt-3 grid grid-cols-7 gap-1.5" role="list" aria-label={tr("Trilha de 7 dias")}>
+          {info.track.map((d) => (
+            <div
+              key={d.day}
+              role="listitem"
+              className={`flex flex-col items-center gap-0.5 rounded-lg border px-0.5 py-2 text-center ${
+                isToday(d.day)
+                  ? "border-[var(--gold)] bg-[rgba(245,197,66,0.16)]"
+                  : done(d.day)
+                    ? "border-green-400/50 bg-green-400/10"
+                    : "border-[var(--border)] bg-black/25"
+              }`}
+            >
+              <span className="text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("Dia {n}", { n: d.day })}</span>
+              {done(d.day) ? (
+                <Check size={15} className="text-green-400" aria-hidden />
+              ) : isToday(d.day) ? (
+                <Flame size={15} className="text-orange-400" fill="currentColor" aria-hidden />
+              ) : (
+                <span className="h-[15px] text-[11px] leading-none font-black text-[var(--dim)]" aria-hidden>·</span>
+              )}
+              <span className="text-[11px] leading-none font-black tabular-nums">+{fmt(d.coins)}</span>
+              {d.gems > 0 && (
+                <span className="flex items-center gap-0.5 text-[10px] leading-none font-black text-sky-300">
+                  <Gem size={10} aria-hidden />+{d.gems}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+        {info.canClaim ? (
+          <button type="button" className="gg-btn-gold mt-4 w-full px-3 py-2.5 text-sm" onClick={onClaim} disabled={claiming}>
+            {tr("Coletar recompensa")}
+          </button>
+        ) : (
+          <p className="mt-4 text-center text-sm font-bold text-[var(--dim)]">{tr("Coletada hoje")}</p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 // --------------------------------------------------------------------- lobby --
 function Lobby({
   state,
@@ -2659,6 +2738,7 @@ function Lobby({
   const { lang, setLang } = useLang();
   const [sheet, setSheet] = useState<GameMode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showStreak, setShowStreak] = useState(false);
   // Download do app (Versão 2.44): botão discreto no fim da tela
   // inicial — só aparece quando o APK existe no servidor (o probe HEAD
   // confere o content-type de /gg-bilhar.apk; na prévia do Space, sem
@@ -2701,10 +2781,16 @@ function Lobby({
   const daily = useMutation({
     mutationFn: async () => api.claimDaily({ profileId: profile.id }),
     onSuccess: (r) => {
-      toast(tr("Recompensa diária: +{n} moedas!", { n: r.reward }));
+      toast(
+        r.gems > 0
+          ? tr("Recompensa diária: +{n} moedas e +{g} diamantes!", { n: r.reward, g: r.gems })
+          : tr("Recompensa diária: +{n} moedas!", { n: r.reward }),
+      );
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao coletar.")),
+    // Versão 2.64: a mensagem de erro vem do servidor em PT — `tr()`
+    // traduz quando há equivalente e devolve o PT quando não há.
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao coletar.")),
   });
 
   const buildConfig = (mode: GameMode, opponent: "ai" | "local", difficulty: Difficulty): MatchConfig =>
@@ -2855,7 +2941,7 @@ function Lobby({
         {profile.trialCueUntil > Date.now() && (
           <p className="mt-2 flex items-center gap-1.5 text-xs font-black text-[var(--gold)]">
             <Sparkles size={13} aria-hidden />
-            Teste do Taco Dourado Lendário ativo — {Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000))} min restantes
+            {tr("Teste do Taco Dourado Lendário ativo — {n} min restantes", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
           </p>
         )}
       </header>
@@ -2897,6 +2983,44 @@ function Lobby({
           </span>
         </span>
       </button>
+
+      {/* Versão 2.64 — Sequência de Login Diária na tela inicial:
+          chama + dias seguidos + próxima recompensa; abre o modal com
+          a trilha de 7 dias. */}
+      <button
+        type="button"
+        className="gg-panel mt-3 flex w-full items-center gap-3 px-4 py-3 text-left"
+        onClick={() => setShowStreak(true)}
+        aria-label={tr("Ver trilha de 7 dias")}
+      >
+        <Flame size={24} className="shrink-0 text-orange-400" fill="currentColor" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-black">
+            {state.dailyStreak.streak > 0
+              ? state.dailyStreak.streak === 1
+                ? tr("1 dia seguido")
+                : tr("{n} dias seguidos", { n: state.dailyStreak.streak })
+              : tr("Sequência de login")}
+          </span>
+          <span className="block truncate text-xs font-bold text-[var(--dim)]">
+            {state.dailyStreak.nextGems > 0
+              ? tr("Próximo: dia {n} — +{c} moedas e +{g} diamantes", { n: state.dailyStreak.nextDay, c: fmt(state.dailyStreak.nextCoins), g: state.dailyStreak.nextGems })
+              : tr("Próximo: dia {n} — +{c} moedas", { n: state.dailyStreak.nextDay, c: fmt(state.dailyStreak.nextCoins) })}
+          </span>
+        </span>
+        <ChevronRight size={20} className="shrink-0" aria-hidden />
+      </button>
+      {showStreak && (
+        <DailyStreakModal
+          info={state.dailyStreak}
+          claiming={daily.isPending}
+          onClaim={() => {
+            daily.mutate();
+            setShowStreak(false);
+          }}
+          onClose={() => setShowStreak(false)}
+        />
+      )}
 
       {state.canClaimDaily && (
         <button
@@ -3055,7 +3179,7 @@ function Lobby({
             type="button"
             className="gg-panel mt-3 flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left"
             onClick={() => go("shop")}
-            aria-label={tr("Taco equipado: {name}. Abrir a loja para trocar.", { name: cue.name })}
+            aria-label={tr("Taco equipado: {name}. Abrir a loja para trocar.", { name: itemName(cue) })}
           >
             {img ? (
               <img src={img} alt="" aria-hidden className="h-11 w-11 shrink-0 rounded-lg object-contain" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }} />
@@ -3073,7 +3197,7 @@ function Lobby({
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-black">{cue.name}</span>
+                <span className="truncate text-sm font-black">{itemName(cue)}</span>
                 <span
                   className="shrink-0 rounded px-1 py-px text-[9px] font-black uppercase"
                   style={{ color: RARITY_COLORS[cue.rarity], border: `1px solid ${RARITY_COLORS[cue.rarity]}` }}
@@ -3087,8 +3211,8 @@ function Lobby({
               <span className="mt-0.5 block truncate text-[11px] font-bold text-[var(--dim)]">
                 {cue.stats
                   ? tr("Precisão {p} · Força {f} · Efeito {e} · Controle {c}", { p: cue.stats.precisao, f: cue.stats.forca, e: cue.stats.efeito, c: cue.stats.controle })
-                  : cue.blurb}
-                {cue.ability ? ` · ${cue.ability.name}` : ""}
+                  : itemBlurb(cue)}
+                {cue.ability ? ` · ${abilityName(cue.ability)}` : ""}
               </span>
             </span>
             <span className="gg-btn-ghost shrink-0 px-2.5 py-1.5 text-[11px]">{tr("Trocar")}</span>
@@ -3201,7 +3325,7 @@ function Lobby({
               <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
                 <CalendarCheck size={18} className="shrink-0" />{tr("Recompensa diária")}</span>
               <span className="shrink-0 rounded-full border border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] px-2.5 py-1 text-xs font-black whitespace-nowrap text-[var(--gold)]">
-                +250 {tr("moedas")}
+                +{fmt(state.dailyStreak.nextCoins)} {tr("moedas")}{state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}
               </span>
             </button>
             <div className="gg-btn-ghost flex w-full items-center justify-between gap-2 px-4 py-3">
@@ -3231,7 +3355,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.63</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.64</p>
           </div>
         </Modal>
       )}
@@ -3336,7 +3460,7 @@ function OnlineScreen({
         setPhase("searching");
       }
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao entrar na fila de partidas.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao entrar na fila de partidas.")),
   });
 
   const cancelSearch = () => {
@@ -3370,7 +3494,7 @@ function OnlineScreen({
       config.live = true;
       startMatch({ config, live: { sessionId: session.sessionId } });
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("Não foi possível abrir a partida ao vivo."));
+      toast(e instanceof Error ? tr(e.message) : tr("Não foi possível abrir a partida ao vivo."));
     } finally {
       setLiveStarting(false);
     }
@@ -3419,7 +3543,7 @@ function OnlineScreen({
   const createInvite = useMutation({
     mutationFn: async (m: GameMode) => api.createInvite({ profileId: profile.id, mode: m }),
     onSuccess: (r) => setInvite(r),
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao criar o convite.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao criar o convite.")),
   });
 
   const cancelInvite = () => {
@@ -3446,7 +3570,7 @@ function OnlineScreen({
       if (res.opponent) startAgainst(res.opponent, m);
       else toast(tr("Convite aceito!"));
     },
-    onError: (e) => setJoinError(e instanceof Error ? e.message : tr("Erro ao aceitar o convite.")),
+    onError: (e) => setJoinError(e instanceof Error ? tr(e.message) : tr("Erro ao aceitar o convite.")),
   });
 
   const inviteText = invite
@@ -3532,7 +3656,7 @@ function OnlineScreen({
         {phase === "matched" && opponent && (
           <div className="mt-4">
             <p className="flex items-center justify-center gap-1.5 font-black text-green-400">
-              <Check size={18} aria-hidden /> Partida encontrada!
+              <Check size={18} aria-hidden /> {tr("Partida encontrada!")}
             </p>
             <div className="mx-auto mt-3 flex max-w-xs items-center gap-3 rounded-xl border border-[var(--border)] bg-black/30 p-3 text-left">
               <AvatarBadge avatarKey={opponent.avatar} size={52} frame="transparent" photoUrl={opponent.photoUrl || undefined} />
@@ -3573,8 +3697,8 @@ function OnlineScreen({
         <p className="flex items-center justify-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
           <UserPlus size={17} className="text-[var(--gold)]" aria-hidden />{tr("Jogar com amigo")}</p>
         <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed font-semibold text-[var(--dim)]">
-          Crie um código de convite e mande pro seu amigo: ele abre o jogo, entra em{" "}
-          <strong className="text-white">{tr("Jogar Online")}</strong> e digita o código pra jogar contra você.{" "}
+          {tr("Crie um código de convite e mande pro seu amigo: ele abre o jogo, entra em")}{" "}
+          <strong className="text-white">{tr("Jogar Online")}</strong> {tr("e digita o código pra jogar contra você.")}{" "}
           <strong className="text-white">{tr("Convite de amigo não tem limite de nível.")}</strong>
         </p>
         <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed font-semibold text-[var(--dim)]">{tr("A partida é ao vivo: cada um joga no seu celular, com as tacadas sincronizadas em tempo real.")}</p>
@@ -3639,19 +3763,19 @@ function OnlineScreen({
               ))}
             </div>
             <p className="mt-1 flex items-center justify-center gap-1.5 text-xs font-bold text-[var(--dim)]">
-              <Loader2 size={13} className="animate-spin" aria-hidden /> Aguardando seu amigo aceitar… ·{" "}
-              {invite.mode === "9ball" ? "9 Ball" : "8 Ball"} · expira em{" "}
-              {new Date(invite.expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+              <Loader2 size={13} className="animate-spin" aria-hidden /> {tr("Aguardando seu amigo aceitar…")} ·{" "}
+              {invite.mode === "9ball" ? "9 Ball" : "8 Ball"} · {tr("expira em")}{" "}
+              {new Date(invite.expiresAt).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" })}
             </p>
             <p className="mx-auto mt-3 max-w-md rounded-xl border border-[var(--border)] bg-black/30 p-3 text-left text-[13px] leading-relaxed font-semibold select-text">
               {inviteText}
             </p>
             <div className="mt-3 flex justify-center gap-2">
               <button type="button" className="gg-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 text-sm" onClick={copyInvite}>
-                <Copy size={15} aria-hidden /> Copiar convite
+                <Copy size={15} aria-hidden /> {tr("Copiar convite")}
               </button>
               <button type="button" className="gg-btn-ghost px-4 py-2.5 text-sm" onClick={cancelInvite}>
-                Cancelar convite
+                {tr("Cancelar convite")}
               </button>
             </div>
           </div>
@@ -3775,7 +3899,7 @@ function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () 
       toast(tr("Amigo adicionado!"));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Não foi possível adicionar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível adicionar.")),
   });
   const remove = useMutation({
     mutationFn: async (friendProfileId: number) => api.removeFriend({ profileId: profile.id, friendProfileId }),
@@ -3783,7 +3907,7 @@ function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () 
       toast(tr("Amigo removido."));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Não foi possível remover.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível remover.")),
   });
 
   const playerRow = (p: (typeof players)[number], isFriend: boolean) => (
@@ -3792,7 +3916,7 @@ function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () 
       <span className="min-w-0 flex-1">
         <span className="block truncate font-black">{p.name}</span>
         <span className="block text-xs font-bold text-[var(--dim)]">
-          Nível {p.level} • {fmt(p.wins)} vitórias • {fmt(p.matches)} partidas
+          {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {tr("vitórias")} • {fmt(p.matches)} {tr("partidas")}
         </span>
       </span>
       {isFriend ? (
@@ -3835,7 +3959,7 @@ function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () 
         <strong className="text-white">{tr("Convidar")}</strong>{tr(": na tela Jogar Online você cria o código de convite e manda pra ele — convite de amigo não tem limite de nível.")}</p>
 
       <h3 className="mt-5 mb-2 flex items-center gap-2 font-black">
-        <Users size={17} className="text-[var(--gold)]" aria-hidden /> Meus amigos ({friends.length})
+        <Users size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Meus amigos ({n})", { n: friends.length })}
       </h3>
       {(playersQ.isPending || friendsQ.isPending) && <p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando jogadores…")}</p>}
       {!playersQ.isPending && friends.length === 0 && (
@@ -3844,7 +3968,7 @@ function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () 
       <ul className="space-y-2">{friends.map((p) => playerRow(p, true))}</ul>
 
       <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Globe size={17} className="text-[var(--gold)]" aria-hidden /> Jogadores cadastrados
+        <Globe size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Jogadores cadastrados")}
       </h3>
       {!playersQ.isPending && others.length === 0 && (
         <p className="gg-panel p-4 text-sm font-bold text-[var(--dim)]">{tr("Nenhum outro jogador cadastrado por aqui ainda. Quando alguém criar um perfil, aparece nesta lista.")}</p>
@@ -3985,18 +4109,18 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   const buy = useMutation({
     mutationFn: async (item: ShopItem) => api.buyItem({ profileId: profile.id, itemId: item.id }),
     onSuccess: (_r, item) => {
-      toast(`${item.name} comprado!`);
+      toast(tr("{name} comprado!", { name: itemName(item) }));
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : "Erro na compra."),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro na compra.")),
   });
   const equip = useMutation({
     mutationFn: async (item: ShopItem) => api.equipItem({ profileId: profile.id, itemId: item.id }),
     onSuccess: (_r, item) => {
-      toast(`${item.name} equipado!`);
+      toast(tr("{name} equipado!", { name: itemName(item) }));
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao equipar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao equipar.")),
   });
 
   const RARITY_ORDER: Record<Rarity, number> = { comum: 0, raro: 1, epico: 2, lendario: 3 };
@@ -4013,7 +4137,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   const tabs: Array<{ id: ShopItem["category"]; label: string }> = [
     { id: "tacos", label: tr("Tacos") },
     { id: "peles", label: "Skins" },
-    { id: "mesas", label: "Mesas" },
+    { id: "mesas", label: tr("Mesas") },
     { id: "bolas", label: tr("Bolas") },
     { id: "avatares", label: tr("Avatares") },
     { id: "fotos", label: tr("Fotos") },
@@ -4074,7 +4198,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           className="flex aspect-square w-full items-center justify-center"
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         >
-          <img src={img} alt={tr("Arte de {name}", { name: item.name })} className="h-full w-full object-contain" loading="lazy" />
+          <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="h-full w-full object-contain" loading="lazy" />
         </div>
       );
     if (item.category === "peles" && !img)
@@ -4094,7 +4218,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         >
           <img
             src={img}
-            alt={tr("Arte de {name}", { name: item.name })}
+            alt={tr("Arte de {name}", { name: itemName(item) })}
             className="h-full w-full object-contain"
             loading="lazy"
           />
@@ -4204,7 +4328,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={tr("Filtrar itens por raridade ou inventário")}>
         {(
           [
-            { id: "todas", label: "Todas" },
+            { id: "todas", label: tr("Todas") },
             { id: "meus", label: tr("Meu inventário") },
             { id: "comum", label: tr("Comum") },
             { id: "raro", label: tr("Raro") },
@@ -4257,16 +4381,15 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
 
       {profile.trialCueUntil > Date.now() && (
         <p className="mt-3 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2 text-xs leading-relaxed font-semibold text-[var(--gold)]">
-          Teste do Taco Dourado ativo por mais {Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000))} min:
-          ele aparece na partida apenas enquanto o Taco Clássico estiver equipado. Equipar qualquer outro taco ou pele
-          usa a sua escolha na partida, na hora.
+          {tr("Teste do Taco Dourado ativo por mais {n} min:", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
+          {tr("ele aparece na partida apenas enquanto o Taco Clássico estiver equipado. Equipar qualquer outro taco ou pele usa a sua escolha na partida, na hora.")}
         </p>
       )}
 
       {selected && selected.category === "avatares" && selected.avatarKey && (
         <div className="gg-panel gg-pop mt-3 flex flex-col items-center p-4">
           <AvatarBadge avatarKey={selected.avatarKey} size={96} />
-          <p className="mt-2 text-center text-sm font-black">{selected.name}</p>
+          <p className="mt-2 text-center text-sm font-black">{itemName(selected)}</p>
         </div>
       )}
       {selected && ITEM_IMAGES[selected.id] && selected.category !== "tacos" && selected.category !== "avatares" && (
@@ -4274,7 +4397,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           <div className="relative" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
             <img
               src={ITEM_IMAGES[selected.id]}
-              alt={tr("Arte de {name}", { name: selected.name })}
+              alt={tr("Arte de {name}", { name: itemName(selected) })}
               className={selected.category === "fotos" ? "aspect-square w-full object-contain" : "h-[240px] w-full object-contain"}
             />
             <span
@@ -4286,7 +4409,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             </span>
           </div>
           <p className="p-3 text-center text-sm font-black">
-            {selected.name}
+            {itemName(selected)}
             {selected.eventOnly ? tr(" — apenas em eventos") : selected.rewardOnly ? tr(" — recompensa final de Assistir e Ganhar") : selected.locked ? tr(" — foto do jogo, não está à venda") : ""}
           </p>
         </div>
@@ -4294,7 +4417,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       {selected && selected.category === "bolas" && (
         <div className="gg-panel mt-3 p-3">
           <p className="mb-1 text-center text-xs font-black tracking-wide text-[var(--dim)] uppercase">
-            Pré-visualização — {selected.name}
+            Pré-visualização — {itemName(selected)}
           </p>
           <BallSetDots item={selected} size={30} />
         </div>
@@ -4302,7 +4425,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       {selected && (selected.category === "tacos" || (selected.category === "peles" && !ITEM_IMAGES[selected.id]) || (selected.category === "mesas" && !ITEM_IMAGES[selected.id])) && (
         <div className="gg-panel mt-3 p-3">
           <p className="mb-1 text-center text-xs font-black tracking-wide text-[var(--dim)] uppercase">
-            {selected.category === "tacos" ? tr("Pré-visualização 3D girando") : tr("Pré-visualização")} — {selected.name}
+            {selected.category === "tacos" ? tr("Pré-visualização 3D girando") : tr("Pré-visualização")} — {itemName(selected)}
           </p>
           {/* only Tacos-tab cues spin in the selected panel too; a skin
               without static art shows a static still, never a rotation */}
@@ -4346,7 +4469,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             </span>
             <span className="ml-auto text-[11px] font-black">
               {isEquippedFor(selected) ? (
-                <span className="text-green-400">Equipado agora</span>
+                <span className="text-green-400">{tr("Equipado agora")}</span>
               ) : owned.has(selected.id) ? (
                 <span className="text-sky-300">{tr("No seu inventário")}</span>
               ) : selected.eventOnly ? (
@@ -4362,7 +4485,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               )}
             </span>
           </div>
-          <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">{selected.blurb}</p>
+          <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">{itemBlurb(selected)}</p>
           {(owned.has(selected.id) || isEquippedFor(selected) || selected.locked) && !isEquippedFor(selected) && (
             selected.locked && !(state.unlockedPhotos ?? []).includes(selected.id) ? (
               <p className="mt-3 text-sm font-black text-[var(--gold)]">
@@ -4375,7 +4498,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 onClick={() => equip.mutate(selected)}
                 disabled={equip.isPending}
               >
-                {selected.locked ? tr("Usar como foto") : `Equipar ${selected.name}`}
+                {selected.locked ? tr("Usar como foto") : tr("Equipar {name}", { name: itemName(selected) })}
               </button>
             )
           )}
@@ -4384,7 +4507,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       {selected?.stats && (
         <div className="gg-panel gg-pop mt-3 p-4">
           <p className="text-sm font-black">
-            {selected.name}
+            {itemName(selected)}
             <span style={{ color: RANK_COLORS[rankOf(selected)] }}> — Rank {rankOf(selected)}</span>
           </p>
           <div className="mt-3">
@@ -4405,7 +4528,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             return (
               <div className="mt-3 rounded-xl border border-[var(--border)] bg-black/25 p-3">
                 <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
-                  Comparado ao equipado: {equipped.name}
+                  {tr("Comparado ao equipado: {name}", { name: itemName(equipped) })}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
                   {rows.map((r) => (
@@ -4426,9 +4549,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               style={{ borderColor: selected.ability.color, background: `${selected.ability.color}14` }}
             >
               <p className="flex items-center gap-1.5 text-sm font-black" style={{ color: selected.ability.color }}>
-                <Zap size={15} fill="currentColor" aria-hidden /> Habilidade ativa: {selected.ability.name}
+                <Zap size={15} fill="currentColor" aria-hidden /> {tr("Habilidade ativa: {name}", { name: abilityName(selected.ability) })}
               </p>
-              <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{selected.ability.desc}</p>
+              <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{abilityDesc(selected.ability)}</p>
               <p className="mt-1.5 text-[11px] font-black text-[var(--text)]">
                 {selected.ability.uses}× {tr("por partida")} • {tr("Recarga de {n}s", { n: selected.ability.cooldownSec })}
                 {selected.ability.durationSec ? tr(" • Duração de {s}s", { s: selected.ability.durationSec }) : ""}
@@ -4459,7 +4582,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           const fotoUnlocked = (state.unlockedPhotos ?? []).includes(item.id);
           return (
             <div key={item.id} className="gg-panel flex h-full flex-col overflow-hidden">
-              <button type="button" className="relative block w-full" onClick={() => setSelected(item)} aria-label={tr("Pré-visualizar {name}", { name: item.name })}>
+              <button type="button" className="relative block w-full" onClick={() => setSelected(item)} aria-label={tr("Pré-visualizar {name}", { name: itemName(item) })}>
                 {preview(item)}
                 {/* selo de rank em TODOS os cards (Versão 2.51): rankOf
                     devolve o rank da pele ou o da raridade — antes só as
@@ -4479,7 +4602,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               </button>
               <div className="flex flex-1 flex-col p-3 pt-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-black">{item.name}</p>
+                  <p className="font-black">{itemName(item)}</p>
                   <span
                     className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase"
                     style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}
@@ -4487,7 +4610,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                     {tr(RARITY_LABELS[item.rarity])}
                   </span>
                 </div>
-                <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{item.blurb}</p>
+                <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{itemBlurb(item)}</p>
                 {tempById.has(item.id) && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-black text-[var(--gold)]">
                     <Trophy size={11} aria-hidden /> Prêmio temporário do Rank Global — expira em {tempDaysLeft(item.id)}{" "}
@@ -4502,17 +4625,17 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 {item.ability && (
                   <p className="mt-1.5 flex items-center gap-1 text-[11px] font-black" style={{ color: item.ability.color }}>
                     <Zap size={12} fill="currentColor" aria-hidden />
-                    {item.ability.name} • {item.ability.uses}×/partida
+                    {abilityName(item.ability)} • {item.ability.uses}×/{tr("partida")}
                   </p>
                 )}
                 <div className="mt-auto pt-2.5">
                   {isEquipped ? (
                     <span className="flex items-center gap-1.5 text-sm font-black text-green-400">
-                      <Check size={16} /> Equipado
+                      <Check size={16} /> {tr("Equipado")}
                     </span>
                   ) : has ? (
                     <button type="button" className="gg-btn-primary w-full px-3 py-2 text-sm" onClick={() => equip.mutate(item)} disabled={equip.isPending}>
-                      Equipar
+                      {tr("Equipar")}
                     </button>
                   ) : item.eventOnly ? (
                     <span className="flex items-center gap-1.5 text-sm font-black text-sky-300">
@@ -4824,7 +4947,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       toast(tr("Anúncio Premiado assistido! Visualizações: {n} de 30", { n: r.adViews }));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao registrar a visualização.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao registrar a visualização.")),
   });
 
   // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
@@ -4844,14 +4967,14 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       const rAdMob = nativeAdMob()
         ? await tryShowNativeRewardedAd(admobUnitId).catch((e): { ok: boolean; error?: string } => ({
             ok: false,
-            error: e instanceof Error ? e.message : tr("falha ao carregar o anúncio"),
+            error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
           }))
         : { ok: false, error: tr("plugin AdMob indisponível") };
       const rUnity =
         !rAdMob.ok && nativeUnityAds()
           ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId).catch((e): { ok: boolean; error?: string } => ({
               ok: false,
-              error: e instanceof Error ? e.message : tr("falha ao carregar o anúncio"),
+              error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
             }))
           : { ok: false, error: tr("plugin Unity Ads indisponível") };
       setNativeAdBusy(false);
@@ -4891,7 +5014,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       toast(tr("Recompensa resgatada: {label}", { label: def?.label ?? "" }));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao resgatar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
   });
   const reset = useMutation({
     mutationFn: async () => api.resetAdTrack({ profileId: profile.id }),
@@ -4899,7 +5022,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       toast(tr("Trilha reiniciada! A Pele do Dragão do Fogo continua sua."));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao reiniciar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao reiniciar.")),
   });
 
   const finalClaimed = claimed.has("30");
@@ -4990,7 +5113,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
         <div className="relative">
           <img src={ITEM_IMAGES["skin-dragao-fogo"]} alt={tr("Arte da Pele do Dragão do Fogo")} className="h-[190px] w-full object-contain" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }} />
           <span className="gg-btn-gold absolute top-2 left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-3 py-1 text-xs whitespace-nowrap">
-            <Crown size={14} aria-hidden /> RECOMPENSA FINAL
+            <Crown size={14} aria-hidden /> {tr("RECOMPENSA FINAL")}
           </span>
           <span
             className="absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[11px] font-black tabular-nums"
@@ -5001,7 +5124,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
         </div>
         <div className="flex flex-wrap items-center gap-3 p-3">
           <div className="min-w-0 flex-1">
-            <p className="font-black">Pele do Dragão do Fogo</p>
+            <p className="font-black">{itemName(itemById("skin-dragao-fogo"))}</p>
             <p className="text-xs font-semibold text-[var(--dim)]">{tr("Para sempre — a pele rank S do GG Bilhar.")}</p>
           </div>
           {finalClaimed ? (
@@ -5205,7 +5328,7 @@ function nativeAdMob(): NativeAdMobPlugin | null {
 function admobErrorLabel(code: number): string {
   switch (code) {
     case 0:
-      return "erro interno";
+      return tr("erro interno");
     case 1:
       return tr("requisição inválida");
     case 2:
@@ -5213,7 +5336,7 @@ function admobErrorLabel(code: number): string {
     case 3:
       return tr("sem inventário");
     default:
-      return `código ${code}`;
+      return tr("código {n}", { n: code });
   }
 }
 
@@ -5253,7 +5376,7 @@ async function tryShowNativeRewardedAd(unitId: string): Promise<{ ok: boolean; e
     // entrega pela ponte não é garantida na mesma ordem — espera um
     // pouco para o evento chegar antes de montar a mensagem.
     await new Promise((r) => window.setTimeout(r, 300));
-    const raw = e instanceof Error ? e.message : tr("falha ao carregar o anúncio");
+    const raw = e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio");
     const failed = failedRef.current;
     const detail =
       failed?.code !== undefined
@@ -5321,7 +5444,7 @@ async function tryShowNativeUnityRewardedAd(
     safeRemoveListener(handle);
     return { ok: earned };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : tr("falha ao carregar o anúncio") };
+    return { ok: false, error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio") };
   }
 }
 
@@ -5540,7 +5663,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
         invalidate();
       }, 5650);
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao girar a roleta.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao girar a roleta.")),
   });
 
   const claimDaily = useMutation({
@@ -5549,7 +5672,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       toast(tr("Rodada grátis do dia coletada: +1 rodada!"));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao coletar a rodada grátis.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao coletar a rodada grátis.")),
   });
 
   const watchAd = useMutation({
@@ -5569,7 +5692,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       toast(tr("Anúncio Premiado assistido: +{n} rodadas! ({a}/{b} anúncios nesta janela)", { n: spinsPerAd, a: r.adsUsed, b: r.adsLimit }));
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao registrar o anúncio.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao registrar o anúncio.")),
   });
 
   // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
@@ -5589,14 +5712,14 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       const rAdMob = nativeAdMob()
         ? await tryShowNativeRewardedAd(admobUnitId).catch((e): { ok: boolean; error?: string } => ({
             ok: false,
-            error: e instanceof Error ? e.message : tr("falha ao carregar o anúncio"),
+            error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
           }))
         : { ok: false, error: tr("plugin AdMob indisponível") };
       const rUnity =
         !rAdMob.ok && nativeUnityAds()
           ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId).catch((e): { ok: boolean; error?: string } => ({
               ok: false,
-              error: e instanceof Error ? e.message : tr("falha ao carregar o anúncio"),
+              error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
             }))
           : { ok: false, error: tr("plugin Unity Ads indisponível") };
       setNativeAdBusy(false);
@@ -5754,7 +5877,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
         {wonPrize && !spinning && (
           <div className="gg-pop mx-auto mt-3 max-w-sm rounded-xl border border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.12)] px-4 py-3 text-center" role="status">
             <p className="flex items-center justify-center gap-1.5 text-base font-black text-[var(--gold)]">
-              <Sparkles size={17} aria-hidden /> Você ganhou {prizeLabel(wonPrize)}!
+              <Sparkles size={17} aria-hidden /> {tr("Você ganhou {prize}!", { prize: prizeLabel(wonPrize) })}
             </p>
             <p className="mt-0.5 text-xs font-bold text-[var(--dim)]">{tr("O prêmio já entrou na sua carteira.")}</p>
           </div>
@@ -5797,7 +5920,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
                 <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#f5c542]" style={{ width: `${playPct}%` }} />
               </div>
               <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                {playMinutes} de 60 min jogados — faltam {60 - playMinutes} min para a próxima.
+                {playMinutes} {tr("de 60 min jogados — faltam {n} min para a próxima.", { n: 60 - playMinutes })}
               </p>
             </div>
           </div>
@@ -5812,7 +5935,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
                 {tr("Bloco “{name}” • assista até o fim para ganhar {n} Rodadas", { name: admobName, n: spinsPerAd })}
               </p>
               <p className="text-xs font-semibold text-[var(--dim)]">
-                {data?.adsUsed ?? 0} de {data?.adsLimit ?? 15} anúncios nesta janela de 12h
+                {tr("{a} de {b} anúncios nesta janela de 12h", { a: data?.adsUsed ?? 0, b: data?.adsLimit ?? 15 })}
                 {adsLeft <= 0 && resetLabel ? ` — ${resetLabel}` : ""}
               </p>
             </div>
@@ -5912,15 +6035,19 @@ function RechargeScreen({
       );
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro na recarga.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro na recarga.")),
   });
   const daily = useMutation({
     mutationFn: async () => api.claimDaily({ profileId: profile.id }),
     onSuccess: (r) => {
-      toast(tr("Recompensa diária: +{n} moedas!", { n: r.reward }));
+      toast(
+        r.gems > 0
+          ? tr("Recompensa diária: +{n} moedas e +{g} diamantes!", { n: r.reward, g: r.gems })
+          : tr("Recompensa diária: +{n} moedas!", { n: r.reward }),
+      );
       invalidate();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao coletar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao coletar.")),
   });
 
   // ------------------------------------------- recarga com dinheiro real --
@@ -5942,7 +6069,7 @@ function RechargeScreen({
       setOrderDone({ id: r.orderId, title: r.title, amountCents: r.amountCents, payLink: r.payLink, autoCheckout: r.autoCheckout });
       void queryClient.invalidateQueries({ queryKey: ["my-orders", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao criar o pedido.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao criar o pedido.")),
   });
   // Entrega automática (Versão 2.42): asks the server to confirm this
   // order at InfinitePay (payment_check). Only a confirmed payment
@@ -5957,14 +6084,14 @@ function RechargeScreen({
       }
       void queryClient.invalidateQueries({ queryKey: ["my-orders", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao verificar o pagamento.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao verificar o pagamento.")),
   });
 
   const brlPackCard = (pack: NonNullable<typeof offersQ.data>["packs"][number]) => (
     <div key={pack.id} className="gg-panel relative flex h-full flex-col items-center gap-1 p-3 text-center">
       {pack.tag && (
         <span className="gg-btn-gold absolute -top-2 left-1/2 z-10 -translate-x-1/2 px-2 py-0.5 text-[10px] whitespace-nowrap uppercase">
-          {pack.tag}
+          {tr(pack.tag)}
         </span>
       )}
       {pack.kind === "gemas" ? (
@@ -6014,7 +6141,7 @@ function RechargeScreen({
       <div key={pack.id} className="gg-panel relative flex h-full flex-col items-center gap-1 p-3 text-center">
         {pack.tag && (
           <span className="gg-btn-gold absolute -top-2 left-1/2 z-10 -translate-x-1/2 px-2 py-0.5 text-[10px] whitespace-nowrap uppercase">
-            {pack.tag}
+            {tr(pack.tag)}
           </span>
         )}
         {pack.getCurrency === "coins" ? (
@@ -6116,7 +6243,7 @@ function RechargeScreen({
               return (
                 <div key={o.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold">{o.title}</p>
+                    <p className="truncate text-sm font-bold">{orderTitle(o.title)}</p>
                     <p className="text-[11px] font-semibold text-[var(--dim)]">
                       {tr("Pedido #{id}", { id: o.id })} • {new Date(o.createdAt).toLocaleDateString(getLocale())}
                     </p>
@@ -6132,7 +6259,7 @@ function RechargeScreen({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-1 inline-flex items-center gap-1 text-[11px] font-black text-[var(--gold)] underline"
-                        aria-label={tr("Pagar o pedido {id}: {title}", { id: o.id, title: o.title })}
+                        aria-label={tr("Pagar o pedido {id}: {title}", { id: o.id, title: orderTitle(o.title) })}
                       >
                         <ExternalLink size={11} aria-hidden />{tr("Pagar agora")}</a>
                     )}
@@ -6142,7 +6269,7 @@ function RechargeScreen({
                         className="mt-1 inline-flex items-center gap-1 text-[11px] font-black text-green-400 underline disabled:opacity-45"
                         onClick={() => verifyOrder.mutate(o.id)}
                         disabled={verifyOrder.isPending}
-                        aria-label={tr("Verificar o pagamento do pedido {id}: {title}", { id: o.id, title: o.title })}
+                        aria-label={tr("Verificar o pagamento do pedido {id}: {title}", { id: o.id, title: orderTitle(o.title) })}
                       >
                         <RefreshCw size={11} aria-hidden />{tr("Já paguei — verificar")}</button>
                     )}
@@ -6296,7 +6423,7 @@ function PassScreen({
       toast(tr("Passe de Elite ativado! A trilha Elite está liberada."));
       invalidateAll();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao ativar o Passe de Elite.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao ativar o Passe de Elite.")),
   });
   // real-money route: creates an order in "aguardando_pagamento"; the pass
   // activates when the payment is confirmed (see createPurchaseOrder)
@@ -6308,7 +6435,7 @@ function PassScreen({
       toast(tr("Pedido #{id} criado: Passe de Elite por {price} — aguardando pagamento.", { id: r.orderId, price: fmtBrl(r.amountCents) }));
       void queryClient.invalidateQueries({ queryKey: ["my-orders", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao criar o pedido do Passe de Elite.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao criar o pedido do Passe de Elite.")),
   });
   // Entrega automática (Versão 2.42): confirms the pass order at
   // InfinitePay; on a confirmed payment the pass activates on the spot.
@@ -6322,7 +6449,7 @@ function PassScreen({
       }
       void queryClient.invalidateQueries({ queryKey: ["my-orders", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao verificar o pagamento.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao verificar o pagamento.")),
   });
   const claim = useMutation({
     mutationFn: async (v: { tier: number; track: "free" | "elite" }) =>
@@ -6331,14 +6458,14 @@ function PassScreen({
       toast(tr("Recompensa do nível {n} resgatada!", { n: v.tier }));
       invalidateAll();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao resgatar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
   });
 
   const rewardLabel = (r: (typeof PASS_TIERS)[number]["free"]) => {
     const parts: string[] = [];
     if (r.coins) parts.push(tr("{n} moedas", { n: fmt(r.coins) }));
     if (r.gems) parts.push(tr("{n} diamantes", { n: fmt(r.gems) }));
-    if (r.itemId) parts.push(itemById(r.itemId).name);
+    if (r.itemId) parts.push(itemName(itemById(r.itemId)));
     return parts.join(" + ");
   };
   // Versão 2.31: every tier shows the THUMBNAIL of what the player
@@ -6357,7 +6484,7 @@ function PassScreen({
             className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border)]"
             style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
           >
-            <img src={img} alt={tr("Miniatura de {name}", { name: item.name })} className="h-full w-full object-contain" loading="lazy" />
+            <img src={img} alt={tr("Miniatura de {name}", { name: itemName(item) })} className="h-full w-full object-contain" loading="lazy" />
           </span>
         ) : item.category === "avatares" && item.avatarKey ? (
           <AvatarBadge key="item" avatarKey={item.avatarKey} size={44} />
@@ -6462,7 +6589,7 @@ function PassScreen({
 
       <div className="gg-panel gg-glow mt-4 p-4" style={{ borderColor: "rgba(245,197,66,0.55)" }}>
         <p className="flex items-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
-          <Crown size={17} className="text-[var(--gold)]" aria-hidden /> {seasonLabel} — seus pontos
+          <Crown size={17} className="text-[var(--gold)]" aria-hidden /> {tr(seasonLabel)} — {tr("seus pontos")}
         </p>
         <p className="gg-gold-text my-1 text-5xl font-black tabular-nums">{fmt(points)}</p>
         <div className="h-3 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={pct} aria-label={tr("Progresso do Passe de Elite")}>
@@ -6500,7 +6627,7 @@ function PassScreen({
         {eliteOrder && (
           <div className="mt-3 rounded-xl border border-amber-300/50 bg-amber-400/10 px-3 py-2.5 text-left">
             <p className="text-sm font-bold text-amber-200">
-              Pedido #{eliteOrder.id} — Passe de Elite por {fmtBrl(eliteOrder.amountCents)}: aguardando pagamento.
+              {tr("Pedido #{id} — Passe de Elite por {price}: aguardando pagamento.", { id: eliteOrder.id, price: fmtBrl(eliteOrder.amountCents) })}
               O passe ativa assim que o pagamento for confirmado.
             </p>
             {/* M-06 (v2.47): o link de pagamento só renderiza se a origem
@@ -6556,8 +6683,8 @@ function PassScreen({
         {tr("Itens do {passName}:", { passName })} {" "}
         {tiers
           .flatMap((t) => [
-            ...(t.free.itemId ? [tr("{name} (Grátis, nível {n})", { name: itemById(t.free.itemId).name, n: t.tier })] : []),
-            ...(t.elite.itemId ? [tr("{name} (Elite, nível {n})", { name: itemById(t.elite.itemId).name, n: t.tier })] : []),
+            ...(t.free.itemId ? [tr("{name} (Grátis, nível {n})", { name: itemName(itemById(t.free.itemId)), n: t.tier })] : []),
+            ...(t.elite.itemId ? [tr("{name} (Elite, nível {n})", { name: itemName(itemById(t.elite.itemId)), n: t.tier })] : []),
           ])
           .join(" • ")}{" "}
         {tr("— itens que não estão à venda na loja.")}
@@ -6682,12 +6809,12 @@ function LikeButton({
       className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-black/35 px-3 py-1.5 text-sm font-black"
       disabled={isOwn || busy}
       onClick={onToggle}
-      aria-label={isOwn ? `${fmt(count)} curtidas recebidas` : liked ? "Remover curtida" : tr("Curtir este perfil")}
+      aria-label={isOwn ? tr("{n} curtidas recebidas", { n: fmt(count) }) : liked ? "Remover curtida" : tr("Curtir este perfil")}
       title={isOwn ? tr("Sua popularidade — outros jogadores curtem seu perfil") : liked ? tr("Você já curtiu — toque para remover") : tr("Curtir este perfil")}
     >
       <Heart size={17} className={active ? "text-[#f5c542]" : "text-[var(--dim)]"} fill={active ? "#f5c542" : "none"} aria-hidden />
       <span className={active ? "text-[#f5c542]" : "text-[var(--dim)]"}>{fmt(count)}</span>
-      <span className="text-xs font-bold text-[var(--dim)]">{count === 1 ? "curtida" : "curtidas"}</span>
+      <span className="text-xs font-bold text-[var(--dim)]">{count === 1 ? tr("curtida") : tr("curtidas")}</span>
     </button>
   );
 }
@@ -6793,7 +6920,7 @@ function ProfileHeroCard({
           )}
           <p className="mt-1.5 flex flex-nowrap items-center gap-1.5 text-sm font-black">
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2 py-0.5 whitespace-nowrap text-[var(--accent)]">
-              <Star size={12} aria-hidden /> Nível {data.level}
+              <Star size={12} aria-hidden /> {tr("Nível {level}", { level: data.level })}
             </span>
             <span className="shrink-0 text-[13px] whitespace-nowrap text-[var(--dim)] tabular-nums">
               {fmt(data.xp)} / {fmt(data.xpNext)} XP
@@ -6923,14 +7050,14 @@ function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => voi
           type="button"
           className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--accent)] bg-black/65 px-2.5 py-1 text-[13px] font-black whitespace-nowrap"
           onClick={onDetails}
-          aria-label={tr("Ver detalhes do taco {name}", { name: cue.name })}
+          aria-label={tr("Ver detalhes do taco {name}", { name: itemName(cue) })}
         >{tr("Ver Detalhes")}<ChevronRight size={14} aria-hidden />
         </button>
       </div>
       <div className="mt-1.5 h-[72px]">
         <ItemPreviewLazy item={cue} height={72} spin />
       </div>
-      <p className="mt-1 text-center text-sm font-black whitespace-nowrap text-[var(--text)]">{cue.name}</p>
+      <p className="mt-1 text-center text-sm font-black whitespace-nowrap text-[var(--text)]">{itemName(cue)}</p>
       <p className="text-center text-[11px] font-bold tracking-wide uppercase" style={{ color: RARITY_COLORS[cue.rarity] }}>
         {tr(RARITY_LABELS[cue.rarity])}
       </p>
@@ -6974,7 +7101,7 @@ function MedalsTrophiesCard({
       <div className="grid grid-cols-[1.25fr_0.75fr] divide-x divide-[var(--border)]">
         <div className="min-w-0 p-3">
           <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
-            <Medal size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> Medalhas
+            <Medal size={18} className="shrink-0 text-[var(--gold)]" aria-hidden /> {tr("Medalhas")}
           </p>
           <div className="mt-3 flex items-start">
             {MEDAL_META.map((meta) => {
@@ -7077,7 +7204,7 @@ function RareCueShowcase({
                 className="gg-panel relative overflow-hidden p-2 text-left"
                 style={equipped ? { borderColor: "var(--gold)" } : undefined}
                 onClick={onShop}
-                aria-label={tr("{name}, {rarity}{extra}", { name: item.name, rarity: tr(RARITY_LABELS[item.rarity]), extra: equipped ? tr(", equipado") : "" })}
+                aria-label={tr("{name}, {rarity}{extra}", { name: itemName(item), rarity: tr(RARITY_LABELS[item.rarity]), extra: equipped ? tr(", equipado") : "" })}
               >
                 <span
                   className="absolute top-1.5 left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-black"
@@ -7091,7 +7218,7 @@ function RareCueShowcase({
                 </span>
                 {equipped && (
                   <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-[var(--gold)] px-1.5 py-0.5 text-[9px] font-black text-black">
-                    Equipado
+                    {tr("Equipado")}
                   </span>
                 )}
                 <span className="block h-[76px] overflow-hidden rounded-lg">
@@ -7100,7 +7227,7 @@ function RareCueShowcase({
                 {/* Versão 2.56: o nome era truncado ("Dragon d...") — agora
                     quebra em até 2 linhas curtas e aparece inteiro. */}
                 <span className="mt-1 block min-h-[26px] text-[11px] leading-tight font-black [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden">
-                  {item.name.replace("Taco ", "")}
+                  {itemName(item).replace("Taco ", "").replace("Cue ", "")}
                 </span>
                 <span className="block text-[10px] font-bold" style={{ color: RARITY_COLORS[item.rarity] }}>
                   {tr(RARITY_LABELS[item.rarity])}
@@ -7187,7 +7314,7 @@ function PlayerCardModal({
       void queryClient.invalidateQueries({ queryKey: ["publicProfile", targetProfileId] });
       void queryClient.invalidateQueries({ queryKey: ["state", viewerProfileId] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Não foi possível curtir.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível curtir.")),
   });
   const data = q.data;
   const isOwn = targetProfileId === viewerProfileId;
@@ -7289,7 +7416,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
       void queryClient.invalidateQueries({ queryKey: ["players", profile.id] });
     },
-    onError: (e) => setNameError(e instanceof Error ? e.message : tr("Não foi possível renomear.")),
+    onError: (e) => setNameError(e instanceof Error ? tr(e.message) : tr("Não foi possível renomear.")),
   });
   // Versão 2.61 (continuação): a seção "Personalização" foi removida
   // inteira do perfil — o avatar agora só muda pela Loja (aba Fotos >
@@ -7450,12 +7577,12 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
       <ScreenHeader title="Rank Global" onBack={back} />
       <div className="gg-panel mt-4 p-4 text-center">
         <p className="flex items-center justify-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
-          <Trophy size={16} className="text-[var(--gold)]" aria-hidden /> Temporada de {lb?.seasonLabel ?? "…"}
+          <Trophy size={16} className="text-[var(--gold)]" aria-hidden /> {tr("Temporada de {label}", { label: seasonLabel(lb?.seasonLabel ?? "…") })}
         </p>
         <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("Só contam as partidas desta temporada. O rank reseta sozinho no dia 1º de cada mês — e o top 3 de cada quadro ganha medalha, moedas e um taco premium temporário por 30 dias, sem ninguém precisar fazer nada.")}</p>
         {resetDate && (
           <p className="mt-2 text-xs font-black text-[var(--gold)]">
-            Próximo reset: {resetDate.toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}
+            {tr("Próximo reset: {date}", { date: resetDate.toLocaleDateString(getLocale(), { day: "numeric", month: "long" }) })}
           </p>
         )}
       </div>
@@ -7492,9 +7619,9 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
             {lb.prizes.map((p) => (
               <p key={p.place} className="flex items-center gap-2 text-sm font-bold">
                 <Medal size={16} style={{ color: medalColors[p.place - 1] }} aria-hidden />
-                <span className="font-black">{p.place}º lugar:</span>
+                <span className="font-black">{tr("{n}º lugar:", { n: p.place })}</span>
                 <span className="text-[var(--dim)]">
-                  medalha + {fmt(p.coins)} moedas + {itemById(p.tempItemId).name} por {p.tempDays} dias
+                  {tr("medalha")} + {fmt(p.coins)} {tr("moedas")} + {itemName(itemById(p.tempItemId))} {tr("por {n} dias", { n: p.tempDays })}
                 </span>
               </p>
             ))}
@@ -7563,7 +7690,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
                 className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-black"
                 style={{ borderColor: medalColors[m.place - 1] ?? "var(--border)", color: medalColors[m.place - 1] ?? "var(--text)" }}
               >
-                <Medal size={13} aria-hidden /> {m.place}º — {m.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {m.seasonLabel}
+                <Medal size={13} aria-hidden /> {m.place}º — {m.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(m.seasonLabel)}
               </span>
             ))}
           </div>
@@ -7592,7 +7719,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
       toast(tr(r.rewardCurrency === "gems" ? tr("Missão coletada: +{n} diamantes!") : tr("Missão coletada: +{n} moedas!"), { n: r.reward }));
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao coletar.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao coletar.")),
   });
   const section = (kind: "diaria" | "semanal", title: string) => (
     <>
@@ -7791,7 +7918,7 @@ function tournamentPrizeText(t: {
   if (t.prizeGems > 0) parts.push(tr("{n} diamantes", { n: fmt(t.prizeGems) }));
   if (t.prizeItemId) {
     const item = getShopItems().find((i) => i.id === t.prizeItemId);
-    parts.push(item ? item.name : t.prizeItemId);
+    parts.push(item ? itemName(item) : t.prizeItemId);
   }
   return parts.length > 0 ? parts.join(" + ") : tr("Sem prêmio configurado");
 }
@@ -7949,7 +8076,7 @@ function TournamentsScreen({
       );
       void queryClient.invalidateQueries({ queryKey: ["tournaments", profile.id] });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : tr("Erro ao entrar no torneio.")),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao entrar no torneio.")),
     onSettled: () => setEnteringId(null),
   });
 
@@ -7996,7 +8123,7 @@ function TournamentsScreen({
         tournament: { id: joinedActive.id, stage },
       });
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("Não foi possível abrir a partida do torneio."));
+      toast(e instanceof Error ? tr(e.message) : tr("Não foi possível abrir a partida do torneio."));
     } finally {
       setStartingLive(false);
     }
@@ -8043,13 +8170,13 @@ function TournamentsScreen({
           {t.minLevel !== null && (
             <p className="flex items-center gap-1.5 text-[var(--dim)]">
               <Medal size={15} className="shrink-0" aria-hidden /> Rank mínimo:{" "}
-              <span className="text-white">nível {t.minLevel}</span>
+              <span className="text-white">{tr("nível {n}", { n: t.minLevel })}</span>
             </p>
           )}
           {t.invitedIds.length > 0 && (
             <p className="text-xs font-semibold text-[var(--dim)]">
-              Torneio por convite — {t.invitedIds.length}{" "}
-              {t.invitedIds.length === 1 ? "convidado" : "convidados"}.
+              {tr("Torneio por convite")} — {t.invitedIds.length}{" "}
+              {t.invitedIds.length === 1 ? tr("convidado") : tr("convidados")}.
             </p>
           )}
         </div>
@@ -8128,7 +8255,7 @@ function TournamentsScreen({
       {finished.length > 0 && (
         <>
           <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-            <Flag size={16} className="text-[var(--gold)]" /> Torneios encerrados
+            <Flag size={16} className="text-[var(--gold)]" /> {tr("Torneios encerrados")}
           </h3>
           <div className="space-y-2">
             {finished.map((t) => {
@@ -8327,13 +8454,12 @@ function AppShell() {
       if (stage === "semis") fillNext("semis", "final");
       const res = await api.updateTournament({ profileId, tournamentId: id, bracket });
       if (res.champion) {
-        const itemName = res.prizePaid.itemId
-          ? (getShopItems().find((i) => i.id === res.prizePaid.itemId)?.name ?? res.prizePaid.itemId)
-          : null;
+        const prizeItem = res.prizePaid.itemId ? getShopItems().find((i) => i.id === res.prizePaid.itemId) : undefined;
+        const prizeItemName = res.prizePaid.itemId ? (prizeItem ? itemName(prizeItem) : res.prizePaid.itemId) : null;
         const prizeParts: string[] = [];
         if (res.prizePaid.coins > 0) prizeParts.push(tr("{n} moedas", { n: fmt(res.prizePaid.coins) }));
         if (res.prizePaid.gems > 0) prizeParts.push(tr("{n} diamantes", { n: fmt(res.prizePaid.gems) }));
-        if (itemName) prizeParts.push(itemName);
+        if (prizeItemName) prizeParts.push(prizeItemName);
         toast(
           prizeParts.length > 0
             ? tr("CAMPEÃO DO TORNEIO! Você ganhou {prize}.", { prize: prizeParts.join(" + ") })
@@ -8345,7 +8471,7 @@ function AppShell() {
       void queryClient.invalidateQueries({ queryKey: ["tournaments", profileId] });
       void queryClient.invalidateQueries({ queryKey: ["state", profileId] });
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("Não foi possível atualizar a chave do torneio."));
+      toast(e instanceof Error ? tr(e.message) : tr("Não foi possível atualizar a chave do torneio."));
     }
   };
 

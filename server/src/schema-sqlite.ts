@@ -55,6 +55,10 @@ export const profiles = sqliteTable("profiles", {
   bannedPermanent: integer("banned_permanent").notNull().default(0),
   deviceId: text("device_id").notNull().default(""),
   lastDaily: text("last_daily").notNull().default(""),
+  // Sequência de Login Diária (v2.64, migração 0027/0014): quantos
+  // dias seguidos o jogador coletou a recompensa diária. A data da
+  // última coleta é last_daily; faltar um dia zera no próximo claim.
+  loginStreak: integer("login_streak").notNull().default(0),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),

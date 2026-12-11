@@ -1368,6 +1368,68 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function yesterdayKey(): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// ------------------------------------------------- sequência de login ----
+// Versão 2.64 — Sequência de Login Diária: cada dia consecutivo que o
+// jogador coleta a recompensa diária aumenta a sequência; faltar um dia
+// zera. A recompensa escala num ciclo de 7 dias (dia 7 paga bônus em
+// diamantes). Os valores são multiplicadores sobre a recompensa base do
+// dia 1 (configuração "dailyReward" do Admin, padrão 250): com a base
+// padrão os valores são exatamente 250/300/400/500/600/750/1000.
+// A data NUNCA vem do cliente: tudo é calculado no servidor a partir
+// de last_daily (a data da última coleta) e de login_streak.
+const DAILY_STREAK_MULT = [1, 1.2, 1.6, 2, 2.4, 3, 4];
+const DAILY_STREAK_GEMS_DAY7 = 10;
+
+export function streakDay(streak: number): number {
+  return ((streak - 1) % 7) + 1;
+}
+
+export function streakReward(base: number, streak: number): { day: number; coins: number; gems: number } {
+  const day = streakDay(streak);
+  return {
+    day,
+    coins: Math.round(base * DAILY_STREAK_MULT[day - 1]!),
+    gems: day === 7 ? DAILY_STREAK_GEMS_DAY7 : 0,
+  };
+}
+
+/** Sequência resultante de um claim hoje, a partir da última coleta. */
+export function streakAfter(lastDaily: string, streak: number): number {
+  if (lastDaily === todayKey()) return streak;
+  if (lastDaily === yesterdayKey()) return streak + 1;
+  return 1;
+}
+
+/** Visão da sequência para a tela inicial: a sequência atual (0 quando
+ * o jogador faltou um dia e ainda não coletou hoje), se pode coletar
+ * hoje e qual é a próxima recompensa do ciclo. */
+export function dailyStreakView(
+  lastDaily: string,
+  streak: number,
+  base: number,
+): {
+  streak: number;
+  canClaim: boolean;
+  nextDay: number;
+  nextCoins: number;
+  nextGems: number;
+  track: Array<{ day: number; coins: number; gems: number }>;
+} {
+  const collectedToday = lastDaily === todayKey();
+  const current = collectedToday || lastDaily === yesterdayKey() ? streak : 0;
+  const next = streakReward(base, current + 1);
+  // A trilha do ciclo: os 7 valores do ciclo, sempre a partir do dia 1,
+  // para a tela inicial mostrar o que vem pela frente.
+  const track = [1, 2, 3, 4, 5, 6, 7].map((day) => { const r = streakReward(base, day); return { day, coins: r.coins, gems: r.gems }; });
+  return { streak: current, canClaim: !collectedToday, nextDay: next.day, nextCoins: next.coins, nextGems: next.gems, track };
+}
+
 function weekKey(): string {
   const d = new Date();
   const day = (d.getUTCDay() + 6) % 7;
@@ -1398,6 +1460,8 @@ const profileShape = z.object({
   matches: z.number(),
   ballsPotted: z.number(),
   lastDaily: z.string(),
+  // Versão 2.64: dias seguidos de recompensa diária coletada.
+  loginStreak: z.number(),
   equippedCue: z.string(),
   equippedTable: z.string(),
   equippedEffect: z.string(),
@@ -1443,6 +1507,7 @@ async function toProfile(ctx: Ctx, row: ProfileRow) {
     matches: row.matches,
     ballsPotted: row.ballsPotted,
     lastDaily: row.lastDaily,
+    loginStreak: row.loginStreak ?? 0,
     equippedCue: row.equippedCue,
     equippedTable: row.equippedTable,
     equippedEffect: row.equippedEffect,
@@ -2547,6 +2612,16 @@ const stateResponse = z.object({
   ),
   adClaimed: z.array(z.string()),
   canClaimDaily: z.boolean(),
+  // Versão 2.64: Sequência de Login Diária — sequência atual, se pode
+  // coletar hoje e a próxima recompensa do ciclo de 7 dias.
+  dailyStreak: z.object({
+    streak: z.number(),
+    canClaim: z.boolean(),
+    nextDay: z.number(),
+    nextCoins: z.number(),
+    nextGems: z.number(),
+    track: z.array(z.object({ day: z.number(), coins: z.number(), gems: z.number() })),
+  }),
   matchHistory: z.array(
     z.object({
       id: z.number(),
@@ -2677,6 +2752,7 @@ async function buildState(ctx: Ctx, profileId: number) {
     achievements: ach.map((r) => r.achievementId),
     adClaimed: adCl.map((r) => r.tier),
     canClaimDaily: profile.lastDaily !== todayKey(),
+    dailyStreak: dailyStreakView(profile.lastDaily, profile.loginStreak ?? 0, await getSetting(ctx, "dailyReward")),
     matchHistory: hist.map((r) => ({
       id: r.id,
       mode: r.mode,
@@ -4642,7 +4718,7 @@ export const Actions = {
     description: "Claims the once-per-day virtual coin reward for a profile.",
     request: z.object({ profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(), }),
-    response: z.object({ coins: z.number(), reward: z.number() }),
+    response: z.object({ coins: z.number(), reward: z.number(), gems: z.number(), streak: z.number(), day: z.number() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
@@ -4654,23 +4730,33 @@ export const Actions = {
         await logSecurityEvent(ctx, profile.id, "diario_repetido", `claimDaily chamado de novo no mesmo dia${riskNote(["repeated_reward"])}`);
         throw new Error("Recompensa diária já coletada hoje.");
       }
-      const reward = await getSetting(ctx, "dailyReward");
+      // Versão 2.64: a recompensa escala com a sequência (ciclo de 7
+      // dias) calculada no servidor a partir de last_daily — ontem = +1
+      // dia, qualquer outro dia = recomeça em 1. Dia 7 paga bônus em
+      // diamantes. A base é a configuração "dailyReward" do Admin.
+      const base = await getSetting(ctx, "dailyReward");
+      const newStreak = streakAfter(profile.lastDaily, profile.loginStreak ?? 0);
+      const { day, coins: reward, gems: gemReward } = streakReward(base, newStreak);
       const coins = profile.coins + reward;
+      const gems = profile.gems + gemReward;
       // atomic flip (GG AntiXit V1): the UPDATE only lands while
       // last_daily is still not today, so two concurrent claims can
       // never both pay — the loser gets no row back and is rejected
       const flipped = await db
         .update(schema.profiles)
-        .set({ coins, lastDaily: todayKey() })
+        .set({ coins, gems, lastDaily: todayKey(), loginStreak: newStreak })
         .where(and(eq(schema.profiles.id, profile.id), ne(schema.profiles.lastDaily, todayKey())))
         .returning({ id: schema.profiles.id });
       if (flipped.length === 0) {
         await logSecurityEvent(ctx, profile.id, "diario_repetido", "claimDaily concorrente recusado pela trava atômica");
         throw new Error("Recompensa diária já coletada hoje.");
       }
-      await addLedger(ctx, profile.id, reward, "Recompensa diária", coins);
+      await addLedger(ctx, profile.id, reward, `Recompensa diária — dia ${day} da sequência`, coins);
+      if (gemReward > 0) {
+        await addLedger(ctx, profile.id, gemReward, "Recompensa diária — dia 7 da sequência", gems, { currency: "gems" });
+      }
       ctx.invalidateQueries();
-      return { coins, reward };
+      return { coins, reward, gems: gemReward, streak: newStreak, day };
     },
   }),
 
