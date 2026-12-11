@@ -74,6 +74,18 @@
   border-radius: var(--radius);
 }
 
+/* Versão 2.63 (Configurações): o .gg-panel começa com roxo a 28% de
+   opacidade — sobre a tela inicial o logo e os botões apareciam por
+   trás do modal (print do dono). O painel sólido é 100% opaco: nada
+   da tela de trás vaza. Usado pelo Modal e por qualquer cartão que
+   precise cobrir o conteúdo atrás dele. */
+.gg-panel-solid {
+  background: linear-gradient(160deg, #2a1656, #150b26 55%);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius);
+}
+
 /* Versão 2.55 (perfil igual à referência): cartões bem redondos com
    brilho neon roxo — o visual do "Meu Perfil" da foto de referência. */
 .gg-card-round {

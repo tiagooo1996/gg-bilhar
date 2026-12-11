@@ -15,6 +15,8 @@ import { BALL_COLORS, ELEMENTAL_SHAPES, type CueAbility, type CueDesign, type Cu
 import { cueSurface } from "./cueArt";
 import { loadModel } from "./models";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
+// Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
+import { tr } from "../i18n";
 
 /** Per-model dressing for the owner's real-GLB cues (buildModelCue):
  * the scale that brings each model to the procedural cue's length, the
@@ -1036,7 +1038,7 @@ export class PoolGame {
     e.preventDefault();
     if (this.errorReported) return;
     this.errorReported = true;
-    this.errorCb("O navegador perdeu o contexto gráfico (pouca memória de vídeo). Volte ao menu e abra a partida de novo.");
+    this.errorCb(tr("O navegador perdeu o contexto gráfico (pouca memória de vídeo). Volte ao menu e abra a partida de novo."));
   };
   private readyCb: (() => void) | null = null;
   private readyFired = false;
@@ -1087,7 +1089,7 @@ export class PoolGame {
     }
     this.rack();
     this.enterPlaceMode(true);
-    this.emitHud("Você está quebrando, boa sorte!");
+    this.emitHud(tr("Você está quebrando, boa sorte!"));
     this.resize();
     this.lastTime = performance.now();
     const loop = (t: number) => {
@@ -3223,13 +3225,13 @@ export class PoolGame {
     // overwritten by the generic placement text a frame later, so the
     // player never learned why the turn had passed
     if (note) {
-      this.emitHud(note, this.isHumanTurn() ? "Bola na mão: toque na mesa para posicionar" : "Bola na mão da IA");
+      this.emitHud(note, this.isHumanTurn() ? tr("Bola na mão: toque na mesa para posicionar") : tr("Bola na mão da IA"));
     } else if (!this.isHumanTurn()) {
-      this.emitHud("Bola na mão da IA", "");
+      this.emitHud(tr("Bola na mão da IA"), "");
     } else {
       this.emitHud(
-        first ? "Posicione a bola branca" : "Bola na mão: posicione a branca",
-        "Depois arraste para mirar, puxe a barra de força e solte para tacar",
+        first ? tr("Posicione a bola branca") : tr("Bola na mão: posicione a branca"),
+        tr("Depois arraste para mirar, puxe a barra de força e solte para tacar"),
       );
     }
     if (!this.isHumanTurn()) this.scheduleAI();
@@ -3239,8 +3241,8 @@ export class PoolGame {
    * the old text was written from the shooter's side, so after the AI's
    * shot the banner told the human it was "the opponent's turn". */
   private nextHint(player: 0 | 1): string {
-    if (this.cfg.opponent === "local") return player === 0 ? "Vez do Jogador 1" : "Vez do Jogador 2";
-    return player === 0 ? "Sua vez de jogar" : "Vez da IA";
+    if (this.cfg.opponent === "local") return player === 0 ? tr("Vez do Jogador 1") : tr("Vez do Jogador 2");
+    return player === 0 ? tr("Sua vez de jogar") : tr("Vez da IA");
   }
 
   private posFree(x: number, z: number): boolean {
@@ -3433,10 +3435,10 @@ export class PoolGame {
     if (target !== null) this.aimAngle = target;
     this.enterAim(
       this.shotCount === 0
-        ? "Sua saída! Mire e ajuste a força."
+        ? tr("Sua saída! Mire e ajuste a força.")
         : this.isHumanTurn()
-          ? "Sua vez de jogar."
-          : "A IA está mirando…",
+          ? tr("Sua vez de jogar.")
+          : tr("A IA está mirando…"),
     );
   }
 
@@ -4430,7 +4432,7 @@ export class PoolGame {
         this.emitHud(s.message, "");
         return;
       }
-      this.endGame(s.winnerSeat, s.winReason || s.message || "Fim de partida");
+      this.endGame(s.winnerSeat, s.winReason || s.message || tr("Fim de partida"));
       return;
     }
     this.ghostBall.visible = false;
@@ -4439,7 +4441,7 @@ export class PoolGame {
         this.enterPlaceMode(false, s.foulMessage || s.message || undefined);
       } else {
         this.phase = "wait";
-        this.emitHud(s.foulMessage || "Bola na mão do adversário", "Aguarde ele posicionar a branca");
+        this.emitHud(s.foulMessage || tr("Bola na mão do adversário"), tr("Aguarde ele posicionar a branca"));
       }
       return;
     }
@@ -4447,7 +4449,7 @@ export class PoolGame {
       this.enterAim(s.message || undefined, s.foulMessage || undefined);
     } else {
       this.phase = "wait";
-      this.emitHud(s.message || "Vez do adversário", "");
+      this.emitHud(s.message || tr("Vez do adversário"), "");
     }
   }
 
@@ -4460,21 +4462,21 @@ export class PoolGame {
     this.spawnBurst(-0.55, 0.3, 0.22, "#a855f7", 30, 0.7);
     this.spawnBurst(0.55, 0.3, -0.22, "#f5c542", 30, 0.7);
     this.spawnRing(0, 0, 0xf5c542, 0.9);
-    this.emitHud(winner === 0 ? "Você venceu!" : "Fim de partida", reason);
+    this.emitHud(winner === 0 ? tr("Você venceu!") : tr("Fim de partida"), reason);
     this.onGameOver(winner, this.pottedBy[0].length);
   }
 
   private resolve8(rec: ShotRecord, shooter: 0 | 1, other: 0 | 1) {
     const isBreak = this.shotCount === 1;
     let foul: string | null = null;
-    if (rec.cuePotted) foul = "Falta: a bola branca caiu na caçapa";
-    else if (!rec.anyHit) foul = "Falta: nenhuma bola foi tocada";
+    if (rec.cuePotted) foul = tr("Falta: a bola branca caiu na caçapa");
+    else if (!rec.anyHit) foul = tr("Falta: nenhuma bola foi tocada");
     else if (rec.firstHit !== null) {
       const fg = ballGroup(rec.firstHit);
       const myGroup = this.groups[shooter];
       if (myGroup && fg !== myGroup) {
         if (!(rec.firstHit === 8 && this.remainingFor(shooter) === 0)) {
-          foul = "Falta: acertou primeiro a bola do adversário";
+          foul = tr("Falta: acertou primeiro a bola do adversário");
         }
       }
       if (!foul && !rec.cuePotted && rec.potted.length === 0 && !rec.railAfterHit && !isBreak) {
@@ -4490,9 +4492,9 @@ export class PoolGame {
       if (rec.cuePotted) {
         this.respot(8);
         this.turn = other;
-        this.enterPlaceMode(false, "Falta na saída: o 8 e a branca caíram juntos");
+        this.enterPlaceMode(false, tr("Falta na saída: o 8 e a branca caíram juntos"));
       } else {
-        this.endGame(shooter, "Bola 8 na saída — vitória relâmpago!");
+        this.endGame(shooter, tr("Bola 8 na saída — vitória relâmpago!"));
       }
       return;
     }
@@ -4509,11 +4511,11 @@ export class PoolGame {
       const cleared =
         (this.groups[shooter] !== null && this.remainingFor(shooter) === 0) || onlyEightLeft;
       if (cleared && !foul) {
-        this.endGame(shooter, "Encaçapou a bola 8 e venceu a partida!");
+        this.endGame(shooter, tr("Encaçapou a bola 8 e venceu a partida!"));
       } else if (cleared && rec.cuePotted) {
-        this.endGame(other, "Caiu no 8 e na branca ao mesmo tempo — derrota.");
+        this.endGame(other, tr("Caiu no 8 e na branca ao mesmo tempo — derrota."));
       } else {
-        this.endGame(other, "A bola 8 caiu antes da hora — derrota.");
+        this.endGame(other, tr("A bola 8 caiu antes da hora — derrota."));
       }
       return;
     }
@@ -4545,13 +4547,17 @@ export class PoolGame {
     if (keepTurn) {
       this.turn = shooter;
       this.enterAim(
-        ownPotted.length > 1 ? `Mandou bem! ${ownPotted.length} bolas — joga de novo` : "Bola encaçapada — joga de novo",
-        this.groups[shooter] ? `Grupo: ${this.groups[shooter] === "solids" ? "lisas" : "listradas"}` : "Mesa aberta",
+        ownPotted.length > 1
+          ? tr("Mandou bem! {n} bolas — joga de novo", { n: ownPotted.length })
+          : tr("Bola encaçapada — joga de novo"),
+        this.groups[shooter]
+          ? tr(this.groups[shooter] === "solids" ? tr("Grupo: lisas") : tr("Grupo: listradas"))
+          : tr("Mesa aberta"),
       );
     } else {
       this.turn = other;
       this.enterAim(
-        rec.potted.length > 0 ? "Bola do adversário caiu" : "Nada caiu",
+        rec.potted.length > 0 ? tr("Bola do adversário caiu") : tr("Nada caiu"),
         this.nextHint(other),
       );
     }
@@ -4560,15 +4566,15 @@ export class PoolGame {
   private resolve9(rec: ShotRecord, shooter: 0 | 1, other: 0 | 1) {
     const targetBefore = this.targetBeforeShot;
     let foul: string | null = null;
-    if (rec.cuePotted) foul = "Falta: a bola branca caiu na caçapa";
-    else if (!rec.anyHit) foul = "Falta: nenhuma bola foi tocada";
+    if (rec.cuePotted) foul = tr("Falta: a bola branca caiu na caçapa");
+    else if (!rec.anyHit) foul = tr("Falta: nenhuma bola foi tocada");
     else if (targetBefore !== null && rec.firstHit !== targetBefore) {
       foul = `Falta: a primeira bola tinha que ser a ${targetBefore}`;
     }
     const potted9 = rec.potted.includes(9);
     if (potted9) {
       if (!foul) {
-        this.endGame(shooter, "Encaçapou a bola 9 e venceu a partida!");
+        this.endGame(shooter, tr("Encaçapou a bola 9 e venceu a partida!"));
         return;
       }
       // 9 on a foul: respot it
@@ -4581,10 +4587,10 @@ export class PoolGame {
     }
     if (rec.potted.length > 0) {
       this.turn = shooter;
-      this.enterAim("Bola encaçapada — joga de novo", "");
+      this.enterAim(tr("Bola encaçapada — joga de novo"), "");
     } else {
       this.turn = other;
-      this.enterAim("Nada caiu", this.nextHint(other));
+      this.enterAim(tr("Nada caiu"), this.nextHint(other));
     }
   }
 
@@ -4942,7 +4948,7 @@ export class PoolGame {
             this.remoteReplay = false;
             this.shotRec = null;
             this.phase = "wait";
-            this.emitHud("Vez do adversário", "");
+            this.emitHud(tr("Vez do adversário"), "");
             this.onRemoteSettled?.();
           } else {
             this.resolveShot();

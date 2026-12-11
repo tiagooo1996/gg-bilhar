@@ -7,6 +7,7 @@ import type { CueShape, ShopItem } from "./catalog";
 import { cueSurface } from "./cueArt";
 import { loadModel } from "./models";
 import { makeFeltTexture, makeWoodTexture } from "./engine";
+import { tr } from "../i18n";
 
 /** Simplified butt-end silhouette for every cue skin, in the match cue's
  * local coordinates (tip at z = 0, butt toward -z) — the same shapes the
@@ -725,7 +726,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         style={{ height, background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         className="flex w-full items-center justify-center"
         role="img"
-        aria-label={`Pré-visualização de ${item.name}`}
+        aria-label={tr("Pré-visualização de {name}", { name: item.name })}
       >
         {c ? (
           <div
@@ -755,7 +756,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     );
   }
 
-  return <canvas ref={ref} style={{ width: "100%", height }} aria-label={`Pré-visualização 3D de ${item.name}`} />;
+  return <canvas ref={ref} style={{ width: "100%", height }} aria-label={tr("Pré-visualização 3D de {name}", { name: item.name })} />;
 }
 
 /** Lazy variant (Versão 2.31): mounts the real WebGL preview only
