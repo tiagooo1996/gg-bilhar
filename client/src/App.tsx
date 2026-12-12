@@ -96,7 +96,14 @@ type Rarity,
 type ShopItem,
 } from "./game/catalog";
 import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImages";
-import { liveUiSignature } from "./game/liveView";
+import { liveStateApplyDecision, liveUiSignature } from "./game/liveView";
+import {
+  TURN_SECONDS,
+  clockSecondsLeft,
+  makeClockAnchor,
+  shouldReanchor,
+  type LiveClockAnchor,
+} from "./game/liveClock";
 import mesaHero from "./assets/mesa-preta-premium.webp";
 import logoImg from "./assets/logo-gg-bilhar.webp";
 import { AdminScreen } from "./Admin";
@@ -1064,7 +1071,7 @@ function GameScreen({
   // owner asked for that clock to DO something: it counts down the
   // current player's aim time and, at zero, the turn passes with a
   // foul (engine.timeoutFoul). The old match clock is gone.
-  const [timeLeft, setTimeLeft] = useState(30);
+  const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
   // quick-chat phrases for the chat button in the side column: the picked
   // phrase takes over the message ribbon for a few seconds
   const [chatOpen, setChatOpen] = useState(false);
@@ -1092,6 +1099,18 @@ function GameScreen({
   // (epoch ms, 0 = sem prazo, bola na mão) — o intervalo do relógio
   // conta a partir dele, sem relógio próprio do cliente.
   const liveDeadlineRef = useRef(0);
+  // v2.68: âncora do cronômetro (segundos do servidor + relógio
+  // monotônico) — a hora do aparelho não entra na conta, e o número
+  // continua descendo mesmo se o poll falhar (ver liveClock.ts).
+  const liveClockAnchorRef = useRef<LiveClockAnchor | null>(null);
+  // v2.68: estado autoritativo que chegou DURANTE o replay fica na
+  // fila e só entra (suave) quando o replay assenta; idem a próxima
+  // tacada do adversário se ela começar antes de o replay anterior
+  // terminar. liveAppliedVersionRef é a versão já aplicada no motor
+  // (liveVersionRef continua sendo a mais recente vista/baseVersion).
+  const pendingLiveSessionRef = useRef<LiveSessionView | null>(null);
+  const pendingRemoteShotRef = useRef<LiveSessionView["shotInFlight"]>(null);
+  const liveAppliedVersionRef = useRef(0);
   // Versão 2.65 (travamento na vez do adversário): a assinatura da
   // última sessão EXIBIDA — o poll só chama setLiveView quando ela
   // muda; mira do adversário não entra nela (ver liveView.ts).
@@ -1213,9 +1232,9 @@ function GameScreen({
       liveSessionRef.current = session;
       // v2.65: a resposta traz o prazo do PRÓXIMO turno (ou o fim) —
       // aplica o deadline e a UI na hora, sem esperar o poll
-      liveDeadlineRef.current = session.turnDeadlineMs;
+      noteLiveSession(session, Date.now());
       setLiveView(session);
-      engineRef.current?.applyLiveState(toEngineLiveState(session));
+      applyAuthoritative(session, 180);
       if (session.status === "finished" && session.myRewards) setRewards(session.myRewards);
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("A tacada não foi aceita pelo servidor."));
@@ -1224,10 +1243,9 @@ function GameScreen({
         const { session } = await api.getLiveSession({ profileId: profile.id });
         if (session) {
           liveVersionRef.current = session.version;
-          liveSessionRef.current = session;
-          liveDeadlineRef.current = session.turnDeadlineMs;
+          noteLiveSession(session, Date.now());
           setLiveView(session);
-          engineRef.current?.applyLiveState(toEngineLiveState(session));
+          applyAuthoritative(session, 320);
         }
       } catch {
         // o poll continua tentando
@@ -1263,10 +1281,66 @@ function GameScreen({
   const liveShotStartedRef = useRef(handleLiveShotStarted);
   liveShotStartedRef.current = handleLiveShotStarted;
 
+  // v2.68: registra a sessão vista e ancora o cronômetro nela.
+  const noteLiveSession = (session: LiveSessionView, reqStartEpochMs: number) => {
+    liveSessionRef.current = session;
+    liveDeadlineRef.current = session.turnDeadlineMs;
+    const anchor = makeClockAnchor({
+      deadlineMs: session.turnDeadlineMs,
+      secondsLeft: session.turnSecondsLeft,
+      serverNowMs: session.serverNowMs,
+      requestStartedEpochMs: reqStartEpochMs,
+      responseReceivedEpochMs: Date.now(),
+      receivedPerfMs: performance.now(),
+    });
+    if (shouldReanchor(liveClockAnchorRef.current, anchor, performance.now())) {
+      liveClockAnchorRef.current = anchor;
+    }
+  };
+
+  // v2.68: aplica o estado autoritativo no motor com transição suave
+  // das posições (sem teletransporte) e marca a versão aplicada.
+  const applyAuthoritative = (session: LiveSessionView, smoothMs = 320) => {
+    engineRef.current?.applyLiveState(toEngineLiveState(session), { smoothMs });
+    liveAppliedVersionRef.current = session.version;
+    if (pendingLiveSessionRef.current && pendingLiveSessionRef.current.version <= session.version) {
+      pendingLiveSessionRef.current = null;
+    }
+  };
+
   const handleLiveRemoteSettled = () => {
     liveReplayingRef.current = false;
-    const session = liveSessionRef.current;
-    if (session) engineRef.current?.applyLiveState(toEngineLiveState(session));
+    liveReplayStartedAtRef.current = 0;
+    // v2.68 (causa do placar 0-4 → 0-3 e da branca teletransportando):
+    // antes, ao assentar o replay aplicava-se liveSessionRef — que,
+    // se o resultado ainda não tinha chegado pelo poll, era o estado
+    // ANTERIOR à tacada: as bolas pulavam de volta e o placar
+    // descia; depois o estado novo chegava e tudo pulava de novo.
+    // Agora só entra o estado autoritativo que estava NA FILA; sem
+    // ele, a mesa fica como o replay deixou até o poll trazer o novo.
+    const pending = pendingLiveSessionRef.current;
+    if (pending) {
+      pendingLiveSessionRef.current = null;
+      applyAuthoritative(pending, 320);
+    }
+    // próxima tacada do adversário que começou durante o replay:
+    // reproduz agora, a partir do estado já aplicado
+    const nextShot = pendingRemoteShotRef.current;
+    pendingRemoteShotRef.current = null;
+    const eng = engineRef.current;
+    if (nextShot && nextShot.at > liveShotAtRef.current && eng) {
+      liveShotAtRef.current = nextShot.at;
+      liveReplayingRef.current = true;
+      liveReplayStartedAtRef.current = Date.now();
+      liveReplayedShotRef.current = { ...nextShot };
+      eng.remoteStrike({
+        angle: nextShot.angle,
+        power: nextShot.power,
+        spinX: nextShot.spinX,
+        spinY: nextShot.spinY,
+        speedFactor: nextShot.speedFactor,
+      });
+    }
   };
   const liveRemoteRef = useRef(handleLiveRemoteSettled);
   liveRemoteRef.current = handleLiveRemoteSettled;
@@ -1280,8 +1354,7 @@ function GameScreen({
   // re-renderizar à toa.
   const applyLiveSessionNow = (session: LiveSessionView) => {
     liveVersionRef.current = session.version;
-    liveSessionRef.current = session;
-    liveDeadlineRef.current = session.turnDeadlineMs;
+    noteLiveSession(session, Date.now());
     liveUiSigRef.current = liveUiSignature({
       version: session.version,
       status: session.status,
@@ -1308,7 +1381,7 @@ function GameScreen({
         z: pos.z,
       });
       applyLiveSessionNow(session);
-      eng.applyLiveState(toEngineLiveState(session));
+      applyAuthoritative(session, 160);
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não deu para confirmar a posição."));
     }
@@ -1437,6 +1510,7 @@ function GameScreen({
     let stopped = false;
     const tick = async () => {
       if (stopped) return;
+      const reqStartEpochMs = Date.now();
       try {
         const { session } = await api.getLiveSession({
           profileId: profile.id,
@@ -1444,7 +1518,7 @@ function GameScreen({
           waitMs: 4000,
         });
         if (!stopped && session) {
-          liveSessionRef.current = session;
+          noteLiveSession(session, reqStartEpochMs);
           // Versão 2.65 (travamento na vez do adversário): o poll
           // acorda a cada mira do adversário (~4×/s) e cada retorno
           // chamava setLiveView — um re-render completo da tela da
@@ -1467,10 +1541,6 @@ function GameScreen({
             liveUiSigRef.current = sig;
             setLiveView(session);
           }
-          // o prazo do turno vem do servidor (v2.65): o intervalo do
-          // relógio conta a partir dele — aqui só guardamos o
-          // deadline mais recente (0 = sem prazo, bola na mão)
-          liveDeadlineRef.current = session.turnDeadlineMs;
           // Versão 2.48 (revanche): quem pediu aguarda aqui — quando o
           // adversário aceita, o getLiveSession devolve a sessão NOVA
           // (playing) no lugar da antiga (finished); troca para ela.
@@ -1503,7 +1573,14 @@ function GameScreen({
           const eng = engineRef.current;
           const inFlight = session.shotInFlight;
           const oppInFlight = inFlight !== null && inFlight.seat !== session.mySeat;
-          if (oppInFlight && inFlight.at > liveShotAtRef.current && !liveReplayingRef.current && eng) {
+          if (oppInFlight && inFlight.at > liveShotAtRef.current && liveReplayingRef.current && eng) {
+            // v2.68: a próxima tacada começou antes de o replay anterior
+            // assentar — acelera o replay e guarda a tacada para
+            // reproduzir logo em seguida (antes ela era perdida e o
+            // resultado entrava por snap: a branca teletransportava)
+            pendingRemoteShotRef.current = inFlight;
+            eng.setRemoteReplaySpeed(2.5);
+          } else if (oppInFlight && inFlight.at > liveShotAtRef.current && !liveReplayingRef.current && eng) {
             // Bug 2: a tacada do adversário já começou no aparelho dele —
             // reproduz no ato, sem esperar o resultado chegar (submit).
             // O replay via lastShot depois não duplica: o lastShot
@@ -1531,7 +1608,7 @@ function GameScreen({
               aim !== null &&
               aim.seat !== session.mySeat &&
               session.turnSeat === aim.seat &&
-              Date.now() - aim.at < 2500 &&
+              session.serverNowMs - aim.at < 2500 &&
               !oppInFlight;
             if (freshAim && eng) {
               const item = session.opponentCueId ? itemById(session.opponentCueId) : null;
@@ -1576,6 +1653,9 @@ function GameScreen({
               ) {
                 liveShotAtRef.current = lastShot.at;
                 liveVersionRef.current = session.version;
+                // o estado autoritativo desta tacada já é conhecido:
+                // fica na fila e entra suave quando o replay assentar
+                pendingLiveSessionRef.current = session;
                 liveReplayingRef.current = true;
                 liveReplayStartedAtRef.current = Date.now();
                 liveReplayedShotRef.current = { ...lastShot };
@@ -1586,25 +1666,36 @@ function GameScreen({
                   spinY: lastShot.spinY,
                   speedFactor: lastShot.speedFactor,
                 });
+              } else if (
+                liveStateApplyDecision({
+                  replaying: liveReplayingRef.current,
+                  incomingVersion: session.version,
+                  appliedVersion: liveAppliedVersionRef.current,
+                }) === "queue-until-replay-settles"
+              ) {
+                // v2.68: resultado chegou no meio do replay — NÃO
+                // aplica agora (era o teletransporte + placar voltando
+                // atrás). Fica na fila, o replay acelera para assentar
+                // logo, e o estado entra suave no settled/watchdog.
+                liveVersionRef.current = session.version;
+                pendingLiveSessionRef.current = session;
+                eng?.setRemoteReplaySpeed(2);
               } else {
                 liveVersionRef.current = session.version;
-                eng?.applyLiveState(toEngineLiveState(session));
+                applyAuthoritative(session, liveAppliedVersionRef.current === 0 ? 0 : 320);
               }
             }
-            // Versão 2.65 (trava após falta da branca): se o replay da
-            // tacada do adversário passar de 8 s sem terminar (física
-            // lenta ou travada — no headless o rAF cai para 1 fps e o
-            // replay nunca assenta), força o estado autoritativo. Sem
-            // isso o jogador fica sem o botão de posicionar e a partida
-            // trava, porque não há prazo na bola na mão. O replay
-            // normal dura ~2-3 s, então 8 s não corta nada legítimo;
-            // se ele terminar depois, o settled é idempotente.
+            // Watchdog do replay (v2.65, suavizado na v2.68): se o
+            // replay passar de 8 s sem terminar (física lenta/travada),
+            // encerra o replay e o estado autoritativo da fila entra
+            // com transição suave — sem salto visível. Sem estado na
+            // fila, a mesa fica como está até o poll trazer o novo.
             if (
               liveReplayingRef.current &&
               liveReplayStartedAtRef.current > 0 &&
               Date.now() - liveReplayStartedAtRef.current > 8000
             ) {
-              liveRemoteRef.current?.();
+              eng?.forceRemoteSettle();
             }
           }
         }
@@ -1654,19 +1745,18 @@ function GameScreen({
     return () => clearInterval(iv);
   }, [isLive, myTurn, hud?.aiming, hud?.gameOver, paused, gameKey]);
 
-  // turn timer (Versão 2.25: 30s per play — the owner set the number:
-  // "tem q ser 30 segundo cada, se passa disso perde a vez"). Every
-  // new aim starts a fresh 30 (the reset effect keys on turn + aiming,
-  // so keeping the turn after a pot also restarts the clock — a new
-  // play, a new 30s). The foul is fired from the interval callback
-  // itself — never from inside a state updater, which React may
-  // invoke twice and double-fire the foul.
-  const TURN_SECONDS = 30;
+  // turn timer (Versão 2.25: 30s; v2.68: o dono pediu 45s — "aumenta
+  // o tempo pra 45s"). Every new aim starts a fresh 45 (the reset
+  // effect keys on turn + aiming, so keeping the turn after a pot also
+  // restarts the clock — a new play, a new 45s). The foul is fired
+  // from the interval callback itself — never from inside a state
+  // updater, which React may invoke twice and double-fire the foul.
+  // TURN_SECONDS vem de liveClock.ts (45), o mesmo número do servidor.
   const timeLeftRef = useRef(TURN_SECONDS);
   useEffect(() => {
-    // ao vivo o relógio é do servidor (v2.65): resetar para 30 aqui
+    // ao vivo o relógio é do servidor (v2.65): resetar para 45 aqui
     // brigava com o prazo que o servidor já estava contando (a vez
-    // começava mostrando 30 e depois pulava para 26, 22…) — por isso
+    // começava mostrando 45 e depois pulava para 26, 22…) — por isso
     // o relógio parecia bugado. Só o jogo local/IA reseta assim.
     if (isLive) return;
     timeLeftRef.current = TURN_SECONDS;
@@ -1690,27 +1780,26 @@ function GameScreen({
     return () => clearInterval(iv);
   }, [hud?.aiming, hud?.gameOver, hud?.turn, paused, myTurn]);
 
-  // Versão 2.65 (ao vivo): o relógio é o PRAZO DO SERVIDOR — o cliente
-  // só EXIBE. A cada 500 ms calcula o restante a partir do deadline
-  // (turnDeadlineMs) com o relógio local: desce de 1 em 1 segundo, sem
-  // pulo e sem drift. Durante a tacada em voo o número CONGELA (o
-  // servidor não aplica a falta no meio da física, então o prazo não
-  // vale enquanto as bolas rolam); sem prazo (bola na mão) mostra 30.
-  // Quando o tempo zera na minha vez, o efeito do liveTimeout abaixo
-  // avisa o servidor — que aplica a falta de qualquer jeito no poll.
+  // v2.68 (cronômetro travado num aparelho e certo no outro): a
+  // contagem é ancorada nos segundos que o SERVIDOR calculou e anda
+  // pelo relógio monotônico (performance.now) — a hora do aparelho
+  // não entra na conta, então um celular com a hora errada conta
+  // igual ao outro. Não congela durante a tacada em voo (era uma das
+  // causas do travamento: shotInFlight velho na tela = número parado)
+  // e continua descendo mesmo se o poll falhar; cada poll reancora
+  // sem fazer o número pular (ver liveClock.ts). Sem prazo (bola na
+  // mão) mostra 45. O servidor continua sendo a autoridade da falta.
   useEffect(() => {
     if (!isLive) return;
     const iv = setInterval(() => {
       const s = liveSessionRef.current;
       if (!s || s.status !== "playing") return;
-      if (s.shotInFlight) return; // tacada em voo: o relógio pausa
-      const deadline = liveDeadlineRef.current;
-      const secs = deadline > 0 ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : TURN_SECONDS;
+      const secs = clockSecondsLeft(liveClockAnchorRef.current, performance.now());
       if (secs !== timeLeftRef.current) {
         timeLeftRef.current = secs;
         setTimeLeft(secs);
       }
-    }, 500);
+    }, 250);
     return () => clearInterval(iv);
   }, [isLive, gameKey]);
 
@@ -1730,7 +1819,7 @@ function GameScreen({
         // v2.65: a resposta traz o prazo do PRÓXIMO turno — aplica na
         // hora, sem esperar o poll (mesmo motivo do posicionamento)
         applyLiveSessionNow(session);
-        engineRef.current?.applyLiveState(toEngineLiveState(session));
+        applyAuthoritative(session, 320);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -1865,11 +1954,14 @@ function GameScreen({
     // the tray balls are 12px (9 Ball 10px) — 7 × 12 + 6 × 2 = 96px,
     // inside the plate with room to spare — and the name steps start
     // a point lower so even the longest names fit on one line.
-    const ballSize = cfg.mode === "9ball" ? 10 : 12;
-    // the name shrinks a step at a time as it grows, so even the
-    // longest AI name ("IA — Desafiante") fits the plate on ONE line
-    // instead of being cut off with an ellipsis
-    const nameSize = name.length >= 15 ? 10 : name.length >= 13 ? 11 : name.length >= 10 ? 12 : name.length >= 7 ? 13.5 : 15;
+    const ballSize = cfg.mode === "9ball" ? 10 : 11;
+    // v2.68 (nome cortado "ADMI..." no vídeo): num celular de 360px a
+    // placa tinha ~100px úteis e "ADMIN GG" a 13,5px não cabia ao lado
+    // da estrela de nível. A estrela saiu da linha do nome (foi para o
+    // canto do avatar), o avatar encolheu para 38px e a fonte desce
+    // mais degraus — o nome aparece COMPLETO, sem reticências.
+    const nameSize =
+      name.length >= 16 ? 9 : name.length >= 14 ? 10 : name.length >= 12 ? 11 : name.length >= 10 ? 12 : name.length >= 8 ? 13 : 14.5;
     // level on the gold star: the player's real profile level; an AI
     // opponent shows its difficulty persona's level and an online
     // opponent their own real level
@@ -1896,10 +1988,10 @@ function GameScreen({
       <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
         {/* square avatar with a gold frame, outside the plate */}
         <div
-          className="flex shrink-0 items-center justify-center overflow-hidden text-white"
+          className="relative flex shrink-0 items-center justify-center text-white"
           style={{
-            width: 42,
-            height: 42,
+            width: 38,
+            height: 38,
             borderRadius: 9,
             background: avatarDef.bg,
             border: `2.5px solid ${frameBorder}`,
@@ -1909,9 +2001,25 @@ function GameScreen({
           aria-label={tr("Avatar de {name}", { name })}
         >
           {plateImg ? (
-            <img src={plateImg} alt="" className="h-full w-full object-cover" />
+            <img src={plateImg} alt="" className="h-full w-full rounded-[7px] object-cover" />
           ) : (
-            <AvatarIcon size={26} strokeWidth={2.2} aria-hidden />
+            <AvatarIcon size={24} strokeWidth={2.2} aria-hidden />
+          )}
+          {level !== undefined && (
+            <span
+              className="absolute -bottom-1.5 flex items-center justify-center"
+              style={{ [isP0 ? "right" : "left"]: -4 } as React.CSSProperties}
+              role="img"
+              aria-label={tr("Nível {level}", { level })}
+            >
+              <Star size={17} className="text-[#8a5c00]" fill="#f5c542" strokeWidth={1.4} aria-hidden />
+              <span
+                className="absolute leading-none font-black whitespace-nowrap text-[#4a2f04]"
+                style={{ fontSize: level >= 100 ? 6 : level >= 10 ? 7.5 : 8.5 }}
+              >
+                {level}
+              </span>
+            </span>
           )}
         </div>
         {/* the blue plate, slanted toward the centre score — FIXED
@@ -1932,27 +2040,16 @@ function GameScreen({
               : "drop-shadow(0 3px 5px rgba(0,0,0,0.45))",
           }}
         >
-          <div
-            className="flex min-w-0 items-center gap-1"
-            style={{ flexDirection: isP0 ? "row" : "row-reverse", marginLeft: isP0 ? 0 : 3 }}
-          >
-            {level !== undefined && (
-              <span className="relative flex shrink-0 items-center justify-center" role="img" aria-label={tr("Nível {level}", { level })}>
-                <Star size={19} className="text-[#8a5c00]" fill="#f5c542" strokeWidth={1.4} aria-hidden />
-                <span
-                  className="absolute leading-none font-black whitespace-nowrap text-[#4a2f04]"
-                  style={{ fontSize: level >= 100 ? 6.5 : level >= 10 ? 8 : 9 }}
-                >
-                  {level}
-                </span>
-              </span>
-            )}
+          <div className="flex min-w-0 items-center gap-1">
             {/* min-w-0 + flex-1: as a flex item the name used to refuse
                 to shrink below its full text width, so on the mirrored
                 plate the clip-path ate its FIRST letters ("IA — Apr…"
                 lost the I) — now it can shrink and the stepped font
-                sizes keep the whole name on one line */}
-            <p className="min-w-0 flex-1 truncate leading-tight font-black whitespace-nowrap text-white" style={{ fontSize: nameSize, textShadow: "0 1px 3px rgba(0,0,0,0.55)" }} title={name}>
+                sizes keep the whole name on one line. v2.68: o nome vai
+                CENTRALIZADO no meio do card (pedido do Tiago — encostado
+                na beirada ficava estranho, principalmente o da Maridill);
+                sem margem lateral para o centro ser o centro de verdade. */}
+            <p className="min-w-0 flex-1 text-center leading-tight font-black whitespace-nowrap text-white" style={{ fontSize: nameSize, letterSpacing: "-0.02em", textShadow: "0 1px 3px rgba(0,0,0,0.55)" }} title={name}>
               {name}
             </p>
           </div>
@@ -2069,11 +2166,11 @@ function GameScreen({
       <div className="flex items-center gap-1 px-2 pt-1">
         {plate(0)}
         {/* the centre carries ONLY the score, exactly like the
-            reference — the 30s turn clock (Versão 2.25) lives in the
+            reference — the 45s turn clock (Versão 2.25, 45s na v2.68) lives in the
             side column, where the decorative match clock used to be */}
-        <div className="flex w-[40px] shrink-0 items-center justify-center">
+        <div className="flex w-[36px] shrink-0 items-center justify-center">
           <span
-            className="text-[23px] leading-none font-black whitespace-nowrap text-white tabular-nums"
+            className="text-[21px] leading-none font-black whitespace-nowrap text-white tabular-nums"
             style={{ textShadow: "0 2px 6px rgba(0,0,0,0.65)" }}
             aria-label={tr("Placar: você {a}, adversário {b}. Tempo da vez: {t} segundos.", { a: scoreFor(0), b: scoreFor(1), t: timeLeft })}
           >
@@ -2198,10 +2295,10 @@ function GameScreen({
         {/* side column, top to bottom like the reference: turn clock,
             pause, ability (or camera zoom), chat, spin disc, power bar */}
         <div className="flex w-[68px] shrink-0 flex-col items-center gap-2 px-1">
-          {/* the TURN clock pill (Versão 2.25): the 30 seconds of the
-              current play, counting down live — at zero the turn
-              passes with a foul. It must fit INSIDE the column: icon +
-              "0:30" at these sizes total ~44px, so the pill never
+          {/* the TURN clock pill (Versão 2.25; 45s na v2.68): the 45
+              seconds of the current play, counting down live — at zero
+              the turn passes with a foul. It must fit INSIDE the
+              column: icon + "0:45" at these sizes total ~44px, so the pill never
               spills past the right edge of the screen. In the last 5
               seconds the pill turns red so the player sees the time
               running out. */}
@@ -3560,7 +3657,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.67</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.68</p>
           </div>
         </Modal>
       )}

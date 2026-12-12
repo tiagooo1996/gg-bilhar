@@ -52,8 +52,8 @@ export const LIVE_PLAY_H = 1.2;
 export const LIVE_BALL_R = 0.048;
 export const LIVE_MAX_SPEED = 5.4;
 
-/** 30 segundos por turno — a mesma regra do jogo local. */
-export const LIVE_TURN_MS = 30_000;
+/** 45 segundos por turno — a mesma regra do jogo local (v2.68). */
+export const LIVE_TURN_MS = 45_000;
 /** Quem sai da partida tem 60 s para voltar antes de perder por abandono. */
 export const LIVE_ABANDON_MS = 60_000;
 /** Sem nenhum sinal (poll) por 75 s, o jogador é dado como ausente. */
@@ -64,7 +64,7 @@ export const LIVE_MAX_POTTED_PER_SHOT = 5;
 export const LIVE_SUSPICIOUS_POTTED = 4;
 /** Tempo máximo para uma tacada em andamento se resolver (física no
  * aparelho + rede): enquanto a tacada está em voo, o relógio do turno
- * PARA — o prazo de 30 s é para MIRAR, não para as bolas rolarem.
+ * PARA — o prazo de 45 s é para MIRAR, não para as bolas rolarem.
  * Passado isso sem o envio do resultado, a falta por tempo volta a valer. */
 export const LIVE_SHOT_SETTLE_MS = 25_000;
 /** Intervalo mínimo entre dois envios de mira do mesmo jogador. */

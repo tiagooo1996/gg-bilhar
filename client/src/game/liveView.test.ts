@@ -9,7 +9,7 @@
 // que muda a UI entra na assinatura; a mira, não.
 
 import { describe, test, expect } from "bun:test";
-import { liveUiSignature, type LiveUiState } from "./liveView";
+import { liveStateApplyDecision, liveUiSignature, monotonicPotted, type LiveUiState } from "./liveView";
 
 function base(over: Partial<LiveUiState> = {}): LiveUiState {
   return {
@@ -48,5 +48,42 @@ describe("liveUiSignature", () => {
     const sig = liveUiSignature(base());
     expect(typeof sig).toBe("string");
     expect(sig.length).toBeLessThan(120);
+  });
+});
+
+describe("fila do estado autoritativo (v2.68)", () => {
+  test("sem replay, estado novo entra na hora", () => {
+    expect(
+      liveStateApplyDecision({ replaying: false, incomingVersion: 5, appliedVersion: 4 }),
+    ).toBe("apply-now");
+  });
+
+  test("resultado chegando NO MEIO do replay fica na fila (sem teletransporte)", () => {
+    expect(
+      liveStateApplyDecision({ replaying: true, incomingVersion: 5, appliedVersion: 4 }),
+    ).toBe("queue-until-replay-settles");
+  });
+
+  test("mesma versão durante o replay não muda a mesa: pode entrar", () => {
+    expect(
+      liveStateApplyDecision({ replaying: true, incomingVersion: 4, appliedVersion: 4 }),
+    ).toBe("apply-now");
+  });
+});
+
+describe("placar nunca volta atrás (v2.68)", () => {
+  test("autoritativo menor que o exibido não desce o placar (0-4 não vira 0-3)", () => {
+    const displayed: [number[], number[]] = [[], [9, 10, 11, 12]];
+    const authoritative: [number[], number[]] = [[], [9, 10, 11]];
+    expect(monotonicPotted(displayed, authoritative)[1]).toEqual([9, 10, 11, 12]);
+  });
+
+  test("autoritativo maior entra e soma sem duplicar", () => {
+    const displayed: [number[], number[]] = [[1, 2], [9]];
+    const authoritative: [number[], number[]] = [[1, 2, 3], [9, 10]];
+    expect(monotonicPotted(displayed, authoritative)).toEqual([
+      [1, 2, 3],
+      [9, 10],
+    ]);
   });
 });

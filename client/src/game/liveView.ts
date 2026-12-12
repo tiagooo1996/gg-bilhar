@@ -37,3 +37,58 @@ export function liveUiSignature(s: LiveUiState): string {
     s.shotInFlightAt ?? -1,
   ].join("|");
 }
+
+// ---------------------------------------------------------------------------
+// v2.68 — fila do estado autoritativo durante o replay.
+//
+// O defeito do vídeo (placar 0-4 → 0-3 → 0-4 e a branca
+// "teletransportando"): o resultado da tacada do adversário chegava
+// pelo poll ENQUANTO o replay local ainda rolava, e o estado do
+// servidor era aplicado no meio da física — as bolas pulavam para as
+// posições finais, o placar trocava pelo autoritativo (que podia ser
+// menor que o crédito otimista do replay) e a flag de "replay em
+// andamento" nunca era limpa, então a tacada SEGUINTE também não era
+// reproduzida e entrava por snap.
+//
+// A regra agora: estado autoritativo que chega durante o replay fica
+// NA FILA e só entra quando o replay assenta (ou no watchdog), com
+// transição suave das posições. Nunca no meio das bolas rolando.
+
+export type LiveStateApplyDecision = "apply-now" | "queue-until-replay-settles";
+
+export function liveStateApplyDecision(args: {
+  /** Replay da tacada do adversário rolando neste aparelho. */
+  replaying: boolean;
+  /** Versão da sessão que chegou. */
+  incomingVersion: number;
+  /** Versão já aplicada no motor. */
+  appliedVersion: number;
+}): LiveStateApplyDecision {
+  if (!args.replaying) return "apply-now";
+  // Mesma versão já aplicada não muda a mesa (mira/heartbeat): pode
+  // entrar; versão nova durante o replay espera o replay assentar.
+  return args.incomingVersion > args.appliedVersion
+    ? "queue-until-replay-settles"
+    : "apply-now";
+}
+
+/**
+ * Placar que nunca volta atrás dentro da mesma partida: o exibido é a
+ * união (por jogador) do que já foi mostrado com o que o servidor
+ * confirmou. Se o replay local creditou uma bola que o servidor não
+ * creditou, o número não desce na cara do jogador; a lista exibida só
+ * cresce. (O motor também parou de creditar o replay remoto de forma
+ * otimista — ver engine.ts — então na prática a união só protege
+ * contra divergências raras de física entre os aparelhos.)
+ */
+export function monotonicPotted(
+  displayed: [number[], number[]],
+  authoritative: [number[], number[]],
+): [number[], number[]] {
+  const merge = (a: number[], b: number[]): number[] => {
+    const out = [...a];
+    for (const n of b) if (!out.includes(n)) out.push(n);
+    return out;
+  };
+  return [merge(displayed[0], authoritative[0]), merge(displayed[1], authoritative[1])];
+}

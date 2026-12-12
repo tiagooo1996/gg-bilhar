@@ -438,11 +438,28 @@ async function serveStatic(pathname: string): Promise<Response> {
   const filePath = safeJoin(DIST_DIR, rel);
   if (filePath) {
     const file = Bun.file(filePath);
-    if (await file.exists()) return new Response(file);
+    if (await file.exists()) {
+      // v2.68 (cronômetro travado num aparelho e certo no outro): sem
+      // Cache-Control o WebView do Android podia guardar um index.html
+      // velho por heurística e continuar rodando um bundle antigo —
+      // o jogador via o jogo de ontem sem saber. O index NUNCA pode
+      // ficar em cache (é ele que aponta para o bundle novo); os
+      // assets têm hash no nome, então podem ficar para sempre.
+      const cacheControl = rel === "/index.html"
+        ? "no-cache, no-store, must-revalidate"
+        : pathname.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-cache";
+      return new Response(file, { headers: { "cache-control": cacheControl } });
+    }
   }
   if (pathname.startsWith("/assets/")) return new Response("Não encontrado.", { status: 404 });
   const index = Bun.file(join(DIST_DIR, "index.html"));
-  if (await index.exists()) return new Response(index);
+  if (await index.exists()) {
+    return new Response(index, {
+      headers: { "cache-control": "no-cache, no-store, must-revalidate" },
+    });
+  }
   return new Response("Cliente não compilado: rode `bun run build` antes de subir o servidor.", {
     status: 503,
   });

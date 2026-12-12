@@ -26,6 +26,7 @@ import { eq } from "drizzle-orm";
 import { Actions } from "./actions";
 import * as schema from "./schema";
 import {
+  LIVE_TURN_MS,
   buildRack,
   initialLiveState,
   resolveLiveShot,
@@ -131,6 +132,7 @@ type LiveSessionView = {
   turnProfileId: number;
   turnSecondsLeft: number;
   turnDeadlineMs: number;
+  serverNowMs: number;
   turnSeat: number;
   ballInHandSeat: number | null;
   winnerSeat: number | null;
@@ -269,7 +271,7 @@ describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", (
     expect(view.turnSeat).toBe(1);
     expect(view.ballInHandSeat).toBe(1);
     expect(view.turnDeadlineMs).toBe(0);
-    // B posiciona a branca: o prazo de 30 s começa AGORA
+    // B posiciona a branca: o prazo de 45 s começa AGORA (v2.68)
     const placedB = (await call("confirmLivePlacement", {
       profileId: b,
       sessionToken: tokenB,
@@ -279,8 +281,8 @@ describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", (
     })) as { session: LiveSessionView };
     expect(placedB.session.ballInHandSeat).toBeNull();
     expect(placedB.session.turnDeadlineMs).toBeGreaterThan(Date.now());
-    expect(placedB.session.turnSecondsLeft).toBeGreaterThanOrEqual(25);
-    expect(placedB.session.turnSecondsLeft).toBeLessThanOrEqual(30);
+    expect(placedB.session.turnSecondsLeft).toBeGreaterThanOrEqual(40);
+    expect(placedB.session.turnSecondsLeft).toBeLessThanOrEqual(45);
   });
 });
 
@@ -298,8 +300,12 @@ describe("timer do servidor (v2.65)", () => {
     const view = await getSession(a, tokenA);
     const after = Date.now();
     expect(view.turnDeadlineMs).toBeGreaterThan(before);
-    expect(view.turnSecondsLeft).toBeGreaterThanOrEqual(25);
-    expect(view.turnSecondsLeft).toBeLessThanOrEqual(30);
+    expect(view.turnSecondsLeft).toBeGreaterThanOrEqual(40);
+    expect(view.turnSecondsLeft).toBeLessThanOrEqual(45);
+    // v2.68: a visão carrega o horário do servidor para o cliente
+    // ancorar o cronômetro sem depender da hora do aparelho
+    expect(view.serverNowMs).toBeGreaterThanOrEqual(before);
+    expect(view.serverNowMs).toBeLessThanOrEqual(after);
     // os segundos exibidos são o teto do prazo menos agora
     const expected = Math.ceil((view.turnDeadlineMs - after) / 1000);
     expect(view.turnSecondsLeft).toBeGreaterThanOrEqual(expected);
@@ -334,7 +340,40 @@ describe("timer do servidor (v2.65)", () => {
     // A continua (encaçarapou a própria) e o prazo recomeça na
     // resolução — não no início da tacada
     expect(submitted.session.turnSeat).toBe(0);
-    expect(submitted.session.turnDeadlineMs).toBeGreaterThanOrEqual(before + 29_000);
-    expect(submitted.session.turnSecondsLeft).toBeGreaterThanOrEqual(29);
+    expect(submitted.session.turnDeadlineMs).toBeGreaterThanOrEqual(before + 44_000);
+    expect(submitted.session.turnDeadlineMs).toBeLessThanOrEqual(Date.now() + LIVE_TURN_MS);
+    expect(submitted.session.turnSecondsLeft).toBeGreaterThanOrEqual(44);
+  });
+});
+
+describe("turno de 45s + timeout (v2.68)", () => {
+  test("LIVE_TURN_MS é 45 segundos", () => {
+    expect(LIVE_TURN_MS).toBe(45_000);
+  });
+
+  test("prazo estourado passa a vez com bola na mão no poll", async () => {
+    const { a, b, tokenA, tokenB, sessionId } = await pairedPair();
+    const placed = (await call("confirmLivePlacement", {
+      profileId: a,
+      sessionToken: tokenA,
+      sessionId,
+      x: -0.6,
+      z: 0,
+    })) as { session: LiveSessionView };
+    expect(placed.session.turnSeat).toBe(0);
+    expect(placed.session.turnSecondsLeft).toBeGreaterThanOrEqual(44);
+    // força o prazo para o passado (como se os 45 s tivessem passado)
+    await db
+      .update(schema.liveSessions)
+      .set({ turnDeadlineMs: Date.now() - 1000 })
+      .where(eq(schema.liveSessions.id, sessionId));
+    const view = await getSession(b, tokenB);
+    expect(view.turnSeat).toBe(1);
+    expect(view.ballInHandSeat).toBe(1);
+    expect(view.foulMessage).toMatch(/tempo/i);
+    // bola na mão: sem prazo correndo, relógio parado nos 45 cheios
+    expect(view.turnDeadlineMs).toBe(0);
+    expect(view.turnSecondsLeft).toBe(45);
+    void a;
   });
 });

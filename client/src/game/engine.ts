@@ -17,6 +17,7 @@ import { loadModel } from "./models";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
+import { monotonicPotted } from "./liveView";
 
 /** Per-model dressing for the owner's real-GLB cues (buildModelCue):
  * the scale that brings each model to the procedural cue's length, the
@@ -227,6 +228,7 @@ const CORNER_POCKET_R = 0.098;
 const MID_POCKET_R = 0.094;
 const MAX_SPEED = 5.4;
 const STOP_EPS = 0.035;
+const NO_JAW_POINTS: Array<{ x: number; z: number }> = [];
 
 const POCKETS: Array<{ x: number; z: number; r: number; vis: number }> = [
   { x: -PLAY_W / 2 - 0.012, z: -PLAY_H / 2 - 0.012, r: CORNER_POCKET_R, vis: 0.064 },
@@ -283,9 +285,12 @@ function ballGroup(n: number): Group | null {
 
 function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS, disc = "#f8f7f2"): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 256;
+  // v2.68 (fluidez): metade da resolução — a bola ocupa ~40 px na tela
+  // do celular; 512×256 por bola (×16) era memória e banda de GPU à toa.
+  c.width = 256;
+  c.height = 128;
   const g = c.getContext("2d")!;
+  g.scale(0.5, 0.5);
   if (n === 0) {
     g.fillStyle = "#f8f7f2";
     g.fillRect(0, 0, 512, 256);
@@ -319,7 +324,7 @@ function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -329,9 +334,10 @@ function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS
  * after it rolled and its printed number turned away. */
 function makeBallCapTexture(n: number, colors: Record<number, string> = BALL_COLORS, disc = "#f8f7f2"): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 160;
-  c.height = 160;
+  c.width = 96;
+  c.height = 96;
   const g = c.getContext("2d")!;
+  g.scale(0.6, 0.6);
   const color = colors[n] ?? "#888";
   // coloured outer ring in the ball's own colour
   g.fillStyle = color;
@@ -351,7 +357,7 @@ function makeBallCapTexture(n: number, colors: Record<number, string> = BALL_COL
   g.fillText(String(n), 80, 84);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -522,14 +528,14 @@ function ensureFeltLogo(): void {
 export function makeFeltTexture(color: string): THREE.CanvasTexture {
   ensureFeltLogo();
   const c = document.createElement("canvas");
-  // maximum texture quality (Versão 2.19): the cloth canvas renders at
-  // 2048×1024 and every drawing below works in the classic 1024×512
-  // coordinate space through the 2× context scale
-  c.width = 2048;
-  c.height = 1024;
+  // v2.68 (fluidez): feltro em 1024×512 (era 2048×1024 = ~10 MB de GPU
+  // com mipmaps para uma mesa que ocupa ~700 px de largura no celular).
+  // O desenho continua no espaço clássico 1024×512, sem escala.
+  c.width = 1024;
+  c.height = 512;
   const g = c.getContext("2d")!;
   const draw = () => {
-  g.setTransform(2, 0, 0, 2, 0, 0);
+  g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = color;
   g.fillRect(0, 0, 1024, 512);
   // cloth weave: fine alternating threads over the whole cloth (contrast
@@ -683,7 +689,7 @@ export function makeFeltTexture(color: string): THREE.CanvasTexture {
   draw();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
+  tex.anisotropy = 4;
   if (!feltLogoLoaded) {
     // the artwork has not arrived yet: repaint this same canvas with
     // the original logo the moment it loads, so the table the player
@@ -744,7 +750,7 @@ export function makeWoodTexture(base: string): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
-  tex.anisotropy = 16;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -766,7 +772,7 @@ function makeApronTexture(): THREE.CanvasTexture {
   g.fillText("GG BILHAR", 256, 138);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -828,7 +834,7 @@ function makeFloorTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(6, 6);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -946,6 +952,29 @@ export class PoolGame {
   private lastTime = 0;
   private accumulator = 0;
   private disposed = false;
+  // v2.68 (fluidez): qualidade adaptativa. Começa em pixel ratio ≤ 2
+  // (era 2,5 — num celular 1080×2400 isso é um framebuffer de
+  // 900×2000 contra 720×1600, 36% menos pixels por frame) e desce
+  // sozinha se o aparelho não segurar o ritmo: 1,5 → 1,25 + sem
+  // sombra dinâmica. O jogador não mexe em nada.
+  private qualityTier: 0 | 1 | 2 = 0;
+  private frameEmaMs = 16.7;
+  private slowFrames = 0;
+  private keyLight: THREE.DirectionalLight | null = null;
+  private rimLights: THREE.PointLight[] = [];
+  private rollAxis = new THREE.Vector3();
+  // v2.68 (sem teletransporte): transição suave das posições quando o
+  // estado autoritativo entra — as bolas deslizam até o lugar certo em
+  // ~300 ms em vez de pular. `from` guarda onde cada bola ESTAVA na
+  // tela; o estado lógico já é o do servidor.
+  private liveTransition: {
+    t: number;
+    dur: number;
+    from: Map<number, { x: number; z: number; active: boolean }>;
+  } | null = null;
+  /** Velocidade do replay remoto (1 = normal; >1 para alcançar o
+   * estado autoritativo já na fila sem travar a próxima tacada). */
+  private remoteReplaySpeed = 1;
 
   // game state
   private cfg: MatchConfig;
@@ -1063,14 +1092,16 @@ export class PoolGame {
     this.onShotStarted = onShotStarted ?? null;
     this.errorCb = onError;
     this.readyCb = onReady ?? null;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     canvas.addEventListener("webglcontextlost", this.onContextLost, false);
-    // maximum texture/render quality in the game tab (Versão 2.19, the
-    // owner's ask): the renderer runs at up to 2.5× pixel ratio and the
-    // cloth/wood textures are built at double resolution with 16×
-    // anisotropic filtering, so the felt weave, the wood grain and the
-    // logo printed on the cloth stay sharp from the overview camera
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.5));
+    // v2.68 (fluidez — "olha a travasão que está"): pixel ratio limitado
+    // a 2 (era 2,5). Aparelho fraco (pouca RAM/núcleos) já nasce no
+    // nível 1 (1,5); se mesmo assim o frame não segurar, a qualidade
+    // adaptativa desce sozinha durante a partida (ver frame()).
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const weakDevice = (nav.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
+    this.qualityTier = weakDevice ? 1 : 0;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, weakDevice ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1151,7 +1182,8 @@ export class PoolGame {
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(2.2, 4.4, 1.6);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(1024, 1024); // v2.68: 2048 era exagero para a mesa no celular
+    this.keyLight = key;
     key.shadow.camera.left = -2.4;
     key.shadow.camera.right = 2.4;
     key.shadow.camera.top = 2.4;
@@ -1160,9 +1192,11 @@ export class PoolGame {
     key.shadow.bias = -0.0004;
     this.scene.add(key);
     const rimA = new THREE.PointLight(0x7aa2ff, 12, 9, 1.8);
+    this.rimLights.push(rimA);
     rimA.position.set(-3.4, 1.6, -2.4);
     this.scene.add(rimA);
     const rimB = new THREE.PointLight(0x2563eb, 9, 9, 1.8);
+    this.rimLights.push(rimB);
     rimB.position.set(3.4, 1.4, 2.4);
     this.scene.add(rimB);
     // warm spotlight pooling over the cloth, like the hall lamps in the
@@ -1541,7 +1575,7 @@ export class PoolGame {
   }
 
   private buildBalls() {
-    const geo = new THREE.SphereGeometry(BALL_R, 32, 22);
+    const geo = new THREE.SphereGeometry(BALL_R, 24, 16) // v2.68: -45% de triângulos por bola;
     const ballColors = this.cfg.ballColors ?? BALL_COLORS;
     const ballDisc = this.cfg.ballDisc ?? "#f8f7f2";
     for (let n = 0; n <= 15; n++) {
@@ -3152,7 +3186,14 @@ export class PoolGame {
       [...this.pottedBy[0]],
       [...this.pottedBy[1]],
     ];
-    if (this.shotRec) {
+    // v2.68 (placar piscando 0-4 → 0-3): no replay da tacada do
+    // adversário o placar NÃO é creditado de forma otimista — quem
+    // confirma é o estado autoritativo quando o replay assenta. A
+    // física local pode divergir da do aparelho dele (uma bola que cai
+    // aqui pode não ter caído lá); creditar e depois o servidor
+    // descreditar era o placar andando para trás. A bandeja continua
+    // mostrando a bola caída via `downed`.
+    if (this.shotRec && !this.remoteReplay) {
       for (const n of this.downedNumbers()) {
         if (this.downedAtShotStart.has(n)) continue;
         // Versão 2.25: the live credit follows the same rule
@@ -3722,7 +3763,9 @@ export class PoolGame {
 
   // ---------------------------------------------------------------- physics --
   private stepPhysics(dt: number) {
-    const balls = this.activeBalls();
+    // v2.68: sem filter() alocando array a cada passo de física
+    // (240×/s); os laços abaixo já ignoram bola inativa/caindo.
+    const balls = this.balls;
     for (const b of balls) {
       if (b.falling > 0) continue;
       b.x += b.vx * dt;
@@ -3839,7 +3882,7 @@ export class PoolGame {
           break;
         }
       }
-      for (const j of inMouth || mouthFree ? [] : JAW_POINTS) {
+      for (const j of inMouth || mouthFree ? NO_JAW_POINTS : JAW_POINTS) {
         const dx = b.x - j.x;
         const dz = b.z - j.z;
         const min = BALL_R + JAW_R;
@@ -4291,8 +4334,39 @@ export class PoolGame {
     if (!this.cfg.live) return;
     if (this.phase !== "aim" && this.phase !== "wait" && this.phase !== "place") return;
     this.remoteReplay = true;
+    this.remoteReplaySpeed = 1;
     this.aimAngle = params.angle;
     this.beginStrike(params.power, params.spinX, params.spinY, params.speedFactor, false);
+  }
+
+  /** Acelera o replay em andamento (v2.68): quando o estado
+   * autoritativo já chegou e está na fila — ou a próxima tacada do
+   * adversário já começou — o replay corre mais rápido para assentar
+   * logo e o estado entrar suave, sem a partida ficar para trás. */
+  setRemoteReplaySpeed(speed: number) {
+    this.remoteReplaySpeed = Math.max(1, Math.min(3, speed));
+  }
+
+  get isRemoteReplaying(): boolean {
+    return this.remoteReplay;
+  }
+
+  /** Watchdog do replay (v2.68): encerra o replay na hora, sem snap —
+   * quem chama aplica o estado autoritativo com transição suave logo
+   * em seguida (applyLiveState com smoothMs), então as bolas deslizam
+   * para o lugar em vez de teletransportar. */
+  forceRemoteSettle() {
+    if (!this.remoteReplay) return;
+    this.remoteReplay = false;
+    this.remoteReplaySpeed = 1;
+    this.shotRec = null;
+    for (const b of this.balls) {
+      b.vx = 0;
+      b.vz = 0;
+    }
+    this.phase = "wait";
+    this.emitHud(tr("Vez do adversário"), "");
+    this.onRemoteSettled?.();
   }
 
   /** A mira atual do jogador local (Versão 2.48): ângulo normalizado
@@ -4405,7 +4479,28 @@ export class PoolGame {
    * local player 0, opponent 1). Corrects whatever the local physics
    * produced, drives the turn / ball-in-hand / game-over transitions,
    * and un-ends a game the local rules ended but the server did not. */
-  applyLiveState(s: LiveEngineState) {
+  applyLiveState(s: LiveEngineState, opts?: { smoothMs?: number; resetScore?: boolean }) {
+    // v2.68 (branca teletransportando): guarda onde cada bola está NA
+    // TELA antes de trocar pelo estado do servidor; com smoothMs as
+    // bolas deslizam da posição atual para a autoritativa em vez de
+    // pular. Bola que some encolhe no lugar; bola que volta (branca
+    // na mão, reposição) cresce no lugar certo.
+    const smoothMs = opts?.smoothMs ?? 0;
+    const from = new Map<number, { x: number; z: number; active: boolean }>();
+    let needsTransition = false;
+    for (const sb of s.balls) {
+      const b = this.balls.find((x) => x.n === sb.n);
+      if (!b) continue;
+      const wasVisible = b.mesh.visible && (b.active || b.falling > 0);
+      from.set(sb.n, { x: b.mesh.position.x, z: b.mesh.position.z, active: wasVisible });
+      if (
+        smoothMs > 0 &&
+        (wasVisible !== sb.active ||
+          (sb.active && Math.hypot(b.mesh.position.x - sb.x, b.mesh.position.z - sb.z) > 0.004))
+      ) {
+        needsTransition = true;
+      }
+    }
     for (const sb of s.balls) {
       const b = this.balls.find((x) => x.n === sb.n);
       if (!b) continue;
@@ -4415,24 +4510,37 @@ export class PoolGame {
       b.vx = 0;
       b.vz = 0;
       b.falling = 0;
-      b.mesh.position.set(b.x, BALL_R, b.z);
-      b.mesh.visible = sb.active;
-      b.mesh.scale.setScalar(1);
-      if (b.cap) {
-        b.cap.visible = sb.active;
-        b.cap.position.set(b.x, BALL_R * 2 + 0.0025, b.z);
-        b.cap.scale.setScalar(1);
+      if (!needsTransition) {
+        b.mesh.position.set(b.x, BALL_R, b.z);
+        b.mesh.visible = sb.active;
+        b.mesh.scale.setScalar(1);
+        if (b.cap) {
+          b.cap.visible = sb.active;
+          b.cap.position.set(b.x, BALL_R * 2 + 0.0025, b.z);
+          b.cap.scale.setScalar(1);
+        }
+      } else {
+        // durante a transição a bola fica visível se estava OU se vai
+        // estar; o frame() interpola posição e escala
+        const f = from.get(sb.n)!;
+        b.mesh.visible = f.active || sb.active;
+        if (b.cap) b.cap.visible = f.active || sb.active;
       }
     }
+    this.liveTransition = needsTransition ? { t: 0, dur: smoothMs / 1000, from } : null;
+    this.liveTransitionDoneFrom = null;
     this.groups = [s.groups[0], s.groups[1]];
-    this.pottedBy = [
-      [...s.pottedBy[0]],
-      [...s.pottedBy[1]],
-    ];
+    // v2.68: placar nunca volta atrás na mesma partida (união do já
+    // exibido com o autoritativo); partida nova zera de verdade.
+    const newMatch = opts?.resetScore || (s.shotCount === 0 && this.shotCount > 0);
+    this.pottedBy = newMatch
+      ? [[...s.pottedBy[0]], [...s.pottedBy[1]]]
+      : monotonicPotted(this.pottedBy, s.pottedBy);
     this.turn = s.turnSeat;
     this.shotCount = s.shotCount;
     this.shotRec = null;
     this.remoteReplay = false;
+    this.remoteReplaySpeed = 1;
     this.aiAimAnim = null;
     if (this.aiTimer) {
       clearTimeout(this.aiTimer);
@@ -4901,10 +5009,41 @@ export class PoolGame {
     this.camera.updateProjectionMatrix();
   }
 
+  private liveTransitionFrom(n: number): { x: number; z: number; active: boolean } | null {
+    return this.liveTransition?.from.get(n) ?? this.liveTransitionDoneFrom?.get(n) ?? null;
+  }
+  private liveTransitionDoneFrom: Map<number, { x: number; z: number; active: boolean }> | null = null;
+
   private frame(now: number) {
-    const dtMs = Math.min(50, now - this.lastTime);
+    const rawDtMs = now - this.lastTime;
+    const dtMs = Math.min(50, rawDtMs);
     this.lastTime = now;
     const dt = dtMs / 1000;
+    // v2.68 (qualidade adaptativa): se o aparelho não segura ~45 fps
+    // de forma sustentada, desce um nível de qualidade (pixel ratio
+    // menor; no último nível, sem sombra dinâmica nem luzes de borda).
+    // Nunca sobe de volta no meio da partida — trocar o tamanho do
+    // framebuffer é um soluço visível, e fluidez vale mais que brilho.
+    if (rawDtMs > 0 && rawDtMs < 250) {
+      this.frameEmaMs = this.frameEmaMs * 0.92 + rawDtMs * 0.08;
+      if (this.frameEmaMs > 22) {
+        this.slowFrames += 1;
+        if (this.slowFrames > 60 && this.qualityTier < 2) {
+          this.slowFrames = 0;
+          this.qualityTier = (this.qualityTier + 1) as 1 | 2;
+          this.renderer.setPixelRatio(
+            Math.min(window.devicePixelRatio, this.qualityTier === 1 ? 1.5 : 1.25),
+          );
+          if (this.qualityTier === 2) {
+            if (this.keyLight) this.keyLight.castShadow = false;
+            for (const rim of this.rimLights) rim.visible = false;
+          }
+          this.resize();
+        }
+      } else {
+        this.slowFrames = Math.max(0, this.slowFrames - 2);
+      }
+    }
 
     // strike animation
     if (this.phase === "strike") {
@@ -4929,22 +5068,28 @@ export class PoolGame {
     }
     // physics
     if (this.phase === "rolling") {
-      this.accumulator += dt;
-      const h = 1 / 480;
+      // v2.68: física a 240 Hz (era 480) — metade do custo de CPU por
+      // frame. Na velocidade máxima (5,4) a bola anda 0,0225 por passo,
+      // bem menos que o diâmetro dela (0,096) e que o raio de captura
+      // das caçapas: sem tunelamento. O replay remoto pode correr
+      // acelerado para alcançar o estado autoritativo na fila.
+      const speed = this.remoteReplay ? this.remoteReplaySpeed : 1;
+      this.accumulator += dt * speed;
+      const h = 1 / 240;
       let guard = 0;
-      while (this.accumulator >= h && guard < 40) {
+      while (this.accumulator >= h && guard < 32) {
         this.stepPhysics(h);
         this.accumulator -= h;
         guard++;
       }
       // after a long hitch, drop the leftover time instead of running in
       // permanent slow motion while the accumulator drains
-      if (guard >= 40) this.accumulator = 0;
+      if (guard >= 32) this.accumulator = 0;
       // failsafe: no shot may roll forever. If balls are still creeping
       // after 14s of game time (resting-contact jitter can keep a ball
       // trembling around the stop threshold), park everything and let
       // the normal settle path resolve the shot.
-      this.rollTime += dt;
+      this.rollTime += dt * (this.remoteReplay ? this.remoteReplaySpeed : 1);
       if (this.rollTime > 14) {
         for (const b of this.balls) {
           b.vx = 0;
@@ -4979,8 +5124,48 @@ export class PoolGame {
     if (this.phase === "aim" && this.cfg.mode === "9ball") {
       this.targetBeforeShot = this.lowestOnTable();
     }
+    // v2.68: transição suave para o estado autoritativo — interpola a
+    // posição/escala de cada bola do onde-ela-estava para o lugar do
+    // servidor, com ease-out. Enquanto ela roda, o laço de sincronia
+    // abaixo não sobrescreve a posição dessas bolas.
+    let transitionK: number | null = null;
+    if (this.liveTransition) {
+      const trn = this.liveTransition;
+      trn.t += dt;
+      const raw = Math.min(1, trn.t / trn.dur);
+      transitionK = 1 - (1 - raw) * (1 - raw);
+      if (raw >= 1) {
+        this.liveTransitionDoneFrom = trn.from;
+        this.liveTransition = null;
+      }
+    }
     // falling ball animation
     for (const b of this.balls) {
+      if (transitionK !== null && this.liveTransitionFrom(b.n)) {
+        const f = this.liveTransitionFrom(b.n)!;
+        const x = f.x + (b.x - f.x) * transitionK;
+        const z = f.z + (b.z - f.z) * transitionK;
+        const scale = f.active && b.active ? 1 : f.active ? 1 - transitionK : transitionK;
+        b.mesh.position.set(x, BALL_R, z);
+        b.mesh.scale.setScalar(Math.max(0.01, scale));
+        b.mesh.visible = scale > 0.02;
+        if (b.cap) {
+          b.cap.position.set(x, BALL_R * 2 + 0.0025, z);
+          b.cap.scale.setScalar(Math.max(0.01, scale));
+          b.cap.visible = scale > 0.02 && b.n !== 0;
+        }
+        if (transitionK >= 1) {
+          b.mesh.position.set(b.x, BALL_R, b.z);
+          b.mesh.scale.setScalar(1);
+          b.mesh.visible = b.active;
+          if (b.cap) {
+            b.cap.position.set(b.x, BALL_R * 2 + 0.0025, b.z);
+            b.cap.scale.setScalar(1);
+            b.cap.visible = b.active;
+          }
+        }
+        continue;
+      }
       if (b.falling > 0) {
         b.falling -= dt;
         const k = Math.max(0, b.falling / 0.28);
@@ -5006,8 +5191,8 @@ export class PoolGame {
         }
         const sp = Math.hypot(b.vx, b.vz);
         if (sp > 0.001) {
-          const axis = new THREE.Vector3(b.vz, 0, -b.vx).normalize();
-          b.mesh.rotateOnWorldAxis(axis, (sp * dt) / BALL_R);
+          this.rollAxis.set(b.vz, 0, -b.vx).normalize();
+          b.mesh.rotateOnWorldAxis(this.rollAxis, (sp * dt) / BALL_R);
         }
       } else if (b.cap) {
         b.cap.visible = false;

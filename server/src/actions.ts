@@ -3569,6 +3569,11 @@ const liveSessionViewSchema = z.object({
    * cliente EXIBE o relógio a partir daqui (v2.65): ele só mostra o
    * tempo que o servidor manda, sem relógio próprio e sem drift. */
   turnDeadlineMs: z.number(),
+  /** Horário do servidor ao montar esta visão (epoch ms). O cliente
+   * estima o offset do relógio dele a partir daqui e ancora a
+   * contagem num relógio monotônico — um celular com a hora errada
+   * não congela nem pula o cronômetro (v2.68). */
+  serverNowMs: z.number(),
   mySeat: z.number(),
   opponent: invitePerson.nullable(),
   balls: z.array(liveBallSchema),
@@ -4069,7 +4074,7 @@ async function enforceLiveSession(
     );
     return { row: finished, state: parseLiveState(finished) };
   }
-  // Versão 2.48 (timer pulando a vez, 08/12/2026): o prazo de 30 s é
+  // Versão 2.48 (timer pulando a vez, 08/12/2026): o prazo de 45 s é
   // para MIRAR. A falta por tempo só vale quando o prazo estourou SEM
   // tacada válida — nunca no meio da física de uma tacada que já
   // começou. Por isso, antes de aplicar a falta, o servidor relê a
@@ -4141,11 +4146,12 @@ async function liveSessionView(
     version: row.version,
     turnProfileId: row.turnProfileId,
     turnSecondsLeft:
-      // v2.65 (timer do servidor): sem prazo correndo (bola na mão) o
-      // relógio está parado nos 30 s cheios — não -1. O cliente exibe
-      // 30 nesse caso; o servidor tem que concordar com ele.
+      // v2.65/v2.68 (timer do servidor): sem prazo correndo (bola na
+      // mão) o relógio está parado nos 45 s cheios — não -1. O cliente
+      // exibe 45 nesse caso; o servidor tem que concordar com ele.
       row.turnDeadlineMs > 0 ? Math.max(0, Math.ceil((row.turnDeadlineMs - now) / 1000)) : LIVE_TURN_MS / 1000,
     turnDeadlineMs: row.turnDeadlineMs,
+    serverNowMs: now,
     mySeat,
     opponent,
     balls: state.balls,
