@@ -3625,6 +3625,11 @@ const liveSessionViewSchema = z.object({
   // taco equipado do adversário (id do item — o cliente resolve as
   // cores/arte no catálogo dele) para o taco fantasma ter as cores dele
   opponentCueId: z.string().nullable(),
+  // v2.69: conjunto de bolas DA PARTIDA (um só para os dois celulares).
+  // Se qualquer jogador equipou as Bolas Neon, os dois veem o efeito
+  // neon; senão vale o conjunto equipado do seat 0. O cliente resolve
+  // cores/disco/brilho no catálogo dele a partir deste id.
+  matchBallsId: z.string(),
   // Versão 2.48: aposta e revanche — o valor aparece para os dois
   // antes da partida começar, e o pedido de revanche com o prazo.
   wager: z
@@ -4126,17 +4131,34 @@ async function liveSessionView(
   const oppId = liveProfileOf(row, oppSeat);
   const opponent = await publicPerson(ctx, oppId);
   // taco equipado do adversário (para o taco fantasma ter as cores dele)
+  // + conjunto de bolas da partida (v2.69): um só para os dois — se
+  // qualquer um equipou as Bolas Neon, os dois veem o efeito neon;
+  // senão vale o conjunto do seat 0 (playerA). Antes cada celular
+  // desenhava o próprio conjunto e o adversário nunca via o item do
+  // outro na mesa.
   let opponentCueId: string | null = null;
+  let matchBallsId = "balls-classic";
   try {
     const db = ctx.db<typeof schema>();
-    const oppRows = await db
-      .select({ equippedCue: schema.profiles.equippedCue })
+    const rows = await db
+      .select({
+        id: schema.profiles.id,
+        equippedCue: schema.profiles.equippedCue,
+        equippedBalls: schema.profiles.equippedBalls,
+      })
       .from(schema.profiles)
-      .where(eq(schema.profiles.id, oppId))
-      .limit(1);
-    opponentCueId = oppRows[0]?.equippedCue ?? null;
+      .where(inArray(schema.profiles.id, [row.playerAId, row.playerBId]));
+    const seat0 = rows.find((r) => r.id === row.playerAId);
+    const opp = rows.find((r) => r.id === oppId);
+    opponentCueId = opp?.equippedCue ?? null;
+    matchBallsId =
+      seat0?.equippedBalls === "balls-neon" || opp?.equippedBalls === "balls-neon" ||
+      rows.some((r) => r.equippedBalls === "balls-neon")
+        ? "balls-neon"
+        : (seat0?.equippedBalls ?? "balls-classic");
   } catch {
     opponentCueId = null;
+    matchBallsId = "balls-classic";
   }
   const now = Date.now();
   return {
@@ -4168,6 +4190,7 @@ async function liveSessionView(
     aim: state.aim ?? null,
     shotInFlight: state.shotInFlight ?? null,
     opponentCueId,
+    matchBallsId,
     wager: state.wager
       ? {
           base: state.wager.base,

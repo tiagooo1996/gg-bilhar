@@ -430,7 +430,7 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
             : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%), ${color}`,
           border: "1px solid rgba(0,0,0,0.5)",
           boxShadow: glow
-            ? `inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 0 10px ${color}, 0 0 4px ${color}`
+            ? `inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 0 14px ${color}, 0 0 6px ${color}, 0 0 22px ${color}66`
             : "inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 1px 3px rgba(0,0,0,0.5)",
         }}
         role="img"

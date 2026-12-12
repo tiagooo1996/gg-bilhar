@@ -60,6 +60,10 @@ export interface MatchConfig {
   // (BALL_COLORS / disco branco) — partidas antigas não mudam nada
   ballColors?: Record<number, string>;
   ballDisc?: string;
+  // v2.69: Bolas Neon equipadas — halo luminoso na cor de cada bola +
+  // rastro de luz enquanto rola (+ brilho extra ao encaçapar). Só o
+  // conjunto neon; clássico/douradas não ganham o efeito.
+  ballGlow?: boolean;
   cueColors: { shaft: string; wrap: string; tip: string };
   cueGlow?: string;
   cueShape?: CueShape;
@@ -273,6 +277,7 @@ interface Ball {
   falling: number; // >0 while pocket-fall animation runs
   mesh: THREE.Mesh;
   cap: THREE.Mesh | null; // flat number disc hovering on top of the ball
+  halo: THREE.Sprite | null; // v2.69: halo neon (só Bolas Neon)
   spinX: number; // side spin (cue ball)
   spinY: number; // top/back spin (cue ball)
 }
@@ -358,6 +363,26 @@ function makeBallCapTexture(n: number, colors: Record<number, string> = BALL_COL
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  return tex;
+}
+
+/** Halo neon (v2.69): radial branco macio, tingido pela cor de cada
+ * bola no SpriteMaterial — uma textura só para as 15 bolas e para os
+ * pontos do rastro. Aditivo: a borda transparente some sobre o feltro. */
+function makeNeonHaloTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext("2d")!;
+  const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,255,255,0.95)");
+  grad.addColorStop(0.28, "rgba(255,255,255,0.55)");
+  grad.addColorStop(0.62, "rgba(255,255,255,0.18)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -901,6 +926,19 @@ export class PoolGame {
   private trailPos: Float32Array;
   private trailLife: Float32Array;
   private trailIdx = 0;
+  // v2.69 (Bolas Neon): rastro de luz de TODAS as bolas coloridas num
+  // único pool de pontos com cor por vértice (teto fixo — sem alocação
+  // por frame). Halo é 1 sprite aditivo por bola. Em aparelho fraco
+  // (qualityTier 1) o rastro nasce mais espaçado e o halo menor; no
+  // nível 2 o efeito desliga (só fica o emissive barato do material).
+  private neonTrail: THREE.Points | null = null;
+  private neonTrailPos = new Float32Array(3 * 720);
+  private neonTrailCol = new Float32Array(3 * 720);
+  private neonTrailBaseCol = new Float32Array(3 * 720);
+  private neonTrailLife = new Float32Array(720);
+  private neonTrailMax = new Float32Array(720);
+  private neonTrailHead = 0;
+  private neonSpawnAcc = 0;
   // Tridente Flamejante fire kit: animated flame tongues hugging the cue,
   // a warm light riding on it, and a rising-flame particle pool used for
   // the cue ball's fire trail and the pocket fire explosion. Everything
@@ -1233,6 +1271,7 @@ export class PoolGame {
 
     this.buildTable();
     this.buildBalls();
+    if (this.cfg.ballGlow) this.buildNeonTrail();
     this.buildCue();
     this.buildGuides();
     // the shot trail exists when a trail effect is equipped — and the
@@ -1578,13 +1617,21 @@ export class PoolGame {
     const geo = new THREE.SphereGeometry(BALL_R, 24, 16) // v2.68: -45% de triângulos por bola;
     const ballColors = this.cfg.ballColors ?? BALL_COLORS;
     const ballDisc = this.cfg.ballDisc ?? "#f8f7f2";
+    const neon = this.cfg.ballGlow === true;
+    const haloTex = neon ? makeNeonHaloTexture() : null;
     for (let n = 0; n <= 15; n++) {
+      // v2.69: a 8 é preta — o neon dela é violeta, senão o halo some.
+      const neonColor = n === 8 ? "#8b5cf6" : (ballColors[n] ?? "#ffffff");
       const mat = new THREE.MeshPhysicalMaterial({
         map: makeBallTexture(n, ballColors, ballDisc),
         roughness: 0.08,
         metalness: 0,
         clearcoat: 1,
         clearcoatRoughness: 0.08,
+        // emissive barato: a bola "acende" na própria cor mesmo com o
+        // halo/rastro desligados no nível de qualidade mais fraco
+        emissive: new THREE.Color(neon && n >= 1 ? neonColor : "#000000"),
+        emissiveIntensity: neon && n >= 1 ? 0.55 : 0,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
@@ -1608,7 +1655,27 @@ export class PoolGame {
         cap.visible = false;
         this.scene.add(cap);
       }
-      this.balls.push({ n, x: 0, z: 0, vx: 0, vz: 0, active: false, inRack: false, falling: 0, mesh, cap, spinX: 0, spinY: 0 });
+      // v2.69: halo luminoso aditivo na cor da bola (só Bolas Neon).
+      // Um sprite por bola, textura compartilhada — custo baixo e sem
+      // luz dinâmica nova (nada de PointLight por bola no celular).
+      let halo: THREE.Sprite | null = null;
+      if (neon && n >= 1 && haloTex) {
+        halo = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: haloTex,
+            color: new THREE.Color(neonColor),
+            transparent: true,
+            opacity: 0.5,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          }),
+        );
+        halo.scale.setScalar(BALL_R * 6.2);
+        halo.renderOrder = 4;
+        halo.visible = false;
+        this.scene.add(halo);
+      }
+      this.balls.push({ n, x: 0, z: 0, vx: 0, vz: 0, active: false, inRack: false, falling: 0, mesh, cap, halo, spinX: 0, spinY: 0 });
     }
   }
 
@@ -3025,6 +3092,119 @@ export class PoolGame {
     }
   }
 
+  /** v2.69: pool único do rastro neon (720 pontos, cor por vértice).
+   * Um draw call só para as 15 bolas — o teto é fixo e o spawn é
+   * espaçado por tempo, então o custo não cresce com a tacada. */
+  private buildNeonTrail() {
+    for (let i = 0; i < 720; i++) this.neonTrailPos[i * 3 + 1] = -10;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(this.neonTrailPos, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(this.neonTrailCol, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.16,
+      map: makeNeonHaloTexture(),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.neonTrail = new THREE.Points(geo, mat);
+    this.neonTrail.frustumCulled = false;
+    this.neonTrail.renderOrder = 3;
+    this.scene.add(this.neonTrail);
+  }
+
+  private spawnNeonPoint(x: number, z: number, color: THREE.Color, life: number) {
+    const i = this.neonTrailHead % 720;
+    this.neonTrailHead += 1;
+    this.neonTrailPos[i * 3] = x;
+    this.neonTrailPos[i * 3 + 1] = BALL_R * 0.8;
+    this.neonTrailPos[i * 3 + 2] = z;
+    this.neonTrailBaseCol[i * 3] = color.r;
+    this.neonTrailBaseCol[i * 3 + 1] = color.g;
+    this.neonTrailBaseCol[i * 3 + 2] = color.b;
+    this.neonTrailCol[i * 3] = color.r;
+    this.neonTrailCol[i * 3 + 1] = color.g;
+    this.neonTrailCol[i * 3 + 2] = color.b;
+    this.neonTrailLife[i] = life;
+    this.neonTrailMax[i] = life;
+  }
+
+  /** Rastro + halo neon por frame. Nível 0: spawn a cada ~16 ms por
+   * bola rápida; nível 1 (aparelho fraco): ~32 ms e halo menor/mais
+   * fraco; nível 2: efeito desligado (só o emissive do material). */
+  private updateNeonFx(dt: number, now: number) {
+    if (!this.cfg.ballGlow) return;
+    const tier = this.qualityTier;
+    // halo acompanha a bola (posição/escala/visibilidade já sincronizadas)
+    for (const b of this.balls) {
+      if (!b.halo) continue;
+      const on = tier < 2 && b.mesh.visible && b.active;
+      b.halo.visible = on;
+      if (!on) continue;
+      b.halo.position.copy(b.mesh.position);
+      const sp = Math.hypot(b.vx, b.vz);
+      const pulse = 1 + Math.sin(now / 240 + b.n * 1.7) * 0.06;
+      const base = BALL_R * (tier === 1 ? 4.8 : 6.2) * pulse;
+      b.halo.scale.setScalar(base * Math.max(0.05, b.mesh.scale.x));
+      (b.halo.material as THREE.SpriteMaterial).opacity =
+        (tier === 1 ? 0.4 : 0.58) + Math.min(0.28, sp * 0.07);
+    }
+    if (!this.neonTrail) return;
+    if (tier >= 2) {
+      // desliga e limpa uma vez (sem custo por frame depois disso)
+      if (this.neonTrail.visible) {
+        this.neonTrail.visible = false;
+        this.neonTrailLife.fill(0);
+        for (let i = 0; i < 720; i++) this.neonTrailPos[i * 3 + 1] = -10;
+        (this.neonTrail.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+      }
+      return;
+    }
+    this.neonTrail.visible = true;
+    // spawn espaçado: bola rápida deixa ponto; muito rápida deixa 2
+    // (interpolado) só no nível 0, para o rastro não ficar pontilhado
+    if (this.phase === "rolling") {
+      this.neonSpawnAcc += dt;
+      const interval = tier === 1 ? 0.028 : 0.012;
+      if (this.neonSpawnAcc >= interval) {
+        this.neonSpawnAcc = 0;
+        const colors = this.cfg.ballColors ?? BALL_COLORS;
+        for (const b of this.balls) {
+          if (b.n < 1 || !b.active || b.falling > 0) continue;
+          const sp = Math.hypot(b.vx, b.vz);
+          if (sp < 0.2) continue;
+          const color = new THREE.Color(b.n === 8 ? "#8b5cf6" : (colors[b.n] ?? "#ffffff")).multiplyScalar(1.35);
+          const life = tier === 1 ? 0.42 : 0.62;
+          this.spawnNeonPoint(b.x, b.z, color, life);
+          if (tier === 0 && sp > 2.4) {
+            this.spawnNeonPoint(b.x - b.vx * 0.008, b.z - b.vz * 0.008, color, life * 0.9);
+          }
+        }
+      }
+    }
+    let any = false;
+    for (let i = 0; i < 720; i++) {
+      if (this.neonTrailLife[i]! <= 0) continue;
+      any = true;
+      this.neonTrailLife[i] = this.neonTrailLife[i]! - dt;
+      if (this.neonTrailLife[i]! <= 0) {
+        this.neonTrailPos[i * 3 + 1] = -10;
+        continue;
+      }
+      const f = this.neonTrailLife[i]! / this.neonTrailMax[i]!;
+      const fade = f * f;
+      this.neonTrailCol[i * 3] = this.neonTrailBaseCol[i * 3]! * fade;
+      this.neonTrailCol[i * 3 + 1] = this.neonTrailBaseCol[i * 3 + 1]! * fade;
+      this.neonTrailCol[i * 3 + 2] = this.neonTrailBaseCol[i * 3 + 2]! * fade;
+    }
+    if (any || this.phase === "rolling") {
+      (this.neonTrail.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+      (this.neonTrail.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
   private buildTrail() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(this.trailPos, 3));
@@ -4102,6 +4282,12 @@ export class PoolGame {
     }
     this.spawnBurst(pk.x, 0.06, pk.z, "#f5c542", 24, 0.55);
     this.spawnBurst(pk.x, 0.06, pk.z, (this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff", 14, 0.42);
+    if (this.cfg.ballGlow && b.n >= 1 && this.qualityTier < 2) {
+      // v2.69: encaçapar com Bolas Neon acende a caçapa na cor da bola
+      const neonColor = b.n === 8 ? "#8b5cf6" : ((this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff");
+      this.spawnBurst(pk.x, 0.08, pk.z, neonColor, this.qualityTier === 1 ? 12 : 20, 0.62, 1.5);
+      this.spawnRing(pk.x, pk.z, new THREE.Color(neonColor).getHex(), 0.42);
+    }
     if (this.activeFireShot) {
       // Tridente Flamejante: the pocket ERUPTS in fire — a triple burst
       // (orange core, yellow sparks, deep-red embers), a column of rising
@@ -5272,6 +5458,7 @@ export class PoolGame {
         });
       }
     }
+    this.updateNeonFx(dt, now);
     this.updateFireParticles(dt);
     this.updatePuffs(dt);
     this.updateLeaves(dt);

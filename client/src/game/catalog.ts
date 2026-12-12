@@ -315,7 +315,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Conjuntos de bolas (categoria nova "bolas", lote 2026-12-08). O
   // clássico é o conjunto inicial de todo jogador (preço 0).
   { id: "balls-classic", name: "Bolas Clássicas", category: "bolas", rarity: "comum", price: 0, blurb: "O conjunto clássico de sempre: cores tradicionais, números bem legíveis.", ballColors: { 1: "#f6c90e", 2: "#1d4ed8", 3: "#dc2626", 4: "#7c3aed", 5: "#f97316", 6: "#16a34a", 7: "#991b1b", 8: "#111114", 9: "#f6c90e", 10: "#1d4ed8", 11: "#dc2626", 12: "#7c3aed", 13: "#f97316", 14: "#16a34a", 15: "#991b1b" } },
-  { id: "balls-neon", name: "Bolas Neon", category: "bolas", rarity: "epico", price: 2600, blurb: "As 15 bolas em cores neon vivas que brilham na mesa escura.", ballGlow: true, ballColors: { 1: "#ffe600", 2: "#00c2ff", 3: "#ff2d55", 4: "#b967ff", 5: "#ff7a00", 6: "#00ff85", 7: "#ff0055", 8: "#0a0a0f", 9: "#ffe600", 10: "#00c2ff", 11: "#ff2d55", 12: "#b967ff", 13: "#ff7a00", 14: "#00ff85", 15: "#ff0055" } },
+  { id: "balls-neon", name: "Bolas Neon", category: "bolas", rarity: "epico", price: 2600, blurb: "As 15 bolas em cores neon vivas, com halo luminoso e rastro de luz enquanto rolam.", ballGlow: true, ballColors: { 1: "#ffe600", 2: "#00c2ff", 3: "#ff2d55", 4: "#b967ff", 5: "#ff7a00", 6: "#00ff85", 7: "#ff0055", 8: "#0a0a0f", 9: "#ffe600", 10: "#00c2ff", 11: "#ff2d55", 12: "#b967ff", 13: "#ff7a00", 14: "#00ff85", 15: "#ff0055" } },
   { id: "balls-douradas", name: "Bolas Douradas", category: "bolas", rarity: "lendario", price: 600, currency: "gems", blurb: "Conjunto premium dourado e preto: lisas douradas, 8 preta e listradas pretas com disco dourado.", ballColors: { 1: "#f5c542", 2: "#f5c542", 3: "#f5c542", 4: "#f5c542", 5: "#f5c542", 6: "#f5c542", 7: "#f5c542", 8: "#111114", 9: "#111114", 10: "#111114", 11: "#111114", 12: "#111114", 13: "#111114", 14: "#111114", 15: "#111114" }, ballDisc: "#f5c542" },
   // avatares
   { id: "avatar-astro", name: "Avatar Astronauta", category: "avatares", rarity: "comum", price: 0, blurb: "Pronto para decolar na mesa.", avatarKey: "astro" },
@@ -730,4 +730,11 @@ export function ballSetColors(itemId: string | undefined | null): Record<number,
 
 export function ballSetDisc(itemId: string | undefined | null): string {
   return itemById(itemId ?? "balls-classic").ballDisc ?? "#f8f7f2";
+}
+
+/** O conjunto equipado tem o efeito neon na partida (halo + rastro)?
+ * Só itens marcados com `ballGlow` (Bolas Neon) — clássico e douradas
+ * não ganham o efeito. */ 
+export function ballSetGlow(itemId: string | undefined | null): boolean {
+  return itemById(itemId ?? "balls-classic").ballGlow === true;
 }

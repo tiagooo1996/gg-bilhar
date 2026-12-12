@@ -88,6 +88,7 @@ applyCatalogSync,
 avatarByKey,
 ballSetColors,
 ballSetDisc,
+  ballSetGlow,
 getShopItems,
 itemById,
 rankOf,
@@ -2890,6 +2891,7 @@ function buildMatchConfig(
     railColor: table.rail ?? "#3a2a1c",
     ballColors: ballSetColors(profile.equippedBalls),
     ballDisc: ballSetDisc(profile.equippedBalls),
+    ballGlow: ballSetGlow(profile.equippedBalls),
     cueColors: cue.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
     cueGlow: cue.cueGlow,
     cueShape: cue.cueShape,
@@ -2898,6 +2900,18 @@ function buildMatchConfig(
     cueStats: cue.stats,
     cueAbility: cue.ability,
   };
+}
+
+/** Partida online: o conjunto de bolas é UM só para os dois (o servidor
+ * decide em `matchBallsId` — se qualquer um equipou as Bolas Neon, os
+ * dois veem o efeito neon; senão vale o conjunto do seat 0). Sem isto
+ * cada celular desenhava o próprio conjunto e o adversário nunca via
+ * o item equipado do outro. */
+function applyMatchBalls(config: MatchConfig, matchBallsId: string | null | undefined) {
+  if (!matchBallsId) return;
+  config.ballColors = ballSetColors(matchBallsId);
+  config.ballDisc = ballSetDisc(matchBallsId);
+  config.ballGlow = ballSetGlow(matchBallsId);
 }
 
 // ------------------------------------------- sequência de login ----
@@ -3657,7 +3671,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.68</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.69</p>
           </div>
         </Modal>
       )}
@@ -3800,6 +3814,7 @@ function OnlineScreen({
       config.opponentPhotoUrl = opp.photoUrl || undefined;
       config.opponentLevel = opp.level;
       config.live = true;
+      applyMatchBalls(config, session.matchBallsId);
       startMatch({ config, live: { sessionId: session.sessionId } });
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não foi possível abrir a partida ao vivo."));
@@ -8570,6 +8585,7 @@ function TournamentsScreen({
       config.opponentPhotoUrl = opp.photoUrl || undefined;
       config.opponentLevel = opp.level;
       config.live = true;
+      applyMatchBalls(config, session.matchBallsId);
       startMatch({
         config,
         live: { sessionId: session.sessionId },

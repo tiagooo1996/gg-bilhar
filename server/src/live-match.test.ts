@@ -138,6 +138,7 @@ type LiveSessionView = {
   winnerSeat: number | null;
   foulMessage: string;
   message: string;
+  matchBallsId: string;
 };
 
 async function getSession(profileId: number, token: string): Promise<LiveSessionView> {
@@ -375,5 +376,35 @@ describe("turno de 45s + timeout (v2.68)", () => {
     expect(view.turnDeadlineMs).toBe(0);
     expect(view.turnSecondsLeft).toBe(45);
     void a;
+  });
+});
+
+
+describe("conjunto de bolas da partida online (v2.69)", () => {
+  test("se um equipou as Bolas Neon, os dois veem balls-neon na sessão", async () => {
+    const { a, b, tokenA, tokenB } = await pairedPair();
+    // B equipa as Bolas Neon; A continua no clássico
+    await db
+      .update(schema.profiles)
+      .set({ equippedBalls: "balls-neon" })
+      .where(eq(schema.profiles.id, b));
+    const viewA = await getSession(a, tokenA);
+    const viewB = await getSession(b, tokenB);
+    expect(viewA.matchBallsId).toBe("balls-neon");
+    expect(viewB.matchBallsId).toBe("balls-neon");
+  });
+
+  test("sem neon, vale o conjunto do seat 0 para os dois", async () => {
+    const { a, b, tokenA, tokenB } = await pairedPair();
+    await db
+      .update(schema.profiles)
+      .set({ equippedBalls: "balls-douradas" })
+      .where(eq(schema.profiles.id, a));
+    await db
+      .update(schema.profiles)
+      .set({ equippedBalls: "balls-classic" })
+      .where(eq(schema.profiles.id, b));
+    expect((await getSession(a, tokenA)).matchBallsId).toBe("balls-douradas");
+    expect((await getSession(b, tokenB)).matchBallsId).toBe("balls-douradas");
   });
 });

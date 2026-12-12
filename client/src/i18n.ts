@@ -1011,7 +1011,7 @@ const ITEM_BLURB_EN: Record<string, string> = {
   "table-madeira-clara": "Classic green felt with light oak rails.",
   "table-diamond": "Deep diamond-blue felt with graphite rails.",
   "balls-classic": "The classic set as always: traditional colors, easy-to-read numbers.",
-  "balls-neon": "All 15 balls in bright neon colors that glow on the dark table.",
+  "balls-neon": "All 15 balls in bright neon colors, with a glowing halo and a light trail as they roll.",
   "balls-douradas": "Premium gold and black set: golden solids, black 8 and black stripes with a golden disc.",
   "avatar-astro": "Ready to launch on the table.",
   "avatar-fox": "Smart and quick on the counter-attack.",
