@@ -48,6 +48,7 @@ Receipt,
 RefreshCw,
 RotateCcw,
 ScrollText,
+Search,
 Settings,
 Shield,
 ShoppingCart,
@@ -3129,6 +3130,16 @@ function Lobby({
 }) {
   const { profile } = state;
   const queryClient = useQueryClient();
+  // Presença de amigos (v2.76): selo verde no botão Amigos com quantos
+  // estão online agora. A mesma consulta alimenta a tela de Amigos
+  // (cache compartilhado) e renova a cada 30s enquanto a home está
+  // aberta — sem tráfego novo além desse poll leve.
+  const friendsPresenceQ = useQuery({
+    queryKey: ["friends", profile.id],
+    queryFn: () => api.getFriends({ profileId: profile.id }),
+    refetchInterval: 30_000,
+  });
+  const friendsOnline = friendsPresenceQ.data?.onlineCount ?? 0;
   // Versão 2.63: idioma do seletor nas Configurações.
   const { lang, setLang } = useLang();
   const [sheet, setSheet] = useState<GameMode | null>(null);
@@ -3240,12 +3251,13 @@ function Lobby({
     icon: React.ReactNode,
     onClick: () => void,
     badge?: number,
+    badgeTone: "red" | "green" = "red",
   ) => (
     <button type="button" className="gg-panel relative flex flex-col items-center gap-1.5 px-2 py-3" onClick={onClick}>
       <span className="text-[var(--gold)]">{icon}</span>
       <span className="text-xs font-bold">{label}</span>
       {badge !== undefined && badge > 0 && (
-        <span className="absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+        <span className={`absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black text-white ${badgeTone === "green" ? "bg-green-500" : "bg-red-500"}`}>
           {badge}
         </span>
       )}
@@ -3673,7 +3685,7 @@ function Lobby({
         {menuBtn(tr("Missões"), <Target size={24} />, () => go("missions"), pendingMissions)}
         {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"))}
         {menuBtn(tr("Anúncios"), <Clapperboard size={24} />, () => go("ads"))}
-        {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"))}
+        {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"), friendsOnline, "green")}
         {menuBtn(tr("Perfil"), <User size={24} />, () => go("profile"))}
         {isAdmin && menuBtn("Admin", <Shield size={24} />, () => go("admin"))}
       </div>
@@ -3876,7 +3888,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.75</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.76</p>
         </Modal>
       )}
     </div>
@@ -3905,11 +3917,17 @@ function OnlineScreen({
   back,
   toast,
   startMatch,
+  challengeName,
+  onChallengeConsumed,
 }: {
   state: GameState;
   back: () => void;
   toast: (m: string) => void;
   startMatch: (l: LaunchInfo) => void;
+  /** Desafio direto da tela de Amigos (v2.76): ao abrir, cria o código
+   * de convite sozinho para o jogador só copiar e mandar. */
+  challengeName?: string | null;
+  onChallengeConsumed?: () => void;
 }) {
   const { profile } = state;
   const [mode, setMode] = useState<GameMode>("8ball");
@@ -4084,6 +4102,20 @@ function OnlineScreen({
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao criar o convite.")),
   });
 
+  // Desafio direto (v2.76): veio da tela de Amigos tocando em
+  // "Desafiar" num amigo online — o código nasce sozinho (8 Ball) e
+  // o nome fica guardado localmente para o painel mostrar para quem
+  // é o desafio, mesmo depois de o pai limpar o pedido.
+  const [challengeFor] = useState<string | null>(challengeName ?? null);
+  const challengeFiredRef = useRef(false);
+  useEffect(() => {
+    if (!challengeFor || challengeFiredRef.current) return;
+    challengeFiredRef.current = true;
+    onChallengeConsumed?.();
+    createInvite.mutate("8ball");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challengeFor]);
+
   const cancelInvite = () => {
     if (invite) {
       void api.cancelInvite({ profileId: profile.id, code: invite.code }).catch(() => undefined);
@@ -4229,7 +4261,7 @@ function OnlineScreen({
       {/* convidar amigo: direct friend invite by code (Versão 2.15) */}
       <div className="gg-panel mt-4 p-4 text-center">
         <p className="flex items-center justify-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
-          <UserPlus size={17} className="text-[var(--gold)]" aria-hidden />{tr("Jogar com amigo")}</p>
+          <UserPlus size={17} className="text-[var(--gold)]" aria-hidden />{challengeFor ? tr("Desafiar {name}", { name: challengeFor }) : tr("Jogar com amigo")}</p>
         <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed font-semibold text-[var(--dim)]">
           {tr("Crie um código de convite e mande pro seu amigo: ele abre o jogo, entra em")}{" "}
           <strong className="text-white">{tr("Jogar Online")}</strong> {tr("e digita o código pra jogar contra você.")}{" "}
@@ -4407,21 +4439,46 @@ function OnlineScreen({
 
 // -------------------------------------------------------------- sub screens --
 // ------------------------------------------------------------- friends --
-// Versão 2.22: a real friends screen. Friends are the other player
-// profiles registered on this server: the list shows their real level
-// and career stats, adding/removing is stored server-side, and the
-// "Convidar" button takes the player to Jogar Online, where the
-// invite-code flow pairs them with that friend — nothing here pretends
-// a live connection exists.
-function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () => void; go: (s: Screen) => void; toast: (m: string) => void }) {
+// Versão 2.22: a real friends screen. Versão 2.76: presença de verdade
+// — quem está online agora (bolinha verde, online primeiro), visto por
+// último de quem está offline, tocar no amigo abre o perfil dele
+// (PlayerCardModal, com Like), busca por nome para adicionar e botão
+// Desafiar que já cria o código de convite. A presença vem do servidor
+// (getFriends) e só existe para amigos — a lista de jogadores
+// cadastrados (estranhos) não mostra status de ninguém.
+function FriendsScreen({
+  state,
+  back,
+  go,
+  toast,
+  onChallenge,
+}: {
+  state: GameState;
+  back: () => void;
+  go: (s: Screen) => void;
+  toast: (m: string) => void;
+  onChallenge: (name: string) => void;
+}) {
   const { profile } = state;
   const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [viewProfileId, setViewProfileId] = useState<number | null>(null);
   const playersQ = useQuery({ queryKey: ["players"], queryFn: () => api.listPlayers({}) });
-  const friendsQ = useQuery({ queryKey: ["friends", profile.id], queryFn: () => api.getFriends({ profileId: profile.id }) });
+  const friendsQ = useQuery({
+    queryKey: ["friends", profile.id],
+    queryFn: () => api.getFriends({ profileId: profile.id }),
+    refetchInterval: 30_000,
+  });
   const players = playersQ.data?.players ?? [];
-  const friendIds = new Set(friendsQ.data?.friendIds ?? []);
-  const friends = players.filter((p) => friendIds.has(p.id));
+  const friends = friendsQ.data?.friends ?? [];
+  const onlineCount = friendsQ.data?.onlineCount ?? 0;
+  const serverNow = friendsQ.data?.serverNow ?? Date.now();
+  const friendIds = new Set(friends.map((f) => f.id));
   const others = players.filter((p) => p.id !== profile.id && !friendIds.has(p.id));
+  const norm = (v: string) =>
+    v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const query = norm(search);
+  const filteredOthers = query ? others.filter((p) => norm(p.name).includes(query)) : others;
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["friends", profile.id] });
@@ -4444,70 +4501,182 @@ function FriendsScreen({ state, back, go, toast }: { state: GameState; back: () 
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível remover.")),
   });
 
-  const playerRow = (p: (typeof players)[number], isFriend: boolean) => (
-    <li key={p.id} className="gg-panel flex items-center gap-3 p-3">
-      <AvatarBadge avatarKey={p.avatar} size={46} photoUrl={p.photoUrl} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-black">{p.name}</span>
-        <span className="block text-xs font-bold text-[var(--dim)]">
-          {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {tr("vitórias")} • {fmt(p.matches)} {tr("partidas")}
+  type Friend = (typeof friends)[number];
+  type Player = (typeof players)[number];
+
+  const lastSeenLabel = (f: Friend): string => {
+    if (f.online) return tr("Online agora");
+    if (!f.lastSeenAt) return tr("Offline");
+    const mins = Math.max(2, Math.floor((serverNow - f.lastSeenAt) / 60_000));
+    if (mins < 60) return tr("Offline · visto há {n} min", { n: mins });
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return tr("Offline · visto há {n} h", { n: hours });
+    return tr("Offline · visto há {n} d", { n: Math.floor(hours / 24) });
+  };
+
+  const avatarWithStatus = (avatar: string, photoUrl: string, online?: boolean) => (
+    <span className="relative shrink-0">
+      <AvatarBadge avatarKey={avatar} size={46} photoUrl={photoUrl || undefined} />
+      {online !== undefined && (
+        <span
+          aria-hidden
+          className={`absolute right-0 bottom-0 h-3.5 w-3.5 rounded-full border-2 border-[#14082e] ${online ? "bg-green-400" : "bg-zinc-500"}`}
+          style={online ? { boxShadow: "0 0 8px rgba(74,222,128,0.9)" } : undefined}
+        />
+      )}
+    </span>
+  );
+
+  const friendRow = (f: Friend) => (
+    <li key={f.id} className="gg-panel p-3">
+      <button
+        type="button"
+        className="flex w-full min-w-0 items-center gap-3 text-left"
+        onClick={() => setViewProfileId(f.id)}
+        aria-label={tr("Ver o perfil de {name}", { name: f.name })}
+      >
+        {avatarWithStatus(f.avatar, f.photoUrl, f.online)}
+        <span className="min-w-0 flex-1">
+          <span className="block leading-tight font-black break-words">{f.name}</span>
+          <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
+            {tr("Nível {level}", { level: f.level })} • {fmt(f.wins)} {tr("vitórias")}
+          </span>
+          <span className={`mt-0.5 flex items-center gap-1.5 text-xs font-black ${f.online ? "text-green-400" : "text-zinc-400"}`}>
+            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${f.online ? "bg-green-400" : "bg-zinc-500"}`} />
+            {lastSeenLabel(f)}
+          </span>
         </span>
-      </span>
-      {isFriend ? (
-        <>
-          <button
-            type="button"
-            className="gg-btn-primary flex items-center gap-1.5 px-3 py-2 text-sm"
-            onClick={() => go("online")}
-            aria-label={tr("Convidar {name} pra jogar online", { name: p.name })}
-          >
-            <Swords size={15} aria-hidden />{tr("Convidar")}</button>
-          <button
-            type="button"
-            className="gg-btn-ghost flex h-9 w-9 items-center justify-center text-red-300"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate(p.id)}
-            aria-label={tr("Remover {name} dos amigos", { name: p.name })}
-          >
-            <UserMinus size={16} aria-hidden />
-          </button>
-        </>
-      ) : (
+        <ChevronRight size={18} className="shrink-0 text-[var(--dim)]" aria-hidden />
+      </button>
+      <div className="mt-3 flex gap-2">
         <button
           type="button"
-          className="gg-btn-gold flex items-center gap-1.5 px-3 py-2 text-sm"
-          disabled={add.isPending}
-          onClick={() => add.mutate(p.id)}
-          aria-label={tr("Adicionar {name} como amigo", { name: p.name })}
+          className={`${f.online ? "gg-btn-primary" : "gg-btn-ghost"} flex flex-1 items-center justify-center gap-1.5 px-3 py-2.5 text-sm`}
+          onClick={() => onChallenge(f.name)}
+          aria-label={tr("Desafiar {name} pra jogar online", { name: f.name })}
         >
-          <UserPlus size={15} aria-hidden />{tr("Adicionar")}</button>
-      )}
+          <Swords size={15} aria-hidden />{f.online ? tr("Desafiar") : tr("Convidar")}
+        </button>
+        <button
+          type="button"
+          className="gg-btn-ghost flex shrink-0 items-center gap-1.5 px-3.5 py-2.5 text-sm text-red-300"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate(f.id)}
+          aria-label={tr("Remover {name} dos amigos", { name: f.name })}
+        >
+          <UserMinus size={15} aria-hidden />{tr("Remover")}
+        </button>
+      </div>
     </li>
   );
+  const playerRow = (p: Player) => (
+    <li key={p.id} className="gg-panel flex items-center gap-2.5 p-3">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        onClick={() => setViewProfileId(p.id)}
+        aria-label={tr("Ver o perfil de {name}", { name: p.name })}
+      >
+        {avatarWithStatus(p.avatar, p.photoUrl)}
+        <span className="min-w-0 flex-1">
+          <span className="block leading-tight font-black break-words">{p.name}</span>
+          <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
+            {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {tr("vitórias")}
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="gg-btn-gold flex shrink-0 items-center gap-1.5 px-3 py-2 text-sm"
+        disabled={add.isPending}
+        onClick={() => add.mutate(p.id)}
+        aria-label={tr("Adicionar {name} como amigo", { name: p.name })}
+      >
+        <UserPlus size={15} aria-hidden />{tr("Adicionar")}
+      </button>
+    </li>
+  );
+
+  const loading = playersQ.isPending || friendsQ.isPending;
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title={tr("Amigos")} onBack={back} />
       <p className="mt-3 text-sm leading-relaxed font-semibold text-[var(--dim)]">
-        {tr("Sua lista de amigos fica salva na sua conta.")} {tr("Pra jogar contra um amigo, toque em")}{" "}
-        <strong className="text-white">{tr("Convidar")}</strong>{tr(": na tela Jogar Online você cria o código de convite e manda pra ele — convite de amigo não tem limite de nível.")}</p>
+        {tr("Toque num amigo para ver o perfil dele. Quem está com a bolinha verde está online agora — toque em Desafiar para criar o código da partida.")}
+      </p>
 
-      <h3 className="mt-5 mb-2 flex items-center gap-2 font-black">
+      <h3 className="mt-5 mb-2 flex flex-wrap items-center gap-2 font-black">
         <Users size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Meus amigos ({n})", { n: friends.length })}
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+            onlineCount > 0 ? "bg-green-500/20 text-green-300" : "bg-black/40 text-zinc-400"
+          }`}
+        >
+          <span aria-hidden className={`h-2 w-2 rounded-full ${onlineCount > 0 ? "bg-green-400" : "bg-zinc-500"}`} />
+          {tr("{n} online", { n: onlineCount })}
+        </span>
       </h3>
-      {(playersQ.isPending || friendsQ.isPending) && <p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando jogadores…")}</p>}
-      {!playersQ.isPending && friends.length === 0 && (
-        <p className="gg-panel p-4 text-sm font-bold text-[var(--dim)]">{tr("Nenhum amigo ainda. Adicione jogadores da lista abaixo pra montar sua lista.")}</p>
+      {loading && <p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando jogadores…")}</p>}
+      {friendsQ.isError && (
+        <div className="gg-panel p-4 text-center">
+          <p className="text-sm font-black">{tr("Não foi possível carregar seus amigos agora.")}</p>
+          <button type="button" className="gg-btn-gold mt-3 px-4 py-2 text-sm" onClick={() => void friendsQ.refetch()}>
+            {tr("Tentar de novo")}
+          </button>
+        </div>
       )}
-      <ul className="space-y-2">{friends.map((p) => playerRow(p, true))}</ul>
+      {!loading && !friendsQ.isError && friends.length === 0 && (
+        <div className="gg-panel p-5 text-center">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[rgba(245,197,66,0.14)] text-[var(--gold)]">
+            <Users size={28} aria-hidden />
+          </span>
+          <p className="mt-3 font-black">{tr("Nenhum amigo ainda")}</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed font-semibold text-[var(--dim)]">
+            {tr("Busque um jogador pelo nome aqui embaixo e toque em Adicionar. Depois você vê quem está online, abre o perfil dele e desafia pra jogar.")}
+          </p>
+        </div>
+      )}
+      <ul className="space-y-2">{friends.map(friendRow)}</ul>
 
       <h3 className="mt-6 mb-2 flex items-center gap-2 font-black">
-        <Globe size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Jogadores cadastrados")}
+        <UserPlus size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Adicionar amigo")}
       </h3>
-      {!playersQ.isPending && others.length === 0 && (
-        <p className="gg-panel p-4 text-sm font-bold text-[var(--dim)]">{tr("Nenhum outro jogador cadastrado por aqui ainda. Quando alguém criar um perfil, aparece nesta lista.")}</p>
+      <label className="gg-panel flex items-center gap-2.5 px-3.5 py-2.5">
+        <Search size={18} className="shrink-0 text-[var(--gold)]" aria-hidden />
+        <span className="sr-only">{tr("Buscar jogador pelo nome")}</span>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={tr("Buscar jogador pelo nome")}
+          autoComplete="off"
+          className="min-w-0 flex-1 bg-transparent text-[15px] font-bold outline-none placeholder:text-[var(--dim)]"
+        />
+        {search && (
+          <button type="button" className="shrink-0 text-[var(--dim)]" onClick={() => setSearch("")} aria-label={tr("Limpar busca")}>
+            <X size={17} aria-hidden />
+          </button>
+        )}
+      </label>
+      {!loading && others.length === 0 && (
+        <p className="gg-panel mt-2 p-4 text-sm font-bold text-[var(--dim)]">{tr("Nenhum outro jogador cadastrado por aqui ainda. Quando alguém criar um perfil, aparece nesta lista.")}</p>
       )}
-      <ul className="space-y-2">{others.map((p) => playerRow(p, false))}</ul>
+      {!loading && others.length > 0 && filteredOthers.length === 0 && (
+        <p className="gg-panel mt-2 p-4 text-sm font-bold text-[var(--dim)]">
+          {tr("Nenhum jogador encontrado com esse nome. Confira a escrita e tente de novo.")}
+        </p>
+      )}
+      <ul className="mt-2 space-y-2">{filteredOthers.map(playerRow)}</ul>
+
+      {viewProfileId !== null && (
+        <PlayerCardModal
+          targetProfileId={viewProfileId}
+          viewerProfileId={profile.id}
+          onClose={() => setViewProfileId(null)}
+          go={go}
+          toast={toast}
+        />
+      )}
     </div>
   );
 }
@@ -7859,7 +8028,7 @@ function PlayerCardModal({
     mutationFn: async () =>
       api.setLike({ profileId: viewerProfileId, targetProfileId, liked: !(data?.likedByMe ?? false) }),
     onSuccess: (r) => {
-      toast(r.liked ? tr("Você curtiu este perfil!") : "Like removido.");
+      toast(r.liked ? tr("Você curtiu este perfil!") : tr("Curtida removida."));
       void queryClient.invalidateQueries({ queryKey: ["publicProfile", targetProfileId] });
       void queryClient.invalidateQueries({ queryKey: ["state", viewerProfileId] });
     },
@@ -7870,7 +8039,7 @@ function PlayerCardModal({
   const winRate = data && data.matches > 0 ? Math.round((data.wins / data.matches) * 100) : 0;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/90 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tr("Perfil do jogador")}
@@ -9205,6 +9374,9 @@ function AppShell() {
     return v ? Number(v) : null;
   });
   const [screen, setScreen] = useState<Screen>("lobby");
+  // Desafio direto da tela de Amigos (v2.76): nome do amigo desafiado;
+  // a tela Online consome e cria o código de convite sozinha.
+  const [challengeName, setChallengeName] = useState<string | null>(null);
   const [launch, setLaunch] = useState<LaunchInfo | null>(null);
   const appRootRef = useRef<HTMLDivElement>(null);
   // Versão 2.66: ao trocar de tela, voltar ao topo. A raiz rolável do
@@ -9482,8 +9654,28 @@ function AppShell() {
       {screen === "roleta" && (
         <RouletteScreen state={state} back={() => setScreen("lobby")} toast={toast} goRecharge={() => setScreen("recarga")} />
       )}
-      {screen === "online" && <OnlineScreen state={state} back={() => setScreen("lobby")} toast={toast} startMatch={setLaunch} />}
-      {screen === "friends" && <FriendsScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
+      {screen === "online" && (
+        <OnlineScreen
+          state={state}
+          back={() => setScreen("lobby")}
+          toast={toast}
+          startMatch={setLaunch}
+          challengeName={challengeName}
+          onChallengeConsumed={() => setChallengeName(null)}
+        />
+      )}
+      {screen === "friends" && (
+        <FriendsScreen
+          state={state}
+          back={() => setScreen("lobby")}
+          go={setScreen}
+          toast={toast}
+          onChallenge={(name) => {
+            setChallengeName(name);
+            setScreen("online");
+          }}
+        />
+      )}
       {screen === "profile" && <ProfileScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "ranking" && <RankingScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "liga" && <LeagueScreen state={state} back={() => setScreen("lobby")} />}

@@ -2154,6 +2154,41 @@ async function loadProfile(
   return row;
 }
 
+// Presença online de amigos (v2.76): last_seen_at guarda a última
+// atividade AUTENTICADA do jogador (epoch ms, relógio do servidor).
+// Online = atividade nos últimos 2 minutos. O heartbeat principal já
+// existia: o cliente chama rouletteTick a cada 30s com o jogo aberto
+// (inclusive em partida); login, getState do próprio perfil e
+// getFriends também renovam. A escrita é estrangulada (no máximo uma
+// a cada 30s por perfil) para não virar tráfego de banco. O status
+// só sai do servidor em getFriends — ou seja, só para quem tem o
+// jogador na lista de amigos; listPlayers (estranhos) nunca devolve
+// presença.
+const PRESENCE_ONLINE_MS = 2 * 60_000;
+const PRESENCE_TOUCH_MS = 30_000;
+
+async function touchPresence(ctx: Ctx, profileId: number, now = Date.now()): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  try {
+    await db
+      .update(schema.profiles)
+      .set({ lastSeenAt: now })
+      .where(
+        and(
+          eq(schema.profiles.id, profileId),
+          lt(schema.profiles.lastSeenAt, now - PRESENCE_TOUCH_MS),
+        ),
+      );
+  } catch (e) {
+    // Presença é best-effort: falhar aqui nunca pode quebrar o jogo.
+    console.error("[gg-bilhar] falha ao renovar presença:", e instanceof Error ? e.message : String(e));
+  }
+}
+
+function isOnlineAt(lastSeenAt: number, now: number): boolean {
+  return lastSeenAt > 0 && now - lastSeenAt <= PRESENCE_ONLINE_MS;
+}
+
 async function enforceBan(ctx: Ctx, row: ProfileRow): Promise<void> {
   const db = ctx.db<typeof schema>();
   const now = Date.now();
@@ -4883,6 +4918,7 @@ export const Actions = {
           }
         }
       }
+      if (!evasionBanned) await touchPresence(ctx, row.id);
       ctx.invalidateQueries();
       return { profileId: row.id, sessionToken: evasionBanned ? "" : await createSession(ctx, row.id) };
     },
@@ -4938,6 +4974,7 @@ export const Actions = {
       // Versão 2.47: conta banida não entra — nem com a senha certa.
       // O ban temporário vencido se limpa sozinho aqui (enforceBan).
       await enforceBan(ctx, row);
+      await touchPresence(ctx, row.id);
       ctx.invalidateQueries();
       return { profileId: row.id, sessionToken: await createSession(ctx, row.id) };
     },
@@ -5201,17 +5238,24 @@ export const Actions = {
       } else if (targetHasPassword) {
         throw new Error("Sessão expirada. Entre de novo para continuar.");
       }
-      return buildState(ctx, args.profileId);
+      const state = await buildState(ctx, args.profileId);
+      // Presença (v2.76): ler o PRÓPRIO estado conta como atividade;
+      // o dono lendo outro perfil não marca o outro como online.
+      if (args.callerProfileId === undefined || args.callerProfileId === args.profileId) {
+        await touchPresence(ctx, args.profileId);
+      }
+      return state;
     },
   }),
 
   // ------------------------------------------------------------ friends --
   // Versão 2.22: a real friends system over the profiles that exist on
   // this server. listPlayers is the public directory (name, avatar,
-  // photo, level and career stats — never wallet balances); addFriend /
-  // removeFriend manage the caller's own list. Challenging a friend
-  // reuses the invite-code flow (createInvite) — the friend row is a
-  // contact, not a faked live connection.
+  // photo, level and career stats — never wallet balances and, desde
+  // a v2.76, nunca presença: online/visto por último é só para amigos,
+  // via getFriends); addFriend / removeFriend manage the caller's own
+  // list. Challenging a friend reuses the invite-code flow
+  // (createInvite), agora disparado direto do botão Desafiar.
   listPlayers: defineAction({
     description:
       "Lists every registered player profile with public info (name, avatar, photo, level, wins, matches) for the friends directory.",
@@ -5253,22 +5297,75 @@ export const Actions = {
   }),
 
   getFriends: defineAction({
-    description: "Returns the profile ids on a player's friends list.",
+    description:
+      "Returns the caller's friends with public info and presence (online = authenticated activity in the last 2 minutes, plus lastSeenAt), sorted online first. Presence is only ever returned for the caller's own friends — never for strangers.",
     request: z.object({ profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(), }),
-    response: z.object({ friendIds: z.array(z.number()) }),
+    response: z.object({
+      friendIds: z.array(z.number()),
+      friends: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          avatar: z.string(),
+          photoUrl: z.string(),
+          level: z.number(),
+          wins: z.number(),
+          matches: z.number(),
+          online: z.boolean(),
+          lastSeenAt: z.number(),
+        }),
+      ),
+      onlineCount: z.number(),
+      serverNow: z.number(),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
+      const now = Date.now();
+      await touchPresence(ctx, profile.id, now);
       const rows = await db
         .select()
         .from(schema.friends)
         .where(eq(schema.friends.profileId, profile.id));
-      return { friendIds: rows.map((r) => r.friendProfileId) };
+      const ids = rows.map((r) => r.friendProfileId);
+      if (ids.length === 0) {
+        return { friendIds: [], friends: [], onlineCount: 0, serverNow: now };
+      }
+      const friendRows = await db
+        .select()
+        .from(schema.profiles)
+        .where(and(inArray(schema.profiles.id, ids), eq(schema.profiles.deleted, 0)));
+      const friends = await Promise.all(
+        friendRows.map(async (r) => ({
+          id: r.id,
+          name: r.name,
+          avatar: r.avatar,
+          photoUrl: await photoUrlFor(ctx, r),
+          level: r.level,
+          wins: r.wins,
+          matches: r.matches,
+          online: isOnlineAt(r.lastSeenAt ?? 0, now),
+          lastSeenAt: r.lastSeenAt ?? 0,
+        })),
+      );
+      // Online primeiro; depois quem foi visto mais recentemente.
+      friends.sort(
+        (a, b) =>
+          Number(b.online) - Number(a.online) ||
+          b.lastSeenAt - a.lastSeenAt ||
+          b.level - a.level ||
+          a.name.localeCompare(b.name, "pt-BR"),
+      );
+      return {
+        friendIds: friends.map((f) => f.id),
+        friends,
+        onlineCount: friends.filter((f) => f.online).length,
+        serverNow: now,
+      };
     },
   }),
-
   addFriend: defineAction({
     description: "Adds another registered player to the caller's friends list.",
     request: z.object({
@@ -7287,6 +7384,9 @@ export const Actions = {
       // granted 0. Até 3 tentativas, como no watchAd.
       for (let attempt = 0; attempt < 3; attempt++) {
         const profile = await loadProfile(ctx, args.profileId);
+        // Presença (v2.76): este tick de 30s é o heartbeat do jogo
+        // aberto — renova o last_seen_at sem tráfego extra.
+        if (attempt === 0) await touchPresence(ctx, profile.id);
         const row = await loadRouletteState(ctx, profile.id);
         const now = Date.now();
         let creditedMs = 0;
