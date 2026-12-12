@@ -17,7 +17,6 @@ import {
   Database,
   Gem,
   Gift,
-  TreePine,
   Medal,
   Package,
   Play,
@@ -1244,8 +1243,6 @@ function LeagueEditor({ toast, callerId }: { toast: (m: string) => void; callerI
   );
 }
 
-type ChristmasConfigData = ApiResponse<typeof api, "adminGetSettings">["christmasConfig"];
-
 const CHRISTMAS_MISSION_LABELS_ADMIN = [
   "Missão 1 — Jogar partidas",
   "Missão 2 — Encaçapar bolas",
@@ -1265,156 +1262,260 @@ function fromBrasiliaInput(v: string): number | null {
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]) + 3, Number(m[5]));
 }
 
-function ChristmasEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
-  const queryClient = useQueryClient();
-  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
-  const [draft, setDraft] = useState<ChristmasConfigData | null>(null);
-  const config = draft ?? settingsQ.data?.christmasConfig ?? null;
+type GameEventData = ApiResponse<typeof api, "adminGetEvents">["events"][number];
 
+const EVENT_PRESETS: Array<{ label: string; name: string; nameEn: string }> = [
+  { label: "Ano Novo", name: "Evento de Ano Novo GG", nameEn: "GG New Year Event" },
+  { label: "Carnaval", name: "Evento de Carnaval GG", nameEn: "GG Carnival Event" },
+  { label: "Páscoa", name: "Evento de Páscoa GG", nameEn: "GG Easter Event" },
+  { label: "Evento novo", name: "Novo Evento GG", nameEn: "New GG Event" },
+];
+
+// v2.79: central de eventos do dono (aba Evento). Lista os eventos,
+// troca o ativo, cria novo a partir de modelo e edita tudo do evento
+// escolhido — com efeito imediato. O Natal continua sendo um evento
+// da lista, com progresso e resgates preservados no servidor.
+function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const eventsQ = useQuery({ queryKey: ["admin-events"], queryFn: () => api.adminGetEvents({ ...adminAuth(callerId) }) });
+  const events = eventsQ.data?.events ?? [];
+  const activeEventId = eventsQ.data?.activeEventId ?? "";
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<GameEventData | null>(null);
+  const selected = events.find((e) => e.id === (selectedId ?? activeEventId)) ?? events[0] ?? null;
+  const config = draft ?? selected;
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-events"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+    void queryClient.invalidateQueries({ queryKey: ["state"] });
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Erro no evento.");
   const save = useMutation({
-    mutationFn: async () => api.adminUpdateChristmasConfig({ ...adminAuth(callerId), config: config! }),
+    mutationFn: async () => api.adminSaveEvent({ ...adminAuth(callerId), event: config! }),
     onSuccess: () => {
-      toast("Evento de Natal salvo — já está valendo no jogo.");
+      toast(`Evento "${config!.name}" salvo — já está valendo no jogo.`);
+      setSelectedId(config!.id);
       setDraft(null);
-      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
-      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      refresh();
     },
-    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar o Evento de Natal."),
+    onError: fail,
   });
+  const setActive = useMutation({
+    mutationFn: async (eventId: string) => api.adminSetActiveEvent({ ...adminAuth(callerId), eventId }),
+    onSuccess: (r) => {
+      const ev = r.events.find((e) => e.id === r.activeEventId);
+      toast(`Evento ativo agora: ${ev?.name ?? r.activeEventId}.`);
+      setSelectedId(r.activeEventId);
+      setDraft(null);
+      refresh();
+    },
+    onError: fail,
+  });
+
+  const createFromPreset = (preset: (typeof EVENT_PRESETS)[number]) => {
+    const base = selected ?? events[0];
+    const now = Date.now();
+    const slug = preset.label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const draftEvent: GameEventData = {
+      id: `${slug}-${now.toString(36)}`.slice(0, 41),
+      name: preset.name,
+      nameEn: preset.nameEn,
+      theme: "padrao",
+      enabled: true,
+      startsAt: now,
+      endsAt: now + 14 * 24 * 60 * 60 * 1000,
+      giftCoins: base?.giftCoins ?? 400,
+      giftGems: base?.giftGems ?? 5,
+      giftGemDays: [],
+      missions: (base?.missions ?? [
+        { target: 5, rewardCoins: 600, rewardGems: 0 },
+        { target: 25, rewardCoins: 900, rewardGems: 0 },
+        { target: 3, rewardCoins: 0, rewardGems: 15 },
+        { target: 10, rewardCoins: 1000, rewardGems: 0 },
+      ]).map((m) => ({ target: m.target, rewardCoins: m.rewardCoins, rewardGems: m.rewardGems })),
+    };
+    setSelectedId(draftEvent.id);
+    setDraft(draftEvent);
+    toast("Evento novo criado como rascunho — ajuste nome, datas e prêmios e toque em Salvar evento.");
+  };
 
   if (!config) {
     return (
       <div className="gg-panel p-4">
-        <p className="font-black">Editar o Evento de Natal GG</p>
-        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando a configuração do evento…</p>
+        <p className="font-black">Central de Eventos</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando os eventos…</p>
       </div>
     );
   }
 
-  const setMission = (i: number, patch: Partial<ChristmasConfigData["missions"][number]>) =>
+  const setMission = (i: number, patch: Partial<GameEventData["missions"][number]>) =>
     setDraft({ ...config, missions: config.missions.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+  const isActive = config.id === activeEventId;
+  const dateLabel = (ms: number) => new Date(ms).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 
   return (
-    <div className="gg-panel p-4">
-      <p className="font-black">Editar o Evento de Natal GG</p>
-      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-        Com o evento ligado e dentro das datas, a tela inicial ganha neve, luzinhas e o banner do evento;
-        o presente diário e as missões pagam no servidor (sem resgate duplo) e os itens de Natal ficam à
-        venda na loja. Fora do evento o banner some e os itens saem da loja — quem comprou ou ganhou
-        continua usando. As datas são em horário de Brasília; o fim é o primeiro instante fora do evento
-        (ex.: fim 27/12 00:00 = evento até 26/12 23:59).
-      </p>
-
-      <label className="mt-4 flex items-center gap-2.5 font-black">
-        <input
-          type="checkbox"
-          className="h-5 w-5 accent-green-500"
-          checked={config.enabled}
-          onChange={(e) => setDraft({ ...config, enabled: e.target.checked })}
-        />
-        Evento ligado
-      </label>
-
-      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <label className="block">
-          <span className={labelCls}>Início (Brasília)</span>
-          <input
-            type="datetime-local"
-            className={inputCls}
-            value={toBrasiliaInput(config.startsAt)}
-            onChange={(e) => {
-              const ms = fromBrasiliaInput(e.target.value);
-              if (ms !== null) setDraft({ ...config, startsAt: ms });
-            }}
-          />
-        </label>
-        <label className="block">
-          <span className={labelCls}>Fim — fora do evento a partir daqui (Brasília)</span>
-          <input
-            type="datetime-local"
-            className={inputCls}
-            value={toBrasiliaInput(config.endsAt)}
-            onChange={(e) => {
-              const ms = fromBrasiliaInput(e.target.value);
-              if (ms !== null) setDraft({ ...config, endsAt: ms });
-            }}
-          />
-        </label>
+    <div className="space-y-3">
+      <div className="gg-panel p-4">
+        <p className="font-black">Central de Eventos</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+          O evento <strong>ativo</strong> é o que aparece para o jogador: banner na tela inicial, presente
+          diário e missões. Troque o ativo quando quiser — os outros eventos ficam guardados com a
+          configuração e o progresso deles. Só você (dono) mexe aqui.
+        </p>
+        <ul className="mt-3 space-y-2">
+          {events.map((e) => (
+            <li key={e.id} className="rounded-xl bg-black/30 p-3" style={e.id === activeEventId ? { border: "1px solid rgba(245,197,66,0.7)" } : undefined}>
+              <p className="font-black break-words">{e.name}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                {e.id === activeEventId && (
+                  <span className="rounded-md bg-[#f5c542] px-1.5 py-0.5 text-[10px] font-black text-[#5c3d05]">ATIVO</span>
+                )}
+                <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-black">
+                  {e.theme === "natal" ? "Tema Natal" : "Tema GG"}
+                </span>
+                <span className="text-xs font-bold text-[var(--dim)]">
+                  {dateLabel(e.startsAt)} até {dateLabel(e.endsAt)} • {e.enabled ? "ligado" : "desligado"}
+                </span>
+              </div>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  className="gg-btn-ghost flex-1 px-3 py-2 text-sm"
+                  onClick={() => { setSelectedId(e.id); setDraft(null); }}
+                >
+                  Editar
+                </button>
+                {e.id !== activeEventId && (
+                  <button
+                    type="button"
+                    className="gg-btn-gold flex-1 px-3 py-2 text-sm"
+                    disabled={setActive.isPending}
+                    onClick={() => setActive.mutate(e.id)}
+                  >
+                    Tornar ativo
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-xs font-black tracking-wide text-[var(--dim)] uppercase">Criar evento novo</p>
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {EVENT_PRESETS.map((preset) => (
+            <button key={preset.label} type="button" className="gg-btn-ghost px-3 py-2 text-sm" onClick={() => createFromPreset(preset)}>
+              + {preset.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <p className="mt-4 font-black">Presente diário</p>
-      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <NumField
-          label="Moedas por dia"
-          value={String(config.giftCoins)}
-          onChange={(v) => setDraft({ ...config, giftCoins: Math.max(0, intOf(v)) })}
-          min={0}
-        />
-        <NumField
-          label="Diamantes (dias especiais)"
-          value={String(config.giftGems)}
-          onChange={(v) => setDraft({ ...config, giftGems: Math.max(0, intOf(v)) })}
-          min={0}
-        />
-        <label className="block">
-          <span className={labelCls}>Dias do mês com diamantes</span>
-          <input
-            className={inputCls}
-            value={config.giftGemDays.join(", ")}
-            onChange={(e) =>
-              setDraft({
-                ...config,
-                giftGemDays: e.target.value
-                  .split(",")
-                  .map((x) => intOf(x.trim()))
-                  .filter((d) => d >= 1 && d <= 31),
-              })
-            }
-            placeholder="24, 25, 26"
-          />
-        </label>
-      </div>
+      <div className="gg-panel p-4">
+        <p className="font-black">
+          Editar: {config.name} {isActive && <span className="ml-1 rounded-md bg-[#f5c542] px-1.5 py-0.5 text-[10px] font-black text-[#5c3d05]">ATIVO</span>}
+        </p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+          Nome, datas, presente diário e missões valem na hora ao salvar. Datas em horário de Brasília;
+          o fim é o primeiro instante fora do evento (ex.: fim 27/12 00:00 = evento até 26/12 23:59).
+          {config.theme === "natal"
+            ? " Tema Natal: neve, luzinhas e itens de Natal à venda na loja durante o evento."
+            : " Tema GG: visual roxo/dourado padrão, sem neve."}
+        </p>
 
-      <p className="mt-4 font-black">Missões do evento</p>
-      <div className="mt-2 space-y-3">
-        {config.missions.map((m, i) => (
-          <div key={i} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
-            <p className="font-black">{CHRISTMAS_MISSION_LABELS_ADMIN[i] ?? `Missão ${i + 1}`}</p>
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              <NumField
-                label="Meta"
-                value={String(m.target)}
-                onChange={(v) => setMission(i, { target: Math.max(1, intOf(v)) })}
-                min={1}
-              />
-              <NumField
-                label="Prêmio — moedas"
-                value={String(m.rewardCoins)}
-                onChange={(v) => setMission(i, { rewardCoins: Math.max(0, intOf(v)) })}
-                min={0}
-              />
-              <NumField
-                label="Prêmio — diamantes"
-                value={String(m.rewardGems)}
-                onChange={(v) => setMission(i, { rewardGems: Math.max(0, intOf(v)) })}
-                min={0}
-              />
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="block">
+            <span className={labelCls}>Nome do evento (PT)</span>
+            <input className={inputCls} value={config.name} maxLength={60}
+              onChange={(e) => setDraft({ ...config, name: e.target.value })} />
+          </label>
+          <label className="block">
+            <span className={labelCls}>Nome do evento (EN)</span>
+            <input className={inputCls} value={config.nameEn} maxLength={60}
+              onChange={(e) => setDraft({ ...config, nameEn: e.target.value })} />
+          </label>
+          <label className="block">
+            <span className={labelCls}>Tema visual</span>
+            <select className={inputCls} value={config.theme}
+              onChange={(e) => setDraft({ ...config, theme: e.target.value as GameEventData["theme"] })}>
+              <option value="padrao">GG padrão (roxo/dourado)</option>
+              <option value="natal">Natal (neve, luzinhas, itens de Natal)</option>
+            </select>
+          </label>
+          <label className="flex items-end gap-2.5 pb-2 font-black">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-green-500"
+              checked={config.enabled}
+              onChange={(e) => setDraft({ ...config, enabled: e.target.checked })}
+            />
+            Evento ligado
+          </label>
+          <label className="block">
+            <span className={labelCls}>Início (Brasília)</span>
+            <input type="datetime-local" className={inputCls} value={toBrasiliaInput(config.startsAt)}
+              onChange={(e) => { const ms = fromBrasiliaInput(e.target.value); if (ms !== null) setDraft({ ...config, startsAt: ms }); }} />
+          </label>
+          <label className="block">
+            <span className={labelCls}>Fim — fora do evento a partir daqui (Brasília)</span>
+            <input type="datetime-local" className={inputCls} value={toBrasiliaInput(config.endsAt)}
+              onChange={(e) => { const ms = fromBrasiliaInput(e.target.value); if (ms !== null) setDraft({ ...config, endsAt: ms }); }} />
+          </label>
+        </div>
+
+        <p className="mt-4 font-black">Presente diário</p>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <NumField label="Moedas por dia" value={String(config.giftCoins)}
+            onChange={(v) => setDraft({ ...config, giftCoins: Math.max(0, intOf(v)) })} min={0} />
+          <NumField label="Diamantes (dias especiais)" value={String(config.giftGems)}
+            onChange={(v) => setDraft({ ...config, giftGems: Math.max(0, intOf(v)) })} min={0} />
+          <label className="block">
+            <span className={labelCls}>Dias do mês com diamantes</span>
+            <input className={inputCls} value={config.giftGemDays.join(", ")}
+              onChange={(e) => setDraft({ ...config, giftGemDays: e.target.value.split(",").map((x) => intOf(x.trim())).filter((d) => d >= 1 && d <= 31) })}
+              placeholder="24, 25, 26" />
+          </label>
+        </div>
+
+        <p className="mt-4 font-black">Missões do evento</p>
+        <div className="mt-2 space-y-3">
+          {config.missions.map((m, i) => (
+            <div key={i} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
+              <p className="font-black">{CHRISTMAS_MISSION_LABELS_ADMIN[i] ?? `Missão ${i + 1}`}</p>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                <NumField label="Meta" value={String(m.target)}
+                  onChange={(v) => setMission(i, { target: Math.max(1, intOf(v)) })} min={1} />
+                <NumField label="Prêmio — moedas" value={String(m.rewardCoins)}
+                  onChange={(v) => setMission(i, { rewardCoins: Math.max(0, intOf(v)) })} min={0} />
+                <NumField label="Prêmio — diamantes" value={String(m.rewardGems)}
+                  onChange={(v) => setMission(i, { rewardGems: Math.max(0, intOf(v)) })} min={0} />
+              </div>
+              {m.itemId && (
+                <p className="mt-1.5 text-[11px] font-semibold text-[var(--dim)]">
+                  Também entrega o item exclusivo: {m.itemId}
+                </p>
+              )}
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
+        <button
+          type="button"
+          className="gg-btn-primary mt-4 w-full py-3"
+          disabled={save.isPending || !draft}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? "Salvando…" : "Salvar evento"}
+        </button>
+        {!isActive && (
+          <button
+            type="button"
+            className="gg-btn-gold mt-2 w-full py-3"
+            disabled={setActive.isPending || !!draft}
+            onClick={() => setActive.mutate(config.id)}
+          >
+            {draft ? "Salve antes de tornar ativo" : "Tornar este o evento ativo"}
+          </button>
+        )}
       </div>
-      <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">
-        A missão 4 também entrega a skin exclusiva Rena do Noel. Os itens de Natal (preços e arte) são
-        editáveis na aba Loja e Itens, como os outros.
-      </p>
-      <button
-        type="button"
-        className="gg-btn-primary mt-4 w-full py-3"
-        disabled={save.isPending || !draft}
-        onClick={() => save.mutate()}
-      >
-        {save.isPending ? "Salvando…" : "Salvar Evento de Natal"}
-      </button>
     </div>
   );
 }
@@ -3435,6 +3536,92 @@ function ScrollTextIcon() {
 // ---------------------------------------------------------- cargos ------
 // Versão 2.77 (só dono): dar/tirar o cargo de admin, ver a equipe e
 // definir o salário mensal em diamantes dos admins.
+// v2.79: limpeza das contas de teste criadas nas verificações.
+// Prévia primeiro (quem fica, quem apaga, quem é duvidosa); apagar só
+// depois da confirmação. O servidor reclassifica na execução e nunca
+// apaga dono, Roberto, Mariele ou conta com cargo de admin.
+function TestCleanupPanel({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const [preview, setPreview] = useState<ApiResponse<typeof api, "adminPreviewTestCleanup"> | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Erro na limpeza.");
+  const loadPreview = useMutation({
+    mutationFn: async () => api.adminPreviewTestCleanup({ ...adminAuth(callerId) }),
+    onSuccess: (r) => { setPreview(r); setConfirming(false); },
+    onError: fail,
+  });
+  const run = useMutation({
+    mutationFn: async () => api.adminRunTestCleanup({ ...adminAuth(callerId) }),
+    onSuccess: (r) => {
+      toast(`Limpeza pronta: ${r.deletedCount} contas de teste apagadas. Ficaram: ${r.keepNames.join(", ") || "—"}.`);
+      setPreview(null);
+      setConfirming(false);
+      void queryClient.invalidateQueries({ queryKey: ["admin-profiles"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-team"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-audit"] });
+      void queryClient.invalidateQueries({ queryKey: ["players"] });
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+    },
+    onError: fail,
+  });
+  const names = (list: Array<{ name: string }>) => list.map((x) => x.name).join(", ");
+  return (
+    <div className="gg-panel p-4">
+      <p className="flex items-center gap-2 font-black">
+        <Shield size={17} className="text-red-300" aria-hidden /> Limpeza de contas de teste
+      </p>
+      <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+        Apaga as contas de teste criadas nas verificações do jogo, deixando só você, o Roberto e a
+        Mariele. Conta duvidosa (pode ser jogador de verdade) <strong>não</strong> é apagada — ela
+        aparece na lista para você decidir. Veja a prévia antes de apagar.
+      </p>
+      {!preview && (
+        <button type="button" className="gg-btn-ghost mt-3 w-full px-4 py-2.5 text-sm"
+          disabled={loadPreview.isPending} onClick={() => loadPreview.mutate()}>
+          {loadPreview.isPending ? "Carregando lista…" : "Ver lista de contas"}
+        </button>
+      )}
+      {preview && (
+        <div className="mt-3 space-y-2 text-sm">
+          <p className="rounded-xl bg-black/30 p-3">
+            <strong className="text-green-300">Ficam ({preview.keep.length}):</strong>{" "}
+            <span className="font-semibold">{names(preview.keep) || "—"}</span>
+          </p>
+          <p className="rounded-xl bg-black/30 p-3">
+            <strong className="text-red-300">Apagar — contas de teste ({preview.test.length}):</strong>{" "}
+            <span className="font-semibold break-words">{names(preview.test) || "nenhuma"}</span>
+          </p>
+          <p className="rounded-xl bg-black/30 p-3">
+            <strong className="text-[#f5c542]">Duvidosas — NÃO apagam ({preview.doubtful.length}):</strong>{" "}
+            <span className="font-semibold break-words">{names(preview.doubtful) || "nenhuma"}</span>
+          </p>
+          {preview.test.length > 0 && !confirming && (
+            <button type="button" className="gg-btn-ghost w-full px-4 py-2.5 text-sm text-red-300"
+              onClick={() => setConfirming(true)}>
+              Apagar as {preview.test.length} contas de teste…
+            </button>
+          )}
+          {preview.test.length > 0 && confirming && (
+            <div className="flex gap-2">
+              <button type="button" className="gg-btn-ghost flex-1 px-4 py-2.5 text-sm"
+                disabled={run.isPending} onClick={() => setConfirming(false)}>
+                Cancelar
+              </button>
+              <button type="button" className="gg-btn-primary flex-1 px-4 py-2.5 text-sm"
+                disabled={run.isPending} onClick={() => run.mutate()}>
+                {run.isPending ? "Apagando…" : `Confirmar: apagar ${preview.test.length}`}
+              </button>
+            </div>
+          )}
+          {preview.test.length === 0 && (
+            <p className="text-sm font-bold text-green-300">Nenhuma conta de teste para apagar. 🎉</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CargosTab({ toast, callerId, profiles }: { toast: (m: string) => void; callerId: number; profiles: AdminProfile[] }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -3587,6 +3774,8 @@ function CargosTab({ toast, callerId, profiles }: { toast: (m: string) => void; 
           )}
         </ul>
       </div>
+
+      <TestCleanupPanel toast={toast} callerId={callerId} />
     </div>
   );
 }
@@ -3601,7 +3790,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "cargos" | "itens" | "recarga" | "passe" | "liga" | "natal" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "cargos" | "itens" | "recarga" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -3649,7 +3838,7 @@ export function AdminScreen({
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
-    natal: { title: "Evento de Natal GG", desc: "Ligar/desligar o evento, datas, presente diário e as 4 missões de Natal." },
+    evento: { title: "Central de Eventos", desc: "Trocar o evento ativo, criar eventos novos (Ano Novo, Carnaval, Páscoa) e editar nome, datas, presente diário e missões." },
     economia: { title: "Economia do jogo", desc: "Moedas iniciais, recompensa diária, prêmio de vitória e gemas por nível." },
     torneios: { title: "Torneios", desc: "Crie torneios de evento, edite a premiação e libere as inscrições." },
     roleta: { title: "Roleta de Prêmios", desc: "Prêmios da roleta, chances de cada um e anúncios premiados." },
@@ -3828,7 +4017,7 @@ export function AdminScreen({
         {isOwner && tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
         {isOwner && tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
-        {isOwner && tabBtn("natal", "Natal", <TreePine size={16} aria-hidden />)}
+        {isOwner && tabBtn("evento", "Evento", <Gift size={16} aria-hidden />)}
         {isOwner && tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
         {tabBtn("torneios", "Torneios", <Trophy size={16} aria-hidden />)}
         {isOwner && tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
@@ -3906,7 +4095,7 @@ export function AdminScreen({
       {isOwner && tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
-      {isOwner && tab === "natal" && <ChristmasEditor toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "evento" && <EventCenterEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
       {tab === "torneios" && <TournamentsTab toast={toast} callerId={currentProfileId} isOwner={isOwner} />}
       {isOwner && tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}

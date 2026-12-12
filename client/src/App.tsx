@@ -2,7 +2,7 @@
 // ranking, tournaments, missions and achievements. Game data (profile, coins,
 // inventory, missions) lives on the server via typed actions.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 ArrowLeft,
@@ -121,19 +121,24 @@ import {
 } from "./game/liveClock";
 import mesaHero from "./assets/mesa-preta-premium.webp";
 import logoImg from "./assets/logo-gg-bilhar.webp";
-import { AdminScreen } from "./Admin";
-import {
+// v2.79 (velocidade): o Painel Admin só carrega quando o dono abre —
+// fora do bundle inicial que todo jogador baixa na abertura.
+const AdminScreen = lazy(() => import("./Admin").then((m) => ({ default: m.AdminScreen })));
+import type {
   PoolGame,
-  type AbilityState,
-  type Difficulty,
-  type GameMode,
-  type HudState,
-  type LiveEngineState,
-  type LiveShotParams,
-  type LiveShotSettled,
-  type MatchConfig,
+  AbilityState,
+  Difficulty,
+  GameMode,
+  HudState,
+  LiveEngineState,
+  LiveShotParams,
+  LiveShotSettled,
+  MatchConfig,
 } from "./game/engine";
-import { BallSetDots, ItemPreview, ItemPreviewLazy } from "./game/ItemPreview";
+import { BallSetDots } from "./game/BallSetDots";
+// v2.79: preview 3D da loja em chunk separado (Three.js fora da abertura)
+const ItemPreview = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreview })));
+const ItemPreviewLazy = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreviewLazy })));
 import { PlayerName, badgeRoleOfProfile, type BadgeRole } from "./game/PlayerName";
 // Versão 2.64: idioma PT/EN de toda a interface do jogador (o Admin
 // fica em português). `tr()` traduz strings fixas; `getLocale()` dá o
@@ -838,10 +843,14 @@ function PowerBar({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  const rectRef = useRef<DOMRect | null>(null);
   const set = (clientY: number) => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    // v2.79: mede uma vez por arrasto — getBoundingClientRect a cada
+    // pointermove força layout no meio do gesto e atrasa a barra
+    const r = rectRef.current ?? el.getBoundingClientRect();
+    rectRef.current = r;
     // reversed pull (Versão 2.19): the TOP of the bar is zero and the
     // power grows as the finger pulls DOWN toward the bottom
     const v = (clientY - r.top) / r.height;
@@ -850,6 +859,7 @@ function PowerBar({
   const release = () => {
     if (!draggingRef.current) return;
     draggingRef.current = false;
+    rectRef.current = null;
     if (!disabled) onShoot();
   };
   return (
@@ -951,10 +961,12 @@ function PowerBar({
 
 function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y: number }; onChange: (s: { x: number; y: number }) => void; disabled: boolean; size?: number }) {
   const ref = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const set = (clientX: number, clientY: number) => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    const r = rectRef.current ?? el.getBoundingClientRect();
+    rectRef.current = r;
     let dx = (clientX - (r.left + r.width / 2)) / (r.width / 2);
     let dy = (clientY - (r.top + r.height / 2)) / (r.height / 2);
     const len = Math.hypot(dx, dy);
@@ -981,6 +993,7 @@ function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y
         }}
         onPointerDown={(e) => {
           if (disabled) return;
+          rectRef.current = null;
           e.currentTarget.setPointerCapture(e.pointerId);
           set(e.clientX, e.clientY);
         }}
@@ -988,6 +1001,8 @@ function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y
           if (disabled || e.buttons !== 1) return;
           set(e.clientX, e.clientY);
         }}
+        onPointerUp={() => { rectRef.current = null; }}
+        onPointerCancel={() => { rectRef.current = null; }}
         className="relative touch-none rounded-full"
         style={{
           width: size,
@@ -1128,7 +1143,18 @@ function GameScreen({
     if (!cfg.cueAbility) return;
     const iv = setInterval(() => {
       const s = engineRef.current?.getAbilityState();
-      if (s) setAbilityUi(s);
+      if (!s) return;
+      // v2.79: só re-renderiza se algo visível mudou (antes eram
+      // 4 re-renders/s da tela inteira da partida à toa)
+      setAbilityUi((prev) =>
+        prev &&
+        prev.usesLeft === s.usesLeft &&
+        prev.armed === s.armed &&
+        Math.ceil(prev.activeLeft) === Math.ceil(s.activeLeft) &&
+        Math.ceil(prev.cooldownLeft) === Math.ceil(s.cooldownLeft)
+          ? prev
+          : s,
+      );
     }, 250);
     return () => clearInterval(iv);
   }, [cfg.cueAbility, gameKey]);
@@ -1594,9 +1620,16 @@ function GameScreen({
     setFinalWinner(null);
     setHud(null);
     setEngineReady(false);
-    let eng: PoolGame;
-    try {
-      eng = new PoolGame(
+    let eng: PoolGame | null = null;
+    let ro: ResizeObserver | null = null;
+    let cancelled = false;
+    // v2.79 (velocidade): o motor 3D (Three.js) é um chunk separado,
+    // pré-carregado em segundo plano no lobby — a abertura do jogo
+    // não espera por ele e a partida abre com ele já no aparelho.
+    void import("./game/engine").then(({ PoolGame: PoolGameCtor }) => {
+      if (cancelled) return;
+      try {
+        eng = new PoolGameCtor(
         canvas,
         cfg,
         (h) => setHud(h),
@@ -1607,32 +1640,33 @@ function GameScreen({
         () => liveRemoteRef.current?.(),
         (shot) => liveShotStartedRef.current?.(shot),
       );
-    } catch (err) {
-      // the constructor rethrows scene-build failures; without this catch the
-      // exception escaped the effect and blanked the whole app
-      setEngineError(err instanceof Error ? err.message : String(err));
-      return;
-    }
-    let muted = false;
-    try {
-      muted = localStorage.getItem("gg-muted") === "1";
-    } catch {
-      /* storage blocked (private mode): play with sound */
-    }
-    eng.setMuted(muted);
-    try {
-      eng.setMusicOn(localStorage.getItem("gg-music") === "1");
-      eng.setVibrationOn(localStorage.getItem("gg-vibration") !== "0");
-    } catch {
-      /* storage blocked: defaults (music off, vibration on) */
-    }
-    engineRef.current = eng;
-    const ro = new ResizeObserver(() => eng.resize());
-    ro.observe(wrap);
+        let muted = false;
+        try {
+          muted = localStorage.getItem("gg-muted") === "1";
+        } catch {
+          /* storage blocked (private mode): play with sound */
+        }
+        eng.setMuted(muted);
+        try {
+          eng.setMusicOn(localStorage.getItem("gg-music") === "1");
+          eng.setVibrationOn(localStorage.getItem("gg-vibration") !== "0");
+        } catch {
+          /* storage blocked: defaults (music off, vibration on) */
+        }
+        engineRef.current = eng;
+        ro = new ResizeObserver(() => eng?.resize());
+        ro.observe(wrap);
+      } catch (err) {
+        if (!cancelled) setEngineError(err instanceof Error ? err.message : String(err));
+      }
+    }).catch((err) => {
+      if (!cancelled) setEngineError(err instanceof Error ? err.message : String(err));
+    });
     return () => {
-      ro.disconnect();
-      eng.dispose();
-      engineRef.current = null;
+      cancelled = true;
+      ro?.disconnect();
+      eng?.dispose();
+      if (engineRef.current === eng) engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
@@ -1878,10 +1912,10 @@ function GameScreen({
       const aim = eng.getAimState();
       const last = liveAimLastSentRef.current;
       const changed =
-        Math.abs(aim.angle - last.angle) > 0.01 ||
+        Math.abs(aim.angle - last.angle) > 0.006 ||
         Math.abs(aim.power - last.power) > 0.01 ||
-        Math.abs(aim.cueX - last.cueX) > 0.005 ||
-        Math.abs(aim.cueZ - last.cueZ) > 0.005;
+        Math.abs(aim.cueX - last.cueX) > 0.004 ||
+        Math.abs(aim.cueZ - last.cueZ) > 0.004;
       if (!changed) return;
       liveAimLastSentRef.current = aim;
       void api
@@ -1894,7 +1928,7 @@ function GameScreen({
           cueZ: aim.cueZ,
         })
         .catch(() => undefined);
-    }, 250);
+    }, 180);
     return () => clearInterval(iv);
   }, [isLive, myTurn, hud?.aiming, hud?.gameOver, paused, gameKey]);
 
@@ -3363,6 +3397,16 @@ function Lobby({
   // ativo no servidor; fora da janela a home volta ao normal sozinha.
   const christmas = state.christmas;
   const christmasCountdown = useEventCountdown(christmas.endsAt, christmas.serverNow);
+  // v2.79: pré-carrega o motor 3D em segundo plano enquanto o jogador
+  // está no lobby — entrar na partida não espera download nenhum.
+  useEffect(() => {
+    const idle = window.setTimeout(() => { void import("./game/engine"); }, 600);
+    return () => window.clearTimeout(idle);
+  }, []);
+  // v2.79 central de eventos: neve/luzes são do tema Natal; outro
+  // evento ativo usa o visual GG padrão (roxo/dourado), nome do dono.
+  const eventIsNatal = christmas.theme === "natal";
+  const eventName = getLang() === "en" ? christmas.nameEn : christmas.name;
 
   // Big rendered ball used by the play cards: glossy sphere, white number
   // disc, soft floor shadow — the same ball language as the match plates.
@@ -3421,7 +3465,7 @@ function Lobby({
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10" style={{ overflowX: "clip" }}>
-      {christmas.active && <Snowfall />}
+      {christmas.active && eventIsNatal && <Snowfall />}
       {/* header: player identity on one row, the wallet on its own full
           row below — the old single row (avatar + name + two chips + two
           round buttons) was wider than a phone screen and pushed the
@@ -3431,7 +3475,7 @@ function Lobby({
             screen (Versão 2.15): the owner's artwork — golden GG with
             crown, crossed cues and the 8 ball */}
         <div className="mb-3 flex flex-col items-center pt-3">
-          {christmas.active && <GarlandLights />}
+          {christmas.active && eventIsNatal && <GarlandLights />}
           <Logo inline />
         </div>
         <div className="flex items-center gap-3">
@@ -3564,20 +3608,22 @@ function Lobby({
           type="button"
           className="relative mt-3 block w-full overflow-hidden rounded-2xl text-left"
           style={{
-            background: "linear-gradient(96deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.9) 42%, rgba(20,83,45,0.92) 100%)",
+            background: eventIsNatal
+              ? "linear-gradient(96deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.9) 42%, rgba(20,83,45,0.92) 100%)"
+              : "linear-gradient(96deg, rgba(46,16,101,0.97) 0%, rgba(109,40,217,0.9) 48%, rgba(30,58,138,0.94) 100%)",
             border: "1px solid rgba(245,197,66,0.55)",
             boxShadow: "0 10px 28px rgba(0,0,0,0.5), 0 0 22px rgba(220,38,38,0.28)",
           }}
           onClick={() => go("natal")}
-          aria-label={tr("Abrir o Evento de Natal GG")}
+          aria-label={eventName}
         >
           <span className="relative flex items-center gap-3 px-4 py-3.5">
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full" style={{ background: "rgba(245,197,66,0.16)", border: "1px solid rgba(245,197,66,0.6)" }}>
-              <TreePine size={26} className="text-[#4ade80]" aria-hidden />
+              {eventIsNatal ? <TreePine size={26} className="text-[#4ade80]" aria-hidden /> : <Gift size={26} className="text-[#f5c542]" aria-hidden />}
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[17px] leading-tight font-black tracking-wide text-white" style={{ textShadow: "0 2px 8px rgba(0,0,0,0.7)" }}>
-                {tr("Evento de Natal GG")}
+                {eventName}
               </span>
               <span className="mt-0.5 block text-xs font-bold text-[#fde68a]">
                 {tr("Presente todo dia + missões e itens exclusivos")}
@@ -3915,7 +3961,7 @@ function Lobby({
               atrás dos botões) e tudo cabe sem rolar em 360px. Com o
               evento de Natal ativo, uma fileira de luzinhas no topo. */}
           <div className="overflow-hidden rounded-2xl border border-[rgba(168,85,247,0.4)] bg-[linear-gradient(160deg,rgba(88,28,175,0.30),rgba(13,6,32,0.92)_58%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
-            {christmas.active && (
+            {christmas.active && eventIsNatal && (
               <div className="flex items-center justify-between px-4 pt-2" aria-hidden>
                 {["#ef4444", "#f5c542", "#22c55e", "#38bdf8", "#ef4444", "#f5c542", "#22c55e", "#38bdf8", "#ef4444"].map((c, i) => (
                   <span
@@ -4043,7 +4089,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.78</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.79</p>
         </Modal>
       )}
     </div>
@@ -5219,7 +5265,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   // Evento de Natal (Versão 2.72): fora da janela do evento os itens
   // temáticos saem da loja — quem já comprou/ganhou continua vendo
   // (e equipando) no inventário.
-  const christmasActive = state.christmas.active;
+  const christmasActive = state.christmas.active && state.christmas.theme === "natal";
   const visibleItem = (i: ShopItem) => !i.christmas || christmasActive || owned.has(i.id);
   const tabItems = getShopItems()
     .filter((i) => visibleItem(i) && i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
@@ -8698,6 +8744,10 @@ const CHRISTMAS_MISSION_TEXT: Record<string, { title: string; desc: string }> = 
   "natal-encaixapar": { title: "Chuva de bolas", desc: "Encaçape bolas durante o evento" },
   "natal-online": { title: "Espírito competitivo", desc: "Vença partidas online durante o evento" },
   "natal-vencer": { title: "Campeão do Natal", desc: "Vença partidas durante o evento" },
+  "evento-jogar": { title: "Aquecendo a mesa", desc: "Jogue partidas durante o evento" },
+  "evento-encaixapar": { title: "Chuva de bolas", desc: "Encaçape bolas durante o evento" },
+  "evento-online": { title: "Espírito competitivo", desc: "Vença partidas online durante o evento" },
+  "evento-vencer": { title: "Campeão do evento", desc: "Vença partidas durante o evento" },
 };
 
 function ChristmasScreen({
@@ -8715,6 +8765,8 @@ function ChristmasScreen({
   const queryClient = useQueryClient();
   const christmas = state.christmas;
   const countdown = useEventCountdown(christmas.endsAt, christmas.serverNow);
+  const isNatal = christmas.theme === "natal";
+  const eventName = getLang() === "en" ? christmas.nameEn : christmas.name;
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
 
   const gift = useMutation({
@@ -8722,8 +8774,8 @@ function ChristmasScreen({
     onSuccess: (r) => {
       toast(
         r.rewardGems > 0
-          ? tr("Presente de Natal: +{c} moedas e +{g} diamantes!", { c: fmt(r.rewardCoins), g: fmt(r.rewardGems) })
-          : tr("Presente de Natal: +{c} moedas!", { c: fmt(r.rewardCoins) }),
+          ? tr(isNatal ? "Presente de Natal: +{c} moedas e +{g} diamantes!" : "Presente do evento: +{c} moedas e +{g} diamantes!", { c: fmt(r.rewardCoins), g: fmt(r.rewardGems) })
+          : tr(isNatal ? "Presente de Natal: +{c} moedas!" : "Presente do evento: +{c} moedas!", { c: fmt(r.rewardCoins) }),
       );
       invalidate();
     },
@@ -8736,7 +8788,7 @@ function ChristmasScreen({
       if (r.rewardCoins > 0) parts.push(`+${fmt(r.rewardCoins)} ${tr("moedas")}`);
       if (r.rewardGems > 0) parts.push(`+${fmt(r.rewardGems)} ${tr("diamantes")}`);
       if (r.itemId) parts.push(itemName(itemById(r.itemId)));
-      toast(tr("Missão de Natal concluída: {prize}!", { prize: parts.join(" · ") }));
+      toast(tr(isNatal ? "Missão de Natal concluída: {prize}!" : "Missão do evento concluída: {prize}!", { prize: parts.join(" · ") }));
       invalidate();
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
@@ -8746,35 +8798,41 @@ function ChristmasScreen({
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10" style={{ overflowX: "clip" }}>
-      {christmas.active && <Snowfall />}
-      <ScreenHeader title={tr("Evento de Natal GG")} onBack={back} />
+      {christmas.active && isNatal && <Snowfall />}
+      <ScreenHeader title={eventName} onBack={back} />
 
       {/* topo do evento: árvore, contagem e o presente do dia */}
       <div
         className="relative mt-4 overflow-hidden rounded-2xl p-4 text-center"
         style={{
-          background: "linear-gradient(160deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.85) 45%, rgba(20,83,45,0.92) 100%)",
+          background: isNatal
+            ? "linear-gradient(160deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.85) 45%, rgba(20,83,45,0.92) 100%)"
+            : "linear-gradient(160deg, rgba(46,16,101,0.97) 0%, rgba(109,40,217,0.88) 48%, rgba(30,58,138,0.94) 100%)",
           border: "1px solid rgba(245,197,66,0.55)",
           boxShadow: "0 12px 30px rgba(0,0,0,0.5)",
         }}
       >
-        <div className="flex justify-center">
-          <GarlandLights />
-        </div>
-        <TreePine size={52} className="mx-auto mt-1 text-[#4ade80]" aria-hidden />
+        {isNatal && (
+          <div className="flex justify-center">
+            <GarlandLights />
+          </div>
+        )}
+        {isNatal
+          ? <TreePine size={52} className="mx-auto mt-1 text-[#4ade80]" aria-hidden />
+          : <Gift size={52} className="mx-auto mt-1 text-[#f5c542]" aria-hidden />}
         <p className="mt-1 text-xl font-black tracking-wide text-white" style={{ textShadow: "0 2px 8px rgba(0,0,0,0.7)" }}>
-          {tr("Evento de Natal GG")}
+          {eventName}
         </p>
         <p className="mt-0.5 text-xs font-bold text-[#fde68a]">
           {christmas.active
             ? tr("Acaba em {t} — presente todo dia, missões e itens exclusivos", { t: countdown })
-            : tr("O evento acabou. Obrigado por jogar — até o próximo Natal!")}
+             : tr(isNatal ? "O evento acabou. Obrigado por jogar — até o próximo Natal!" : "O evento acabou. Obrigado por jogar — até o próximo!")}
         </p>
 
         {christmas.active && (
           <div className="mx-auto mt-4 max-w-sm rounded-2xl p-4" style={{ background: "rgba(7,3,13,0.55)", border: "1px solid rgba(245,197,66,0.45)" }}>
             <Gift size={34} className="mx-auto text-[#f5c542]" aria-hidden />
-            <p className="mt-1 text-sm font-black text-white">{tr("Presente de Natal de hoje")}</p>
+            <p className="mt-1 text-sm font-black text-white">{tr(isNatal ? "Presente de Natal de hoje" : "Presente de hoje")}</p>
             <p className="mt-0.5 flex items-center justify-center gap-2 text-sm font-black text-[var(--gold)] tabular-nums">
               <span className="flex items-center gap-1"><Coins size={15} aria-hidden /> +{fmt(christmas.giftCoins)}</span>
               {christmas.giftGems > 0 && (
@@ -8801,7 +8859,7 @@ function ChristmasScreen({
 
       {/* missões do evento */}
       <h2 className="mt-5 flex items-center gap-2 text-base font-black">
-        <Target size={18} className="text-[#f5c542]" aria-hidden /> {tr("Missões de Natal")}
+        <Target size={18} className="text-[#f5c542]" aria-hidden /> {tr(isNatal ? "Missões de Natal" : "Missões do evento")}
       </h2>
       <div className="mt-2 flex flex-col gap-2.5">
         {christmas.missions.map((m) => {
@@ -8832,7 +8890,7 @@ function ChristmasScreen({
               <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={pct} aria-label={tr(text.title)}>
                 <div
                   className="h-full rounded-full"
-                  style={{ width: `${pct}%`, background: "linear-gradient(90deg,#b91c1c,#f5c542,#16a34a)" }}
+                  style={{ width: `${pct}%`, background: isNatal ? "linear-gradient(90deg,#b91c1c,#f5c542,#16a34a)" : "linear-gradient(90deg,#7c3aed,#f5c542,#38bdf8)" }}
                 />
               </div>
               {m.claimed ? (
@@ -8854,7 +8912,8 @@ function ChristmasScreen({
         })}
       </div>
 
-      {/* vitrine dos itens de Natal */}
+      {/* vitrine dos itens de Natal (só no tema Natal) */}
+      {isNatal && (<>
       <h2 className="mt-5 flex items-center gap-2 text-base font-black">
         <Snowflake size={18} className="text-sky-200" aria-hidden /> {tr("Itens de Natal na loja")}
       </h2>
@@ -8906,6 +8965,7 @@ function ChristmasScreen({
       <p className="mt-3 text-center text-xs font-semibold text-[var(--dim)]">
         {tr("Os itens de Natal ficam à venda só durante o evento. Quem comprar ou ganhar continua usando depois.")}
       </p>
+      </>)}
     </div>
   );
 }
@@ -10133,7 +10193,9 @@ function AppShell() {
         <TournamentsScreen state={state} back={() => setScreen("lobby")} startMatch={setLaunch} toast={toast} />
       )}
       {screen === "admin" && (
-        <AdminScreen back={() => setScreen("lobby")} toast={toast} currentProfileId={state.profile.id} />
+        <Suspense fallback={<p className="p-6 text-center font-black">{tr("Carregando painel…")}</p>}>
+          <AdminScreen back={() => setScreen("lobby")} toast={toast} currentProfileId={state.profile.id} />
+        </Suspense>
       )}
       <BottomNav screen={screen} go={setScreen} missionsBadge={pendingMissions} />
       <Toast msg={toastMsg} />
@@ -10146,7 +10208,9 @@ function AppShell() {
 export function App() {
   return (
     <LangProvider>
-      <AppShell />
+      <Suspense fallback={<p className="p-6 text-center font-black">GG Bilhar…</p>}>
+        <AppShell />
+      </Suspense>
     </LangProvider>
   );
 }

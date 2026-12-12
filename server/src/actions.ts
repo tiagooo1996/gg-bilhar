@@ -43,6 +43,7 @@ import {
   resolveLiveShot,
   validateLiveShot,
   wagerStakeForLevel,
+  type LiveAim,
   type LiveMode,
   type LiveSeat,
   type LiveState,
@@ -1815,6 +1816,88 @@ async function getChristmasConfig(ctx: Ctx): Promise<ChristmasConfig> {
   return DEFAULT_CHRISTMAS_CONFIG;
 }
 
+// ------------------------------------------------- central de eventos --
+// v2.79: a aba "Natal" do Admin virou "Evento" — central de eventos do
+// dono. Vários eventos guardados como JSON em game_settings
+// ("eventsConfig", sem migration), um deles ATIVO. O Natal atual é o
+// evento "natal-2026" semeado da config antiga (christmasConfig) com
+// o MESMO periodKey e os MESMOS marcadores de resgate — progresso e
+// presentes já resgatados não se perdem nem duplicam. Tema "natal"
+// tem neve/luzes e itens de Natal na loja; tema "padrao" usa o visual
+// GG normal. Só o dono mexe (requireAdmin nas ações admin*Event*).
+const gameEventSchema = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/),
+  name: z.string().trim().min(2).max(60),
+  nameEn: z.string().trim().min(2).max(60),
+  theme: z.enum(["natal", "padrao"]),
+  enabled: z.boolean(),
+  startsAt: z.number().int().min(0),
+  endsAt: z.number().int().min(0),
+  giftCoins: z.number().int().min(0).max(1000000),
+  giftGems: z.number().int().min(0).max(10000),
+  giftGemDays: z.array(z.number().int().min(1).max(31)).max(31),
+  missions: z.array(christmasMissionSchema).length(4),
+});
+type GameEvent = z.infer<typeof gameEventSchema>;
+const eventsDocSchema = z.object({
+  activeEventId: z.string().min(1).max(60),
+  events: z.array(gameEventSchema).min(1).max(24),
+});
+type EventsDoc = z.infer<typeof eventsDocSchema>;
+
+const NATAL_EVENT_ID = "natal-2026";
+function natalEventFrom(config: ChristmasConfig): GameEvent {
+  return {
+    id: NATAL_EVENT_ID,
+    name: "Evento de Natal GG",
+    nameEn: "GG Christmas Event",
+    theme: "natal",
+    ...config,
+  };
+}
+async function getEventsDoc(ctx: Ctx): Promise<EventsDoc> {
+  const raw = await getTextSetting(ctx, "eventsConfig");
+  if (raw) {
+    try {
+      const parsed = eventsDocSchema.safeParse(JSON.parse(raw));
+      if (parsed.success) return parsed.data;
+    } catch {
+      // documento corrompido cai para a semente do Natal abaixo
+    }
+  }
+  // primeira leitura: o Natal vira o evento ativo, intacto
+  return { activeEventId: NATAL_EVENT_ID, events: [natalEventFrom(await getChristmasConfig(ctx))] };
+}
+async function saveEventsDoc(ctx: Ctx, doc: EventsDoc): Promise<EventsDoc> {
+  await setTextSetting(ctx, "eventsConfig", JSON.stringify(doc));
+  // mantém a config antiga do Natal em sincronia (compatibilidade)
+  const natal = doc.events.find((e) => e.id === NATAL_EVENT_ID);
+  if (natal) {
+    const { id: _id, name: _name, nameEn: _nameEn, theme: _theme, ...config } = natal;
+    await setTextSetting(ctx, "christmasConfig", JSON.stringify(config));
+  }
+  return doc;
+}
+function activeEventOf(doc: EventsDoc): GameEvent {
+  return doc.events.find((e) => e.id === doc.activeEventId) ?? doc.events[0]!;
+}
+async function getActiveEvent(ctx: Ctx): Promise<GameEvent> {
+  return activeEventOf(await getEventsDoc(ctx));
+}
+function eventActiveAt(event: GameEvent, nowMs: number): boolean {
+  return event.enabled && nowMs >= event.startsAt && nowMs < event.endsAt;
+}
+const GENERIC_EVENT_MISSION_IDS = ["evento-jogar", "evento-encaixapar", "evento-online", "evento-vencer"] as const;
+function eventMissionIds(event: GameEvent): readonly string[] {
+  return event.id === NATAL_EVENT_ID ? CHRISTMAS_MISSION_IDS : GENERIC_EVENT_MISSION_IDS;
+}
+function eventGiftMarker(event: GameEvent, day: string): string {
+  return event.id === NATAL_EVENT_ID ? `natal-presente:${day}` : `evento-presente:${event.id}:${day}`;
+}
+function eventMissionMarker(event: GameEvent, missionId: string): string {
+  return event.id === NATAL_EVENT_ID ? `natal-missao:${missionId}` : `evento-missao:${event.id}:${missionId}`;
+}
+
 export function christmasActiveAt(config: ChristmasConfig, nowMs: number): boolean {
   return config.enabled && nowMs >= config.startsAt && nowMs < config.endsAt;
 }
@@ -1862,6 +1945,7 @@ async function bumpChristmasMission(
   missionId: string,
   by: number,
   target: number,
+  periodKey: string = CHRISTMAS_PERIOD,
 ) {
   if (by <= 0) return;
   const db = ctx.db<typeof schema>();
@@ -1872,7 +1956,7 @@ async function bumpChristmasMission(
       and(
         eq(schema.missionProgress.profileId, profileId),
         eq(schema.missionProgress.missionId, missionId),
-        eq(schema.missionProgress.periodKey, CHRISTMAS_PERIOD),
+        eq(schema.missionProgress.periodKey, periodKey),
       ),
     )
     .limit(1);
@@ -1886,7 +1970,7 @@ async function bumpChristmasMission(
     await db.insert(schema.missionProgress).values({
       profileId,
       missionId,
-      periodKey: CHRISTMAS_PERIOD,
+      periodKey,
       progress: Math.min(target, by),
       claimed: 0,
     });
@@ -1900,33 +1984,36 @@ async function applyChristmasMatch(
   profileId: number,
   input: { won: boolean; ballsPotted: number; origin: string },
 ) {
-  const config = await getChristmasConfig(ctx);
-  if (!christmasActiveAt(config, Date.now())) return;
-  const [jogar, encaixapar, online, vencer] = config.missions;
-  await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[0], 1, jogar!.target);
-  await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[1], input.ballsPotted, encaixapar!.target);
+  const event = await getActiveEvent(ctx);
+  if (!eventActiveAt(event, Date.now())) return;
+  const ids = eventMissionIds(event);
+  const [jogar, encaixapar, online, vencer] = event.missions;
+  await bumpChristmasMission(ctx, profileId, ids[0]!, 1, jogar!.target, event.id);
+  await bumpChristmasMission(ctx, profileId, ids[1]!, input.ballsPotted, encaixapar!.target, event.id);
   if (input.won && input.origin === "online") {
-    await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[2], 1, online!.target);
+    await bumpChristmasMission(ctx, profileId, ids[2]!, 1, online!.target, event.id);
   }
   if (input.won) {
-    await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[3], 1, vencer!.target);
+    await bumpChristmasMission(ctx, profileId, ids[3]!, 1, vencer!.target, event.id);
   }
 }
 
 /** Visão do evento para o getState (banner da home + tela do evento). */
 async function christmasView(ctx: Ctx, profileId: number) {
-  const config = await getChristmasConfig(ctx);
+  const event = await getActiveEvent(ctx);
+  const config = event;
   const now = Date.now();
-  const active = christmasActiveAt(config, now);
+  const active = eventActiveAt(event, now);
   const { key: todayLocal } = christmasLocalDay(now);
   const gift = christmasGiftReward(config, now);
   const giftClaimed = active
-    ? await christmasClaimed(ctx, profileId, `natal-presente:${todayLocal}`)
+    ? await christmasClaimed(ctx, profileId, eventGiftMarker(event, todayLocal))
     : false;
   const db = ctx.db<typeof schema>();
   const missions = [];
-  for (let i = 0; i < CHRISTMAS_MISSION_IDS.length; i++) {
-    const missionId = CHRISTMAS_MISSION_IDS[i]!;
+  const missionIds = eventMissionIds(event);
+  for (let i = 0; i < missionIds.length; i++) {
+    const missionId = missionIds[i]!;
     const def = config.missions[i]!;
     const rows = await db
       .select()
@@ -1935,7 +2022,7 @@ async function christmasView(ctx: Ctx, profileId: number) {
         and(
           eq(schema.missionProgress.profileId, profileId),
           eq(schema.missionProgress.missionId, missionId),
-          eq(schema.missionProgress.periodKey, CHRISTMAS_PERIOD),
+          eq(schema.missionProgress.periodKey, event.id),
         ),
       )
       .limit(1);
@@ -1946,10 +2033,14 @@ async function christmasView(ctx: Ctx, profileId: number) {
       rewardCoins: def.rewardCoins,
       rewardGems: def.rewardGems,
       itemId: def.itemId ?? null,
-      claimed: await christmasClaimed(ctx, profileId, `natal-missao:${missionId}`),
+      claimed: await christmasClaimed(ctx, profileId, eventMissionMarker(event, missionId)),
     });
   }
   return {
+    id: event.id,
+    name: event.name,
+    nameEn: event.nameEn,
+    theme: event.theme,
     active,
     startsAt: config.startsAt,
     endsAt: config.endsAt,
@@ -2884,12 +2975,14 @@ async function createSession(ctx: Ctx, profileId: number): Promise<string> {
   return token;
 }
 
-async function verifySession(
+type SessionRow = typeof schema.sessions.$inferSelect;
+
+async function verifySessionRow(
   ctx: Ctx,
   profileId: number,
   token: string | undefined,
-): Promise<boolean> {
-  if (!token) return false;
+): Promise<SessionRow | null> {
+  if (!token) return null;
   const db = ctx.db<typeof schema>();
   // A validade é conferida em JS, não no SQL: o carimbo expires_at é
   // timestamp_ms no SQLite e bigint no Postgres, e a comparação por
@@ -2905,9 +2998,17 @@ async function verifySession(
     )
     .limit(1);
   const row = rows[0];
-  if (!row) return false;
-  if (row.expiresAt.getTime() <= Date.now()) return false;
-  return true;
+  if (!row) return null;
+  if (row.expiresAt.getTime() <= Date.now()) return null;
+  return row;
+}
+
+async function verifySession(
+  ctx: Ctx,
+  profileId: number,
+  token: string | undefined,
+): Promise<boolean> {
+  return (await verifySessionRow(ctx, profileId, token)) !== null;
 }
 
 /**
@@ -2920,21 +3021,14 @@ async function renewSessionIfNeeded(
   ctx: Ctx,
   profileId: number,
   token: string | undefined,
+  knownRow?: SessionRow | null,
 ): Promise<void> {
   if (!token) return;
   try {
     const db = ctx.db<typeof schema>();
-    const rows = await db
-      .select()
-      .from(schema.sessions)
-      .where(
-        and(
-          eq(schema.sessions.profileId, profileId),
-          eq(schema.sessions.tokenHash, hashSessionToken(token)),
-        ),
-      )
-      .limit(1);
-    const row = rows[0];
+    // v2.79 (lag): quem já leu a sessão (requireSession) passa a linha
+    // aqui — sem isto cada ação fazia a MESMA consulta duas vezes.
+    const row = knownRow ?? (await verifySessionRow(ctx, profileId, token));
     if (!row) return;
     const now = Date.now();
     if (row.expiresAt.getTime() <= now) return; // morta não ressuscita
@@ -3012,17 +3106,21 @@ async function requireSession(
   ctx: Ctx,
   profileId: number,
   token: string | undefined,
-): Promise<void> {
+): Promise<ProfileRow> {
   const row = await loadProfileRaw(ctx, profileId);
   if (!row.passwordHash) {
     throw new Error(
       "Esta conta ainda não tem senha. Defina uma senha no aplicativo para continuar jogando.",
     );
   }
-  if (!(await verifySession(ctx, profileId, token))) {
+  const session = await verifySessionRow(ctx, profileId, token);
+  if (!session) {
     throw new Error("Sessão expirada. Entre de novo para continuar.");
   }
-  await renewSessionIfNeeded(ctx, profileId, token);
+  await renewSessionIfNeeded(ctx, profileId, token, session);
+  // v2.79: devolve o perfil já lido para o chamador não reler o
+  // mesmo perfil de novo (o caminho quente da partida fazia isso).
+  return row;
 }
 
 // M2 — tentativas de PIN do Admin: 5 erros = bloqueio de 15 minutos
@@ -3578,6 +3676,10 @@ const stateResponse = z.object({
   /** Evento de Natal GG (Versão 2.72): janela do evento, presente
    * de hoje e as 4 missões com progresso/recompensa/resgate. */
   christmas: z.object({
+    id: z.string(),
+    name: z.string(),
+    nameEn: z.string(),
+    theme: z.enum(["natal", "padrao"]),
     active: z.boolean(),
     startsAt: z.number(),
     endsAt: z.number(),
@@ -4489,7 +4591,82 @@ async function saveLiveSession(
       ),
     )
     .returning();
+  if (updated[0]) notifyLiveSession(ctx, row.id);
   return updated[0] ?? null;
+}
+
+// ------------------------------------------------ lag online (v2.79) --
+// Medição: a mira do adversário chegava ~4x/s e CADA envio escrevia o
+// estado inteiro da sessão no Postgres e devolvia a sessão completa
+// (que o cliente descartava); o long-poll do outro lado consultava o
+// banco a cada 120 ms esperando mudança; e cada retorno do poll
+// escrevia heartbeat + relia perfil/cargo/taco do adversário. Num
+// Render free (Oregon) + Supabase, isso enfileirava e virava o lag
+// que o dono sentia. Correções, sem mudar regra nenhuma:
+// - a MIRA vive em memória do processo (presença efêmera: se o
+//   servidor reiniciar, a próxima mira chega em ~200 ms) — sem
+//   escrita no banco e com resposta mínima { ok: true };
+// - o long-poll acorda por EVENTO em memória quando algo muda
+//   (mira, tacada, versão), com conferência no banco só a cada 1 s
+//   como rede de segurança (outro processo, evento perdido);
+// - heartbeat só grava se estiver velho (>10 s) ou algo mudou;
+// - a parte fixa da visão (adversário, taco, conjunto de bolas) é
+//   cacheada por 20 s por sessão — não muda no meio da partida.
+// O processo é único no Render free (mesma premissa do rate limit em
+// memória); se um dia houver réplicas, mira/notify precisam ir para
+// um canal compartilhado (ex.: WebSocket + Redis) — anotado aqui.
+type LiveAimEntry = { aim: LiveAim | null; at: number };
+const liveAimByDb = new WeakMap<object, Map<number, LiveAimEntry>>();
+const liveWaitersByDb = new WeakMap<object, Map<number, Set<() => void>>>();
+const liveViewCacheByDb = new WeakMap<
+  object,
+  Map<string, { at: number; opponent: Awaited<ReturnType<typeof publicPerson>> }>
+>();
+
+function liveAimMap(ctx: Ctx): Map<number, LiveAimEntry> {
+  const db = ctx.db() as object;
+  let m = liveAimByDb.get(db);
+  if (!m) { m = new Map(); liveAimByDb.set(db, m); }
+  return m;
+}
+function setLiveAimMemory(ctx: Ctx, sessionId: number, aim: LiveAim | null): void {
+  liveAimMap(ctx).set(sessionId, { aim, at: Date.now() });
+  notifyLiveSession(ctx, sessionId);
+}
+/** Sobrepõe a mira em memória (mais nova) ao estado lido do banco. */
+function overlayLiveAim(ctx: Ctx, sessionId: number, state: LiveState): LiveState {
+  const entry = liveAimMap(ctx).get(sessionId);
+  if (!entry) return state;
+  if (entry.aim === null) {
+    if (state.aim !== null && entry.at >= (state.aim.at ?? 0)) state.aim = null;
+    return state;
+  }
+  // mira em memória só vale fresca (<2,5 s, o mesmo limite do
+  // cliente): depois de falta/tacada ela nunca ressuscita na visão
+  if (Date.now() - entry.aim.at < 2500 && (!state.aim || entry.aim.at >= state.aim.at)) {
+    state.aim = entry.aim;
+  } else if (state.aim && entry.aim.at >= state.aim.at) {
+    state.aim = null;
+  }
+  return state;
+}
+function notifyLiveSession(ctx: Ctx, sessionId: number): void {
+  const waiters = liveWaitersByDb.get(ctx.db() as object)?.get(sessionId);
+  if (!waiters) return;
+  for (const wake of [...waiters]) wake();
+}
+/** Espera um aviso de mudança da sessão ou o prazo (o que vier antes). */
+function waitLiveSessionChange(ctx: Ctx, sessionId: number, ms: number): Promise<void> {
+  const db = ctx.db() as object;
+  let bySession = liveWaitersByDb.get(db);
+  if (!bySession) { bySession = new Map(); liveWaitersByDb.set(db, bySession); }
+  let set = bySession.get(sessionId);
+  if (!set) { set = new Set(); bySession.set(sessionId, set); }
+  return new Promise<void>((resolve) => {
+    const done = () => { clearTimeout(timer); set!.delete(done); resolve(); };
+    const timer = setTimeout(done, ms);
+    set!.add(done);
+  });
 }
 
 /** Grava presença (heartbeat / saída) SEM mexer na versão: a versão
@@ -4500,6 +4677,7 @@ async function touchLiveSession(ctx: Ctx, row: LiveSessionRow, state: LiveState)
     .update(schema.liveSessions)
     .set({ state: JSON.stringify(state), updatedAt: new Date() })
     .where(eq(schema.liveSessions.id, row.id));
+  notifyLiveSession(ctx, row.id);
 }
 
 /** Cria a sessão do par (idempotente: devolve a ativa se já existir).
@@ -4819,7 +4997,21 @@ async function liveSessionView(
   const mySeat = liveSeatOf(row, callerId);
   const oppSeat: LiveSeat = mySeat === 0 ? 1 : 0;
   const oppId = liveProfileOf(row, oppSeat);
-  const opponent = await publicPerson(ctx, oppId);
+  // v2.79 (lag): a mira mais nova vive em memória; a visão sempre a
+  // sobrepõe ao estado do banco, venha ele de onde vier.
+  overlayLiveAim(ctx, row.id, state);
+  // Parte fixa da visão (pessoa do adversário) cacheada por 20 s: era
+  // relida do banco a cada retorno do poll. Taco/bolas equipados são
+  // lidos frescos (1 consulta) — trocar de item reflete na hora.
+  const viewCacheKey = `${row.id}:${callerId}`;
+  const viewCacheDb = ctx.db() as object;
+  let viewCache = liveViewCacheByDb.get(viewCacheDb);
+  if (!viewCache) { viewCache = new Map(); liveViewCacheByDb.set(viewCacheDb, viewCache); }
+  const cachedView = viewCache.get(viewCacheKey);
+  const opponent =
+    cachedView && Date.now() - cachedView.at < 20_000
+      ? cachedView.opponent
+      : await publicPerson(ctx, oppId);
   // taco equipado do adversário (para o taco fantasma ter as cores dele)
   // + conjunto de bolas da partida (v2.69): um só para os dois — se
   // qualquer um equipou as Bolas Neon, os dois veem o efeito neon;
@@ -4856,6 +5048,23 @@ async function liveSessionView(
     opponentCueId = null;
     matchBallsId = "balls-classic";
   }
+  viewCache.set(viewCacheKey, { at: Date.now(), opponent });
+  if (viewCache.size > 500) {
+    for (const [k, v] of viewCache) if (Date.now() - v.at >= 20_000) viewCache.delete(k);
+  }
+  return buildLiveSessionView(row, state, callerId, mySeat, oppSeat, opponent, opponentCueId, matchBallsId);
+}
+
+function buildLiveSessionView(
+  row: LiveSessionRow,
+  state: LiveState,
+  callerId: number,
+  mySeat: LiveSeat,
+  oppSeat: LiveSeat,
+  opponent: Awaited<ReturnType<typeof publicPerson>>,
+  opponentCueId: string | null,
+  matchBallsId: string,
+): LiveSessionView {
   const now = Date.now();
   return {
     sessionId: row.id,
@@ -5146,6 +5355,100 @@ async function validateTournamentPrizeInput(
   return out;
 }
 
+
+// ------------------------------------------------ limpeza de testes --
+// v2.79: o dono mandou apagar as contas de teste criadas nas
+// verificações, deixando só ele, o Roberto e a Mariele. Classificação
+// CONSERVADORA no servidor: protegida (dono, cargo admin ou nome da
+// família) nunca apaga; "teste" só com nome de teste E nível 1 E zero
+// partidas/vitórias; qualquer outra conta é "duvidosa" e NÃO apaga —
+// fica listada para o dono decidir. A execução reclassifica na hora,
+// então prévia velha nunca apaga conta que virou jogador de verdade.
+const PROTECTED_PROFILE_NAMES = new Set(["admin gg", "roberto", "maridill", "mariele"]);
+const TEST_PROFILE_NAME_RE = /^(smoke|teste|verif|dbg|gserr|econcheck|alvo admin|dono simulado)/;
+function normalizeProfileName(name: string): string {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+type CleanupClass = "manter" | "teste" | "duvidosa";
+async function classifyProfileForCleanup(ctx: Ctx, row: ProfileRow): Promise<CleanupClass> {
+  if (row.role === "admin") return "manter";
+  if (PROTECTED_PROFILE_NAMES.has(normalizeProfileName(row.name))) return "manter";
+  if (await isOwnerProfile(ctx, row.id)) return "manter";
+  const looksTest = TEST_PROFILE_NAME_RE.test(normalizeProfileName(row.name));
+  if (looksTest && row.level <= 1 && row.matches === 0 && row.wins === 0) return "teste";
+  return "duvidosa";
+}
+
+/** Apaga os dados de jogo de um perfil e anonimiza a conta (exclusão
+ * lógica). Ledger, punições, eventos de segurança, pedidos e histórico
+ * de partidas ficam como trilha de auditoria — o perfil some de
+ * lista/busca/rank/amigos/chat e nunca mais entra. */
+async function deleteProfileData(ctx: Ctx, profile: ProfileRow): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const id = profile.id;
+  await db.delete(schema.inventory).where(eq(schema.inventory.profileId, id));
+  await db.delete(schema.missionProgress).where(eq(schema.missionProgress.profileId, id));
+  await db.delete(schema.achievements).where(eq(schema.achievements.profileId, id));
+  await db.delete(schema.adClaims).where(eq(schema.adClaims.profileId, id));
+  await db.delete(schema.tournaments).where(eq(schema.tournaments.profileId, id));
+  await db.delete(schema.seasonStats).where(eq(schema.seasonStats.profileId, id));
+  await db.delete(schema.seasonRewards).where(eq(schema.seasonRewards.profileId, id));
+  await db.delete(schema.tempItems).where(eq(schema.tempItems.profileId, id));
+  await db.delete(schema.rouletteState).where(eq(schema.rouletteState.profileId, id));
+  await db.delete(schema.passProgress).where(eq(schema.passProgress.profileId, id));
+  await db.delete(schema.passClaims).where(eq(schema.passClaims.profileId, id));
+  await db.delete(schema.sessions).where(eq(schema.sessions.profileId, id));
+  await db.delete(schema.appRewards).where(eq(schema.appRewards.profileId, id));
+  await db.delete(schema.friends).where(eq(schema.friends.profileId, id));
+  await db.delete(schema.friends).where(eq(schema.friends.friendProfileId, id));
+  // chat e curtidas dos dois lados (v2.79: antes ficavam para trás)
+  await db.delete(schema.friendMessages).where(eq(schema.friendMessages.senderProfileId, id));
+  await db.delete(schema.friendMessages).where(eq(schema.friendMessages.recipientProfileId, id));
+  await db.delete(schema.likes).where(eq(schema.likes.likerProfileId, id));
+  await db.delete(schema.likes).where(eq(schema.likes.likedProfileId, id));
+  await db.delete(schema.tournamentStageBonuses).where(eq(schema.tournamentStageBonuses.profileId, id));
+  await db.delete(schema.matchmakingQueue).where(eq(schema.matchmakingQueue.profileId, id));
+  await db
+    .update(schema.matchmakingQueue)
+    .set({ opponentProfileId: null, status: "waiting" })
+    .where(eq(schema.matchmakingQueue.opponentProfileId, id));
+  await db.delete(schema.gameInvites).where(eq(schema.gameInvites.inviterProfileId, id));
+  await db
+    .update(schema.gameInvites)
+    .set({ guestProfileId: null })
+    .where(eq(schema.gameInvites.guestProfileId, id));
+  // sessões ao vivo encerradas somem; uma ativa vira abandonada (o
+  // adversário não fica preso numa partida com conta apagada)
+  await db
+    .update(schema.liveSessions)
+    .set({ status: "abandoned", updatedAt: new Date() })
+    .where(
+      and(
+        or(eq(schema.liveSessions.playerAId, id), eq(schema.liveSessions.playerBId, id)),
+        inArray(schema.liveSessions.status, ["waiting", "playing"]),
+      ),
+    );
+  await db
+    .delete(schema.liveSessions)
+    .where(or(eq(schema.liveSessions.playerAId, id), eq(schema.liveSessions.playerBId, id)));
+  await db
+    .update(schema.profiles)
+    .set({
+      name: "Conta removida",
+      email: "",
+      passwordHash: "",
+      photoBlobKey: "",
+      deviceId: "",
+      role: "player",
+      roleGrantedAt: 0,
+      leaguePoints: 0,
+      leagueSeasonId: 0,
+      leagueBestDivision: 0,
+      lastSeenAt: 0,
+      deleted: 1,
+    })
+    .where(eq(schema.profiles.id, id));
+}
 
 export const Actions = {
   listProfiles: defineAction({
@@ -6400,8 +6703,8 @@ export const Actions = {
       // compráveis dentro da janela do evento — depois ele fecha e
       // quem comprou continua equipando normalmente.
       if (CHRISTMAS_ITEM_IDS.has(args.itemId)) {
-        const config = await getChristmasConfig(ctx);
-        if (!christmasActiveAt(config, Date.now())) {
+        const event = await getActiveEvent(ctx);
+        if (!(event.theme === "natal" && eventActiveAt(event, Date.now()))) {
           throw new Error("Este item é do Evento de Natal e só está à venda durante o evento.");
         }
       }
@@ -6866,29 +7169,30 @@ export const Actions = {
     async handler(ctx, args) {
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
-      const config = await getChristmasConfig(ctx);
+      const event = await getActiveEvent(ctx);
+      const config = event;
       const now = Date.now();
-      if (!christmasActiveAt(config, now)) {
-        throw new Error("O Evento de Natal não está ativo agora.");
+      if (!eventActiveAt(event, now)) {
+        throw new Error("O evento não está ativo agora.");
       }
       const { key: todayLocal } = christmasLocalDay(now);
       const reward = christmasGiftReward(config, now);
-      if (!(await christmasClaimMarker(ctx, profile.id, `natal-presente:${todayLocal}`))) {
-        throw new Error("Você já resgatou o presente de Natal de hoje. Volte amanhã!");
+      if (!(await christmasClaimMarker(ctx, profile.id, eventGiftMarker(event, todayLocal)))) {
+        throw new Error("Você já resgatou o presente de hoje. Volte amanhã!");
       }
       const coins = (await creditCoins(ctx, profile.id, reward.coins)) ?? profile.coins + reward.coins;
       if (reward.coins > 0) {
-        await addLedger(ctx, profile.id, reward.coins, "Presente de Natal do dia", coins, {
+        await addLedger(ctx, profile.id, reward.coins, `Presente do evento (${event.name})`, coins, {
           currency: "coins",
-          idempotencyKey: `natal-presente:${profile.id}:${todayLocal}`,
+          idempotencyKey: `${eventGiftMarker(event, todayLocal)}:${profile.id}`,
         });
       }
       let gems = profile.gems;
       if (reward.gems > 0) {
         gems = (await creditGems(ctx, profile.id, reward.gems)) ?? profile.gems + reward.gems;
-        await addLedger(ctx, profile.id, reward.gems, "Presente de Natal do dia", gems, {
+        await addLedger(ctx, profile.id, reward.gems, `Presente do evento (${event.name})`, gems, {
           currency: "gems",
-          idempotencyKey: `natal-presente-gemas:${profile.id}:${todayLocal}`,
+          idempotencyKey: `${eventGiftMarker(event, todayLocal)}-gemas:${profile.id}`,
         });
       }
       ctx.invalidateQueries();
@@ -6915,12 +7219,13 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
-      const config = await getChristmasConfig(ctx);
-      if (!christmasActiveAt(config, Date.now())) {
-        throw new Error("O Evento de Natal não está ativo agora.");
+      const event = await getActiveEvent(ctx);
+      const config = event;
+      if (!eventActiveAt(event, Date.now())) {
+        throw new Error("O evento não está ativo agora.");
       }
-      const idx = (CHRISTMAS_MISSION_IDS as readonly string[]).indexOf(args.missionId);
-      if (idx < 0) throw new Error("Missão de Natal desconhecida.");
+      const idx = eventMissionIds(event).indexOf(args.missionId);
+      if (idx < 0) throw new Error("Missão do evento desconhecida.");
       const def = config.missions[idx]!;
       const rows = await db
         .select()
@@ -6929,30 +7234,30 @@ export const Actions = {
           and(
             eq(schema.missionProgress.profileId, profile.id),
             eq(schema.missionProgress.missionId, args.missionId),
-            eq(schema.missionProgress.periodKey, CHRISTMAS_PERIOD),
+            eq(schema.missionProgress.periodKey, event.id),
           ),
         )
         .limit(1);
       if (!rows[0] || rows[0].progress < def.target) {
-        throw new Error("Missão de Natal ainda não concluída.");
+        throw new Error("Missão do evento ainda não concluída.");
       }
-      if (!(await christmasClaimMarker(ctx, profile.id, `natal-missao:${args.missionId}`))) {
-        throw new Error("Recompensa de Natal já coletada.");
+      if (!(await christmasClaimMarker(ctx, profile.id, eventMissionMarker(event, args.missionId)))) {
+        throw new Error("Recompensa do evento já coletada.");
       }
       let coins = profile.coins;
       let gems = profile.gems;
       if (def.rewardCoins > 0) {
         coins = (await creditCoins(ctx, profile.id, def.rewardCoins)) ?? profile.coins + def.rewardCoins;
-        await addLedger(ctx, profile.id, def.rewardCoins, `Missão de Natal: ${args.missionId}`, coins, {
+        await addLedger(ctx, profile.id, def.rewardCoins, `Missão do evento (${event.name}): ${args.missionId}`, coins, {
           currency: "coins",
-          idempotencyKey: `natal-missao:${profile.id}:${args.missionId}`,
+          idempotencyKey: `${eventMissionMarker(event, args.missionId)}:${profile.id}`,
         });
       }
       if (def.rewardGems > 0) {
         gems = (await creditGems(ctx, profile.id, def.rewardGems)) ?? profile.gems + def.rewardGems;
-        await addLedger(ctx, profile.id, def.rewardGems, `Missão de Natal: ${args.missionId}`, gems, {
+        await addLedger(ctx, profile.id, def.rewardGems, `Missão do evento (${event.name}): ${args.missionId}`, gems, {
           currency: "gems",
-          idempotencyKey: `natal-missao-gemas:${profile.id}:${args.missionId}`,
+          idempotencyKey: `${eventMissionMarker(event, args.missionId)}-gemas:${profile.id}`,
         });
       }
       if (def.itemId) {
@@ -8582,7 +8887,12 @@ export const Actions = {
           throw new Error(`Item desconhecido nas missões de Natal: ${m.itemId}.`);
         }
       }
-      await setTextSetting(ctx, "christmasConfig", JSON.stringify(args.config));
+      const doc = await getEventsDoc(ctx);
+      const natalIdx = doc.events.findIndex((e) => e.id === NATAL_EVENT_ID);
+      const natalEvent = natalEventFrom(args.config);
+      if (natalIdx >= 0) doc.events[natalIdx] = natalEvent;
+      else doc.events.push(natalEvent);
+      await saveEventsDoc(ctx, doc);
       await logAdminAction(
         ctx,
         args.callerProfileId,
@@ -8592,6 +8902,77 @@ export const Actions = {
       );
       ctx.invalidateQueries();
       return { config: await getChristmasConfig(ctx) };
+    },
+  }),
+
+  adminGetEvents: defineAction({
+    description:
+      "Owner only: lists every game event in the Event center (Christmas, New Year, Carnival...) and which one is active. The player-facing event screen, daily gift and missions follow the active event.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
+    response: z.object({ activeEventId: z.string(), events: z.array(gameEventSchema) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const doc = await getEventsDoc(ctx);
+      return { activeEventId: doc.activeEventId, events: doc.events };
+    },
+  }),
+
+  adminSaveEvent: defineAction({
+    description:
+      "Owner only: creates or updates a game event (name PT/EN, theme, on/off, dates, daily gift, 4 missions with rewards). Applies immediately; saving the Christmas event keeps its progress and claim markers.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
+      event: gameEventSchema }),
+    response: z.object({ activeEventId: z.string(), events: z.array(gameEventSchema) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      if (args.event.endsAt <= args.event.startsAt) {
+        throw new Error("O fim do evento precisa ser depois do início.");
+      }
+      for (const m of args.event.missions) {
+        if (m.itemId && !ITEM_PRICES[m.itemId]) {
+          throw new Error(`Item desconhecido nas missões do evento: ${m.itemId}.`);
+        }
+      }
+      const doc = await getEventsDoc(ctx);
+      const idx = doc.events.findIndex((e) => e.id === args.event.id);
+      if (idx >= 0) doc.events[idx] = args.event;
+      else {
+        if (doc.events.length >= 24) throw new Error("Limite de eventos atingido (24).");
+        doc.events.push(args.event);
+      }
+      await saveEventsDoc(ctx, doc);
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminSaveEvent", null,
+        JSON.stringify({ evento: args.event.id, nome: args.event.name, ligado: args.event.enabled }),
+      );
+      ctx.invalidateQueries();
+      return { activeEventId: doc.activeEventId, events: doc.events };
+    },
+  }),
+
+  adminSetActiveEvent: defineAction({
+    description:
+      "Owner only: switches the active game event (and turns it on). The home banner, event screen, daily gift and missions immediately follow the chosen event; other events keep their saved configuration and progress.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
+      eventId: z.string().min(1).max(60) }),
+    response: z.object({ activeEventId: z.string(), events: z.array(gameEventSchema) }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const doc = await getEventsDoc(ctx);
+      const target = doc.events.find((e) => e.id === args.eventId);
+      if (!target) throw new Error("Evento não encontrado.");
+      doc.activeEventId = target.id;
+      target.enabled = true;
+      await saveEventsDoc(ctx, doc);
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminSetActiveEvent", null,
+        JSON.stringify({ eventoAtivo: target.id, nome: target.name }),
+      );
+      ctx.invalidateQueries();
+      return { activeEventId: doc.activeEventId, events: doc.events };
     },
   }),
 
@@ -9304,7 +9685,7 @@ export const Actions = {
 
   getLiveSession: defineAction({
     description:
-      "Partida ao vivo: devolve o estado atual da sessão ativa do perfil (ou null se não houver). Aplica as regras preguiçosas (abandono/ausência e prazo do turno) e marca a presença do jogador. Long-poll opcional (Versão 2.48): com sinceVersion + waitMs, segura a resposta até a versão mudar ou o prazo do turno estourar — o adversário vê a tacada em ~100 ms em vez de esperar o próximo ciclo de 1 s.",
+      "Partida ao vivo: devolve o estado atual da sessão ativa do perfil (ou null se não houver). Aplica as regras preguiçosas (abandono/ausência e prazo do turno) e marca a presença do jogador. Long-poll opcional: com sinceVersion + waitMs, segura a resposta até algo mudar (versão, mira, tacada em voo ou prazo) — v2.79 acorda por evento em memória, sem consultar o banco a cada 120 ms.",
     request: z.object({
       profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(),
@@ -9313,12 +9694,10 @@ export const Actions = {
     }),
     response: z.object({ session: liveSessionViewSchema.nullable() }),
     async handler(ctx, args): Promise<{ session: LiveSessionView | null }> {
-      await requireSession(ctx, args.profileId, args.sessionToken);
-      const profile = await loadProfile(ctx, args.profileId);
+      const profile = await requireSession(ctx, args.profileId, args.sessionToken);
+      await enforceBan(ctx, profile);
       const row = await findActiveLiveSession(ctx, profile.id);
       if (!row) {
-        // sem sessão ativa: devolve o resultado recente, se houver —
-        // é assim que o perdedor vê o placar e as recompensas
         const finished = await findRecentFinishedLiveSession(ctx, profile.id, Date.now());
         if (!finished) return { session: null };
         return { session: await liveSessionView(ctx, finished, parseLiveState(finished), profile.id) };
@@ -9326,17 +9705,19 @@ export const Actions = {
       const now = Date.now();
       const enforced = await enforceLiveSession(ctx, row, now);
       let cur = enforced.row;
-      let state = enforced.state;
-      // heartbeat: presença sem mexer na versão — e limpar a marca de
-      // saída quando o jogador volta
+      let state = overlayLiveAim(ctx, cur.id, enforced.state);
+      // heartbeat econômico (v2.79): só grava se a presença estiver
+      // velha (>10 s — o limite de ausência é 75 s), se voltou de uma
+      // saída ou se um pedido de revanche expirou. Antes gravava o
+      // estado inteiro a cada retorno do poll (~4x/s na mira).
       const mySeat = liveSeatOf(cur, profile.id);
-      state.lastSeen[mySeat] = now;
-      if (state.leftAt[mySeat] > 0) state.leftAt[mySeat] = 0;
-      // Versão 2.48: pedido de revanche expirado some sozinho no poll
-      clearExpiredRematchOffer(state, now);
-      await touchLiveSession(ctx, cur, state);
-      // long-poll: se o chamador já tem esta versão, espera uma mudança
-      // (tacada, mira, falta, fim) em vez de devolver o mesmo estado
+      const wasLeft = state.leftAt[mySeat] > 0;
+      const rematchExpired = clearExpiredRematchOffer(state, now);
+      if (wasLeft) state.leftAt[mySeat] = 0;
+      if (wasLeft || rematchExpired || now - (state.lastSeen[mySeat] ?? 0) > 10_000) {
+        state.lastSeen[mySeat] = now;
+        await touchLiveSession(ctx, cur, state);
+      }
       const waitMs = args.waitMs ?? 0;
       if (
         waitMs > 0 &&
@@ -9345,20 +9726,28 @@ export const Actions = {
         (cur.status === "playing" || cur.status === "waiting")
       ) {
         const started = Date.now();
+        const aimSnapshot = JSON.stringify(state.aim ?? null);
+        const shotSnapshot = JSON.stringify(state.shotInFlight ?? null);
         while (Date.now() - started < waitMs) {
-          await new Promise<void>((r) => setTimeout(r, 120));
+          // acorda na hora quando mira/tacada/versão mudam (evento em
+          // memória); a conferência no banco a cada 1 s é só a rede
+          // de segurança — antes eram ~33 consultas por espera de 4 s.
+          const remaining = waitMs - (Date.now() - started);
+          const untilDeadline =
+            cur.turnDeadlineMs > 0 ? cur.turnDeadlineMs - Date.now() + 30 : remaining;
+          await waitLiveSessionChange(
+            ctx,
+            cur.id,
+            Math.max(30, Math.min(1000, remaining, untilDeadline > 0 ? untilDeadline : remaining)),
+          );
+          if (Date.now() - started >= waitMs) break;
           const fresh = await loadLiveSession(ctx, cur.id);
-          if (fresh.version !== cur.version || fresh.status !== cur.status) {
-            cur = fresh;
-            state = parseLiveState(fresh);
-            break;
-          }
-          const freshState = parseLiveState(fresh);
-          // a mira e a tacada em voo mudam sem mexer na versão — o
-          // chamador também acorda com elas
+          const freshState = overlayLiveAim(ctx, cur.id, parseLiveState(fresh));
           if (
-            JSON.stringify(freshState.aim ?? null) !== JSON.stringify(state.aim ?? null) ||
-            JSON.stringify(freshState.shotInFlight ?? null) !== JSON.stringify(state.shotInFlight ?? null)
+            fresh.version !== cur.version ||
+            fresh.status !== cur.status ||
+            JSON.stringify(freshState.aim ?? null) !== aimSnapshot ||
+            JSON.stringify(freshState.shotInFlight ?? null) !== shotSnapshot
           ) {
             cur = fresh;
             state = freshState;
@@ -9371,9 +9760,11 @@ export const Actions = {
           ) {
             const again = await enforceLiveSession(ctx, fresh, Date.now());
             cur = again.row;
-            state = again.state;
+            state = overlayLiveAim(ctx, cur.id, again.state);
             break;
           }
+          cur = fresh;
+          state = freshState;
         }
       }
       return { session: await liveSessionView(ctx, cur, state, profile.id) };
@@ -9382,7 +9773,7 @@ export const Actions = {
 
   liveAim: defineAction({
     description:
-      "Partida ao vivo (Versão 2.48): o jogador da vez envia a mira atual (ângulo, força e posição da branca) para o adversário ver o taco mirando na mesa. Não mexe na versão da sessão (é presença, não jogada) e é limitada a 1 envio a cada 200 ms.",
+      "Partida ao vivo: o jogador da vez envia a mira atual (ângulo, força e posição da branca) para o adversário ver o taco mirando. Presença efêmera em memória (v2.79): não escreve no banco, não mexe na versão e responde só { ok: true }. Limitada a 1 envio a cada 150 ms.",
     request: z.object({
       profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(),
@@ -9392,13 +9783,18 @@ export const Actions = {
       cueX: z.number(),
       cueZ: z.number(),
     }),
-    response: z.object({ session: liveSessionViewSchema }),
-    async handler(ctx, args): Promise<{ session: LiveSessionView }> {
-      await requireSession(ctx, args.profileId, args.sessionToken);
-      const profile = await loadProfile(ctx, args.profileId);
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const profile = await requireSession(ctx, args.profileId, args.sessionToken);
+      await enforceBan(ctx, profile);
       const row = await loadLiveSession(ctx, args.sessionId);
       const seat = assertLivePlayer(row, profile.id);
       const now = Date.now();
+      // throttle primeiro: envio em excesso nem lê o estado
+      const prev = liveAimMap(ctx).get(row.id);
+      if (prev?.aim && prev.aim.seat === seat && now - prev.aim.at < LIVE_AIM_MIN_MS) {
+        return { ok: true };
+      }
       const enforced = await enforceLiveSession(ctx, row, now);
       const cur = enforced.row;
       const state = enforced.state;
@@ -9413,21 +9809,15 @@ export const Actions = {
       if (Math.abs(args.cueX) > LIVE_PLAY_W / 2 + 0.12 || Math.abs(args.cueZ) > LIVE_PLAY_H / 2 + 0.12) {
         throw new Error("Posição da branca fora da mesa.");
       }
-      // throttle: mira é presença — envio em excesso só devolve o estado
-      if (now - (state.lastAimAt ?? 0) < LIVE_AIM_MIN_MS) {
-        return { session: await liveSessionView(ctx, cur, state, profile.id) };
-      }
-      state.aim = {
+      setLiveAimMemory(ctx, row.id, {
         seat,
         angle: ((args.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2),
         power: Math.min(1, Math.max(0, args.power)),
         cueX: args.cueX,
         cueZ: args.cueZ,
         at: now,
-      };
-      state.lastAimAt = now;
-      await touchLiveSession(ctx, cur, state);
-      return { session: await liveSessionView(ctx, cur, state, profile.id) };
+      });
+      return { ok: true };
     },
   }),
 
@@ -9471,6 +9861,7 @@ export const Actions = {
         at: args.startedAt,
       };
       state.aim = null;
+      setLiveAimMemory(ctx, cur.id, null);
       await touchLiveSession(ctx, cur, state);
       return { session: await liveSessionView(ctx, cur, state, profile.id) };
     },
@@ -9663,6 +10054,7 @@ export const Actions = {
       state.message = "";
       // a branca mudou de lugar: a mira antiga não vale mais
       state.aim = null;
+      setLiveAimMemory(ctx, cur.id, null);
       const saved = await saveLiveSession(
         ctx,
         cur,
@@ -10342,55 +10734,9 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
-      // M1: o dono não pode apagar a própria conta (nem a do dono).
       await assertNotOwnerTarget(ctx, args.callerProfileId, args.profileId);
-      const db = ctx.db<typeof schema>();
       const profile = await loadProfile(ctx, args.profileId, { allowBanned: true });
-      // M1: exclusão lógica — o perfil é marcado como apagado e
-      // anonimizado (nome, e-mail, senha, foto, aparelho), as sessões
-      // morrem junto e os dados de jogo são limpos. O LEDGER, as
-      // punições, os eventos de segurança, o histórico de partidas, os
-      // pedidos e os recibos SSV NÃO são apagados: são a trilha de
-      // auditoria do que a conta fez.
-      await db.delete(schema.inventory).where(eq(schema.inventory.profileId, profile.id));
-      await db
-        .delete(schema.missionProgress)
-        .where(eq(schema.missionProgress.profileId, profile.id));
-      await db
-        .delete(schema.achievements)
-        .where(eq(schema.achievements.profileId, profile.id));
-      await db.delete(schema.adClaims).where(eq(schema.adClaims.profileId, profile.id));
-      await db.delete(schema.tournaments).where(eq(schema.tournaments.profileId, profile.id));
-      await db.delete(schema.seasonStats).where(eq(schema.seasonStats.profileId, profile.id));
-      await db.delete(schema.seasonRewards).where(eq(schema.seasonRewards.profileId, profile.id));
-      await db.delete(schema.tempItems).where(eq(schema.tempItems.profileId, profile.id));
-      await db.delete(schema.rouletteState).where(eq(schema.rouletteState.profileId, profile.id));
-      await db.delete(schema.passProgress).where(eq(schema.passProgress.profileId, profile.id));
-      await db.delete(schema.passClaims).where(eq(schema.passClaims.profileId, profile.id));
-      await db.delete(schema.sessions).where(eq(schema.sessions.profileId, profile.id));
-      await db.delete(schema.appRewards).where(eq(schema.appRewards.profileId, profile.id));
-      await db.delete(schema.friends).where(eq(schema.friends.profileId, profile.id));
-      await db
-        .delete(schema.friends)
-        .where(eq(schema.friends.friendProfileId, profile.id));
-      await db
-        .delete(schema.matchmakingQueue)
-        .where(eq(schema.matchmakingQueue.profileId, profile.id));
-      await db
-        .delete(schema.gameInvites)
-        .where(eq(schema.gameInvites.inviterProfileId, profile.id));
-      await db
-        .update(schema.profiles)
-        .set({
-          name: "Conta removida",
-          email: "",
-          passwordHash: "",
-          photoBlobKey: "",
-          deviceId: "",
-          deleted: 1,
-        })
-        .where(eq(schema.profiles.id, profile.id));
-      // M1: auditoria — quem apagou quem (o log sobrevive à exclusão).
+      await deleteProfileData(ctx, profile);
       await logAdminAction(
         ctx,
         args.callerProfileId,
@@ -10400,6 +10746,77 @@ export const Actions = {
       );
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  adminPreviewTestCleanup: defineAction({
+    description:
+      "Owner only: preview of the test-account cleanup — every account classified as keep (owner/Roberto/Mariele/admin role), clear test account (test name, level 1, zero matches) or doubtful (never auto-deleted). Nothing is deleted here.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
+    response: z.object({
+      keep: z.array(z.object({ id: z.number(), name: z.string(), level: z.number(), wins: z.number(), matches: z.number() })),
+      test: z.array(z.object({ id: z.number(), name: z.string(), level: z.number(), wins: z.number(), matches: z.number() })),
+      doubtful: z.array(z.object({ id: z.number(), name: z.string(), level: z.number(), wins: z.number(), matches: z.number() })),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.profiles)
+        .where(eq(schema.profiles.deleted, 0))
+        .orderBy(schema.profiles.id)
+        .limit(500);
+      const out = { keep: [] as never[], test: [] as never[], doubtful: [] as never[] } as {
+        keep: Array<{ id: number; name: string; level: number; wins: number; matches: number }>;
+        test: Array<{ id: number; name: string; level: number; wins: number; matches: number }>;
+        doubtful: Array<{ id: number; name: string; level: number; wins: number; matches: number }>;
+      };
+      for (const r of rows) {
+        const cls = await classifyProfileForCleanup(ctx, r);
+        const item = { id: r.id, name: r.name, level: r.level, wins: r.wins, matches: r.matches };
+        if (cls === "manter") out.keep.push(item);
+        else if (cls === "teste") out.test.push(item);
+        else out.doubtful.push(item);
+      }
+      return out;
+    },
+  }),
+
+  adminRunTestCleanup: defineAction({
+    description:
+      "Owner only: deletes ONLY the accounts the server classifies right now as clear test accounts (test name, level 1, zero matches/wins). Owner, Roberto, Mariele and admin-role accounts are never deleted; doubtful accounts stay. Returns what was deleted and what remains.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
+    response: z.object({
+      deletedCount: z.number(),
+      deletedNames: z.array(z.string()),
+      keepNames: z.array(z.string()),
+      doubtfulNames: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.profiles)
+        .where(eq(schema.profiles.deleted, 0))
+        .orderBy(schema.profiles.id)
+        .limit(500);
+      const deletedNames: string[] = [];
+      const keepNames: string[] = [];
+      const doubtfulNames: string[] = [];
+      for (const r of rows) {
+        const cls = await classifyProfileForCleanup(ctx, r);
+        if (cls === "teste") {
+          await deleteProfileData(ctx, r);
+          deletedNames.push(r.name);
+        } else if (cls === "manter") keepNames.push(r.name);
+        else doubtfulNames.push(r.name);
+      }
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminRunTestCleanup", null,
+        JSON.stringify({ apagadas: deletedNames.length, nomes: deletedNames.slice(0, 100), mantidas: keepNames, duvidosas: doubtfulNames }),
+      );
+      ctx.invalidateQueries();
+      return { deletedCount: deletedNames.length, deletedNames, keepNames, doubtfulNames };
     },
   }),
 

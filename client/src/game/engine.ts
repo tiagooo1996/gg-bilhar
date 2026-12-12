@@ -1172,6 +1172,12 @@ export class PoolGame {
   private opponentCueMats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }> = [];
   private opponentFlameSprites: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
   private opponentCueBuildToken = 0;
+  // v2.79 (lag): alvo da mira do adversário + posição exibida — o
+  // taco fantasma desliza até o alvo a cada quadro em vez de pular a
+  // cada atualização da rede (~180 ms), então a mira dele parece
+  // contínua mesmo com a distância até o servidor.
+  private opponentAimTarget: { angle: number; power: number; cueX: number; cueZ: number } | null = null;
+  private opponentAimShown: { angle: number; power: number; cueX: number; cueZ: number } | null = null;
   private turn: 0 | 1 = 0;
   private groups: [Group | null, Group | null] = [null, null];
   private pottedBy: [number[], number[]] = [[], []];
@@ -5188,6 +5194,8 @@ export class PoolGame {
   setOpponentAim(aim: OpponentAimState | null) {
     this.ensureOpponentCueInScene();
     if (!aim) {
+      this.opponentAimTarget = null;
+      this.opponentAimShown = null;
       // durante o replay da tacada dele o taco continua visível
       // (animação do strike em updateCueAndGuides); fora disso some
       if (!(this.remoteReplay && this.phase === "strike")) {
@@ -5200,13 +5208,43 @@ export class PoolGame {
         cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
       },
     );
-    // o taco recua conforme a puxada, como o taco local no charging
-    const gap = 0.078 + aim.power * 0.3;
-    this.opponentCuePivot.position.set(aim.cueX, BALL_R + 0.014, aim.cueZ);
-    this.opponentCuePivot.rotation.y = Math.PI / 2 - aim.angle;
+    // guarda o alvo; quem posiciona é o updateCueAndGuides, com
+    // interpolação por quadro (primeira mira entra direto, sem deslizar
+    // de um lugar aleatório)
+    const target = { angle: aim.angle, power: aim.power, cueX: aim.cueX, cueZ: aim.cueZ };
+    if (!this.opponentAimShown || Math.hypot(target.cueX - this.opponentAimShown.cueX, target.cueZ - this.opponentAimShown.cueZ) > 0.35) {
+      this.opponentAimShown = { ...target };
+    }
+    this.opponentAimTarget = target;
+    this.applyOpponentAimShown();
+  }
+
+  private applyOpponentAimShown() {
+    const shown = this.opponentAimShown;
+    if (!shown) return;
+    const gap = 0.078 + shown.power * 0.3;
+    this.opponentCuePivot.position.set(shown.cueX, BALL_R + 0.014, shown.cueZ);
+    this.opponentCuePivot.rotation.y = Math.PI / 2 - shown.angle;
     this.opponentCuePivot.scale.setScalar(0.9);
     this.opponentCueMesh.position.z = -gap;
     this.opponentCuePivot.visible = true;
+  }
+
+  /** Desliza o taco fantasma até o alvo da rede (chamado por quadro). */
+  private stepOpponentAim(dt: number) {
+    const target = this.opponentAimTarget;
+    const shown = this.opponentAimShown;
+    if (!target || !shown || (this.remoteReplay && this.phase === "strike")) return;
+    // constante de tempo ~90 ms: alcança a mira nova rápido sem pular
+    const k = 1 - Math.exp(-Math.max(0, dt) / 0.09);
+    let dAngle = target.angle - shown.angle;
+    while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+    while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+    shown.angle += dAngle * k;
+    shown.power += (target.power - shown.power) * k;
+    shown.cueX += (target.cueX - shown.cueX) * k;
+    shown.cueZ += (target.cueZ - shown.cueZ) * k;
+    this.applyOpponentAimShown();
   }
 
   /** (Re)monta o taco do adversário com o visual completo do item
@@ -6073,7 +6111,7 @@ export class PoolGame {
   }
 
   private updateCueAndGuides(dt: number) {
-    void dt;
+    this.stepOpponentAim(dt);
     const cue = this.cueBall();
     const now = performance.now();
     // v2.77: no replay da tacada do adversário quem aparece é o taco

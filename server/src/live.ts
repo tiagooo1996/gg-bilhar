@@ -68,7 +68,7 @@ export const LIVE_SUSPICIOUS_POTTED = 4;
  * Passado isso sem o envio do resultado, a falta por tempo volta a valer. */
 export const LIVE_SHOT_SETTLE_MS = 25_000;
 /** Intervalo mínimo entre dois envios de mira do mesmo jogador. */
-export const LIVE_AIM_MIN_MS = 200;
+export const LIVE_AIM_MIN_MS = 150;
 /** Mira mais velha que isso é considerada parada: o adversário deixa
  * de ver o taco fantasma. */
 export const LIVE_AIM_STALE_MS = 2_500;
