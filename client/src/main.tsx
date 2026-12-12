@@ -3,7 +3,12 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { reloadIfNewBundle } from "./game/bundleCheck";
 import "./theme.css";
+
+// v2.77: se o WebView estiver rodando um bundle antigo de cache,
+// percebe o novo na abertura e recarrega uma vez (ver bundleCheck).
+void reloadIfNewBundle();
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {

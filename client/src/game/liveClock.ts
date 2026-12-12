@@ -20,7 +20,7 @@
 // o número já está certo (o decorrido é real, não "um tick").
 
 export interface LiveClockAnchor {
-  /** Prazo do turno (epoch ms do servidor; 0 = sem prazo/bola na mão). */
+  /** Prazo do turno (epoch ms do servidor; vale mirando e na bola na mão). */
   deadlineMs: number;
   /** Segundos restantes que o servidor calculou ao montar a visão. */
   secondsLeftAtAnchor: number;
@@ -70,7 +70,7 @@ export function makeClockAnchor(args: {
 
 /**
  * Segundos a exibir agora, a partir da âncora e do relógio monotônico.
- * Sem prazo (bola na mão) mostra o turno cheio. Nunca negativo, nunca
+ * Sem prazo (sessão antiga) mostra o turno cheio. Nunca negativo, nunca
  * acima do turno. Não depende de Date.now(): um aparelho com a hora
  * errada conta igual ao outro.
  */

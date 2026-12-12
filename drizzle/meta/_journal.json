@@ -204,6 +204,13 @@
       "when": 1797100000000,
       "tag": "0029_presenca_amigos",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797200000000,
+      "tag": "0030_chat_amigos",
+      "breakpoints": true
     }
   ]
 }

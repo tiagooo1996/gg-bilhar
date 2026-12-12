@@ -4,7 +4,7 @@
 // únicos do banco local — só muda o dialeto, para o servidor standalone
 // usar o Postgres do Supabase quando DATABASE_URL estiver configurada.
 // O DDL real (criação das tabelas) NÃO está aqui: ele vive em
-// supabase/migrations/0001–0016.sql, que o servidor aplica na subida
+// supabase/migrations/0001–0017.sql, que o servidor aplica na subida
 // (ou o dono roda no SQL Editor do Supabase). Este arquivo só diz ao
 // drizzle como montar as consultas.
 //
@@ -32,6 +32,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   customType,
+  index,
   integer,
   pgTable,
   primaryKey,
@@ -105,6 +106,12 @@ export const profiles = pgTable("profiles", {
   // Presença de amigos (v2.76, migração 0029/0016) — ver o comentário
   // no schema SQLite. Epoch ms em bigint, como os outros carimbos.
   lastSeenAt: bigint("last_seen_at", { mode: "number" }).notNull().default(0),
+  // Cargo (v2.77, migração 0030/0017) — ver o comentário no schema
+  // SQLite: 'player' ou 'admin' (staff); o dono é derivado à parte.
+  role: text("role").notNull().default("player"),
+  // Quando o cargo foi dado (epoch-ms; 0 = sem cargo) — o salário
+  // mensal de admin só cai a partir do dia 1º do mês seguinte.
+  roleGrantedAt: bigint("role_granted_at", { mode: "number" }).notNull().default(0),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),
@@ -330,6 +337,23 @@ export const friends = pgTable("friends", {
 // curtir outra uma única vez. O índice único (liker, liked) é a
 // garantia no banco: curtir de novo (mesmo concorrente) não duplica.
 // Descurtir apaga a linha; curtir de novo recria. Nunca o próprio perfil.
+// Chat entre amigos (Versão 2.77): conversa 1 a 1 fora da partida.
+// Só quem é amigo (em qualquer direção da lista) pode ler/mandar —
+// a regra mora nas ações (getChatMessages/sendChatMessage), aqui é
+// só o armazenamento: remetente, destinatário, texto, quando foi
+// enviada e quando foi lida (0 = não lida, alimenta o selo).
+export const friendMessages = pgTable("friend_messages", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  senderProfileId: integer("sender_profile_id").notNull(),
+  recipientProfileId: integer("recipient_profile_id").notNull(),
+  body: text("body").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
+  readAt: bigint("read_at", { mode: "number" }).notNull().default(0),
+}, (t) => [
+  index("friend_messages_pair_idx").on(t.senderProfileId, t.recipientProfileId, t.id),
+  index("friend_messages_recipient_idx").on(t.recipientProfileId, t.readAt),
+]);
+
 export const likes = pgTable("likes", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
   likerProfileId: integer("liker_profile_id").notNull(),

@@ -23,6 +23,8 @@ CreditCard,
 Crown,
 Download,
 ExternalLink,
+Eye,
+EyeOff,
 Flag,
 Flame,
 Gamepad2,
@@ -49,6 +51,7 @@ RefreshCw,
 RotateCcw,
 ScrollText,
 Search,
+Send,
 Settings,
 Shield,
 ShoppingCart,
@@ -71,7 +74,8 @@ X,
 Zap,
 ZoomIn,
 } from "lucide-react";
-import { api, logoutServerSession, type ApiRequest, type ApiResponse } from "./api";
+import { api, clearExpiredSession, isSessionError, logoutServerSession, SESSION_EXPIRED_EVENT, type ApiRequest, type ApiResponse } from "./api";
+import { authErrorMessage, SESSION_EXPIRED_MESSAGE } from "./game/authErrors";
 import { isTrustedExternalLink, isTrustedPayLink, openTrustedExternalLink } from "./links";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -102,6 +106,13 @@ type ShopItem,
 import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImages";
 import { liveStateApplyDecision, liveUiSignature } from "./game/liveView";
 import {
+  POWER_PULL_REST,
+  clampPowerPull,
+  shotPowerFromPull,
+  shouldResetPowerPull,
+  type PowerAimSnapshot,
+} from "./game/powerCurve";
+import {
   TURN_SECONDS,
   clockSecondsLeft,
   makeClockAnchor,
@@ -123,6 +134,7 @@ import {
   type MatchConfig,
 } from "./game/engine";
 import { BallSetDots, ItemPreview, ItemPreviewLazy } from "./game/ItemPreview";
+import { PlayerName, badgeRoleOfProfile, type BadgeRole } from "./game/PlayerName";
 // Versão 2.64: idioma PT/EN de toda a interface do jogador (o Admin
 // fica em português). `tr()` traduz strings fixas; `getLocale()` dá o
 // locale de números e datas no idioma atual.
@@ -443,9 +455,9 @@ function Toast({ msg }: { msg: string | null }) {
 }
 
 // ------------------------------------------------------------------- splash --
-function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => void }) {
+function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sessionToken?: string) => void; sessionNotice?: boolean }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"menu" | "register" | "login">("menu");
+  const [mode, setMode] = useState<"menu" | "register" | "login">(sessionNotice ? "login" : "menu");
   const [name, setName] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
@@ -454,6 +466,8 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [showRegPassword, setShowRegPassword] = useState(false);
   const [legal, setLegal] = useState<"terms" | "privacy" | "google" | "forgot" | null>(null);
 
   const create = useMutation({
@@ -463,7 +477,7 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
       onEnter(r.profileId, r.sessionToken);
     },
-    onError: (e) => setRegError(e instanceof Error ? tr(e.message) : tr("Erro ao cadastrar.")),
+    onError: (e) => setRegError(tr(authErrorMessage(e, "register"))),
   });
 
   const login = useMutation({
@@ -472,7 +486,7 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
       onEnter(r.profileId, r.sessionToken);
     },
-    onError: (e) => setLoginError(e instanceof Error ? tr(e.message) : tr("Erro ao entrar.")),
+    onError: (e) => setLoginError(tr(authErrorMessage(e, "login"))),
   });
 
   const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
@@ -483,6 +497,11 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center px-5 py-8">
       <Logo />
       <div className="mt-8 w-full space-y-3">
+        {sessionNotice && mode === "login" && (
+          <p className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-center text-sm font-bold text-amber-200" role="status">
+            {tr(SESSION_EXPIRED_MESSAGE)}
+          </p>
+        )}
         <button
           type="button"
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 font-bold text-gray-800"
@@ -523,7 +542,11 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
                 id="gg-login-email"
                 {...FIELDS.loginProfile.email}
                 type="email"
+                inputMode="email"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder={getLang() === "en" ? "you@example.com" : "voce@exemplo.com"}
@@ -532,16 +555,30 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
             </div>
             <div>
               <label htmlFor="gg-login-password" className="mb-1 block text-sm font-bold">{tr("Senha")}</label>
-              <input
-                id="gg-login-password"
-                {...FIELDS.loginProfile.password}
-                type="password"
-                autoComplete="current-password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder={tr("Sua senha")}
-                className={inputCls}
-              />
+              <div className="relative">
+                <input
+                  id="gg-login-password"
+                  {...FIELDS.loginProfile.password}
+                  type={showLoginPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder={tr("Sua senha")}
+                  className={`${inputCls} pr-12`}
+                />
+                <button
+                  type="button"
+                  aria-label={showLoginPassword ? tr("Ocultar senha") : tr("Mostrar senha")}
+                  aria-pressed={showLoginPassword}
+                  onClick={() => setShowLoginPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[var(--dim)]"
+                >
+                  {showLoginPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
             </div>
             {loginError && <p className="text-sm font-semibold text-red-400">{loginError}</p>}
             <button type="submit" className="gg-btn-primary w-full px-4 py-3" disabled={login.isPending}>
@@ -594,7 +631,11 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
                 id="gg-email"
                 {...FIELDS.createProfile.email}
                 type="email"
+                inputMode="email"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={regEmail}
                 onChange={(e) => setRegEmail(e.target.value)}
                 placeholder={getLang() === "en" ? "you@example.com" : "voce@exemplo.com"}
@@ -603,29 +644,57 @@ function Splash({ onEnter }: { onEnter: (id: number, sessionToken?: string) => v
             </div>
             <div>
               <label htmlFor="gg-password" className="mb-1 block text-sm font-bold">{tr("Senha")}</label>
-              <input
-                id="gg-password"
-                {...FIELDS.createProfile.password}
-                type="password"
-                autoComplete="new-password"
-                value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
-                placeholder={tr("Crie uma senha")}
-                className={inputCls}
-              />
+              <div className="relative">
+                <input
+                  id="gg-password"
+                  {...FIELDS.createProfile.password}
+                  type={showRegPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  placeholder={tr("Crie uma senha")}
+                  className={`${inputCls} pr-12`}
+                />
+                <button
+                  type="button"
+                  aria-label={showRegPassword ? tr("Ocultar senha") : tr("Mostrar senha")}
+                  aria-pressed={showRegPassword}
+                  onClick={() => setShowRegPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[var(--dim)]"
+                >
+                  {showRegPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
             </div>
             <div>
               <label htmlFor="gg-password-confirm" className="mb-1 block text-sm font-bold">{tr("Confirmar senha")}</label>
-              <input
-                id="gg-password-confirm"
-                type="password"
-                autoComplete="new-password"
-                maxLength={72}
-                value={regConfirm}
-                onChange={(e) => setRegConfirm(e.target.value)}
-                placeholder={tr("Digite a senha de novo")}
-                className={inputCls}
-              />
+              <div className="relative">
+                <input
+                  id="gg-password-confirm"
+                  type={showRegPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={72}
+                  value={regConfirm}
+                  onChange={(e) => setRegConfirm(e.target.value)}
+                  placeholder={tr("Digite a senha de novo")}
+                  className={`${inputCls} pr-12`}
+                />
+                <button
+                  type="button"
+                  aria-label={showRegPassword ? tr("Ocultar senha") : tr("Mostrar senha")}
+                  aria-pressed={showRegPassword}
+                  onClick={() => setShowRegPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[var(--dim)]"
+                >
+                  {showRegPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
             </div>
             {regError && <p className="text-sm font-semibold text-red-400">{regError}</p>}
             <button type="submit" className="gg-btn-gold w-full px-4 py-3" disabled={create.isPending}>
@@ -776,7 +845,7 @@ function PowerBar({
     // reversed pull (Versão 2.19): the TOP of the bar is zero and the
     // power grows as the finger pulls DOWN toward the bottom
     const v = (clientY - r.top) / r.height;
-    onChange(Math.min(1, Math.max(0.05, v)));
+    onChange(clampPowerPull(v));
   };
   const release = () => {
     if (!draggingRef.current) return;
@@ -790,13 +859,13 @@ function PowerBar({
         ref={ref}
         role="slider"
         aria-label={tr("Força da tacada — puxe de cima para baixo e solte para tacar")}
-        aria-valuemin={5}
+        aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(value * 100)}
+        aria-valuenow={Math.round(shotPowerFromPull(value) * 100)}
         tabIndex={0}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") onChange(Math.min(1, value + 0.05));
-          if (e.key === "ArrowUp") onChange(Math.max(0.05, value - 0.05));
+          if (e.key === "ArrowDown") onChange(clampPowerPull(value + 0.05));
+          if (e.key === "ArrowUp") onChange(clampPowerPull(value - 0.05));
           if ((e.key === "Enter" || e.key === " ") && !disabled) {
             e.preventDefault();
             onShoot();
@@ -830,7 +899,7 @@ function PowerBar({
         <div
           className="absolute inset-x-[5px] top-[5px] rounded-lg"
           style={{
-            height: `calc(${value * 100}% - 10px)`,
+            height: `calc(max(0px, ${value * 100}% - 10px))`,
             background: "linear-gradient(180deg,#22c55e 0%,#a3e635 30%,#facc15 55%,#f97316 78%,#ef4444 100%)",
             opacity: 0.28,
           }}
@@ -873,7 +942,9 @@ function PowerBar({
             the TOP now that the pull runs top → bottom */}
         <div className="absolute inset-x-0 border-t border-white/70" style={{ top: `${value * 100}%` }} aria-hidden />
       </div>
-      <span className="text-sm font-black text-[#ffd21f]" style={{ textShadow: "0 1px 4px rgba(0,0,0,0.7)" }}>{Math.round(value * 100)}%</span>
+      {/* v2.77: a % é a força APLICADA (curva progressiva), não a
+          puxada — o que o jogador lê é o que a bola recebe */}
+      <span className="text-sm font-black text-[#ffd21f]" style={{ textShadow: "0 1px 4px rgba(0,0,0,0.7)" }}>{Math.round(shotPowerFromPull(value) * 100)}%</span>
     </div>
   );
 }
@@ -1045,7 +1116,10 @@ function GameScreen({
   const [engineReady, setEngineReady] = useState(false);
   const [engineError, setEngineError] = useState("");
   const [gameKey, setGameKey] = useState(0);
-  const [power, setPower] = useState(0.55);
+  // v2.77 (erro achado pelo dono): a barra nasce e volta sempre ao
+  // repouso (0%, topo) — antes nascia em 55% e nunca zerava, então
+  // a tacada seguinte já começava puxada.
+  const [power, setPower] = useState(POWER_PULL_REST);
   const [spin, setSpin] = useState({ x: 0, y: 0 });
   const [abilityUi, setAbilityUi] = useState<AbilityState | null>(null);
   // poll the engine's ability state so the button beside the power bar
@@ -1058,6 +1132,24 @@ function GameScreen({
     }, 250);
     return () => clearInterval(iv);
   }, [cfg.cueAbility, gameKey]);
+  // v2.77: zera a barra (React + motor) — depois de tacar e no
+  // começo de cada mira/bola na mão. Sem isto a puxada anterior
+  // ficava na barra e a tacada seguinte saía forte puxando pouco.
+  const resetPowerBar = () => {
+    setPower(POWER_PULL_REST);
+    engineRef.current?.resetPower();
+  };
+  const powerAimPrevRef = useRef<PowerAimSnapshot | null>(null);
+  useEffect(() => {
+    if (!hud) {
+      powerAimPrevRef.current = null;
+      return;
+    }
+    const next: PowerAimSnapshot = { turn: hud.turn, aiming: hud.aiming, placing: hud.placing };
+    if (shouldResetPowerPull(powerAimPrevRef.current, next)) resetPowerBar();
+    powerAimPrevRef.current = next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hud?.turn, hud?.aiming, hud?.placing, gameKey]);
   const equippedCueItem =
     profile.trialCueUntil > Date.now() && profile.equippedCue === "cue-classic"
       ? itemById("cue-gold")
@@ -1114,6 +1206,7 @@ function GameScreen({
   // current player's aim time and, at zero, the turn passes with a
   // foul (engine.timeoutFoul). The old match clock is gone.
   const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
+  const timeLeftRef = useRef(TURN_SECONDS);
   // quick-chat phrases for the chat button in the side column: the picked
   // phrase takes over the message ribbon for a few seconds
   const [chatOpen, setChatOpen] = useState(false);
@@ -1133,13 +1226,13 @@ function GameScreen({
   // Versão 2.65 (trava após falta da branca): quando o replay da
   // tacada do adversário começou (epoch ms) — se ele não terminar, o
   // estado autoritativo nunca é aplicado e o jogador fica sem o botão
-  // de posicionar, com a partida travada (não há prazo na bola na mão).
+  // de posicionar, com a partida travada.
   const liveReplayStartedAtRef = useRef(0);
   const liveSubmittingRef = useRef(false);
   const liveTimeoutSentRef = useRef(false);
   // Versão 2.65 (timer): o prazo do turno que o servidor mandou
-  // (epoch ms, 0 = sem prazo, bola na mão) — o intervalo do relógio
-  // conta a partir dele, sem relógio próprio do cliente.
+  // (epoch ms; vale mirando e na bola na mão) — o intervalo do
+  // relógio conta a partir dele, sem relógio próprio do cliente.
   const liveDeadlineRef = useRef(0);
   // v2.68: âncora do cronômetro (segundos do servidor + relógio
   // monotônico) — a hora do aparelho não entra na conta, e o número
@@ -1337,6 +1430,15 @@ function GameScreen({
     });
     if (shouldReanchor(liveClockAnchorRef.current, anchor, performance.now())) {
       liveClockAnchorRef.current = anchor;
+    }
+    // v2.77 (cronômetro parado): o número atualiza NA CHEGADA da
+    // sessão, sem esperar o próximo tick do intervalo — prazo novo
+    // (vez nova, bola na mão, falta) aparece contando na hora dos
+    // dois lados, mesmo se o intervalo estiver estrangulado.
+    const secs = clockSecondsLeft(liveClockAnchorRef.current, performance.now());
+    if (secs !== timeLeftRef.current) {
+      timeLeftRef.current = secs;
+      setTimeLeft(secs);
     }
   };
 
@@ -1640,12 +1742,25 @@ function GameScreen({
               speedFactor: inFlight.speedFactor,
             });
           } else {
-            // Bug 1: taco fantasma do adversário — só na vez dele, com a
-            // mira fresca (< 2,5 s) e sem tacada dele em voo; fora disso
-            // o fantasma some. As cores vêm do taco equipado dele
-            // (opponentCueId resolvido no catálogo do cliente); sem
-            // resolver, as cores padrão do taco clássico
+            // Taco do adversário (v2.48; v2.77: o taco/skin DE VERDADE
+            // que ele equipou — modelo, silhueta, arte e efeitos, não
+            // só as cores num cilindro). O estilo completo vem do
+            // opponentCueId resolvido no catálogo; o prepare monta o
+            // visual já no poll (modelo carrega em segundo plano) e o
+            // setOpponentAim só mostra na vez dele, com mira fresca
+            // (< 2,5 s) e sem tacada dele em voo.
             const aim = session.aim;
+            const oppItem = session.opponentCueId ? itemById(session.opponentCueId) : null;
+            const oppResolved = !!oppItem && oppItem.id === session.opponentCueId;
+            const oppStyle = oppResolved
+              ? {
+                  cueColors: oppItem.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
+                  cueGlow: oppItem.cueGlow,
+                  cueShape: oppItem.cueShape,
+                  cueDesign: oppItem.cueDesign,
+                }
+              : { cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" } };
+            eng?.prepareOpponentCue(oppStyle);
             const freshAim =
               aim !== null &&
               aim.seat !== session.mySeat &&
@@ -1653,16 +1768,12 @@ function GameScreen({
               session.serverNowMs - aim.at < 2500 &&
               !oppInFlight;
             if (freshAim && eng) {
-              const item = session.opponentCueId ? itemById(session.opponentCueId) : null;
-              const resolved = !!item && item.id === session.opponentCueId;
-              const classic = { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" };
-              const colors = resolved ? (item.cueColors ?? classic) : classic;
               eng.setOpponentAim({
                 angle: aim.angle,
                 power: aim.power,
                 cueX: aim.cueX,
                 cueZ: aim.cueZ,
-                cueStyle: { ...colors, glow: resolved ? item.cueGlow : undefined },
+                cueStyle: oppStyle,
               });
             } else {
               eng?.setOpponentAim(null);
@@ -1794,7 +1905,6 @@ function GameScreen({
   // from the interval callback itself — never from inside a state
   // updater, which React may invoke twice and double-fire the foul.
   // TURN_SECONDS vem de liveClock.ts (45), o mesmo número do servidor.
-  const timeLeftRef = useRef(TURN_SECONDS);
   useEffect(() => {
     // ao vivo o relógio é do servidor (v2.65): resetar para 45 aqui
     // brigava com o prazo que o servidor já estava contando (a vez
@@ -1822,58 +1932,83 @@ function GameScreen({
     return () => clearInterval(iv);
   }, [hud?.aiming, hud?.gameOver, hud?.turn, paused, myTurn]);
 
-  // v2.68 (cronômetro travado num aparelho e certo no outro): a
-  // contagem é ancorada nos segundos que o SERVIDOR calculou e anda
-  // pelo relógio monotônico (performance.now) — a hora do aparelho
-  // não entra na conta, então um celular com a hora errada conta
-  // igual ao outro. Não congela durante a tacada em voo (era uma das
-  // causas do travamento: shotInFlight velho na tela = número parado)
-  // e continua descendo mesmo se o poll falhar; cada poll reancora
-  // sem fazer o número pular (ver liveClock.ts). Sem prazo (bola na
-  // mão) mostra 45. O servidor continua sendo a autoridade da falta.
+  // v2.68 (cronômetro travado num aparelho e certo no outro) +
+  // v2.77 (amigo do dono: "o cronômetro não se mexe"): a contagem é
+  // ancorada nos segundos que o SERVIDOR calculou e anda pelo
+  // relógio monotônico (performance.now) — a hora do aparelho não
+  // entra na conta. O tick NÃO depende de poll, re-render, vez de
+  // quem é, tacada em voo ou status da sessão: enquanto a tela da
+  // partida ao vivo existir, ele roda a cada 200 ms e também na
+  // volta do app para a frente (visibilitychange/focus/pageshow),
+  // para um intervalo estrangulado pelo Android nunca deixar o
+  // número congelado. Bola na mão tem prazo correndo no servidor,
+  // então o relógio anda também posicionando/esperando posicionar.
   useEffect(() => {
     if (!isLive) return;
-    const iv = setInterval(() => {
-      const s = liveSessionRef.current;
-      if (!s || s.status !== "playing") return;
+    const tick = () => {
       const secs = clockSecondsLeft(liveClockAnchorRef.current, performance.now());
       if (secs !== timeLeftRef.current) {
         timeLeftRef.current = secs;
         setTimeLeft(secs);
       }
-    }, 250);
-    return () => clearInterval(iv);
+    };
+    tick();
+    const iv = setInterval(tick, 200);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", tick);
+    window.addEventListener("pageshow", tick);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", tick);
+      window.removeEventListener("pageshow", tick);
+    };
   }, [isLive, gameKey]);
 
-  // Versão 2.45 (ao vivo): quando o relógio do servidor zera na minha
-  // vez, avisa o servidor para aplicar a falta (o poll aplicaria de
-  // qualquer jeito na próxima batida — isso só adianta o relógio).
-  // Versão 2.48 (timer): NÃO envia enquanto uma tacada minha estiver
-  // em voo — o tiro começou antes do prazo e o submit leva o
-  // shotStartedAt; mandar a falta aqui roubaria a vez no meio da física
+  // Prazo zerado: avisa o servidor para aplicar a falta — vale nos
+  // DOIS lados e em qualquer fase do turno (mirando, bola na mão ou
+  // esperando o adversário), porque quem espera também via o
+  // cronômetro parar no zero se o poll atrasasse. Não avisa com
+  // tacada em voo/rolando (o servidor protege esse caso, mas a
+  // resposta mexeria no replay). Se o aviso falhar (rede), tenta de
+  // novo a cada 2 s até o estado novo chegar — nunca fica no zero
+  // congelado.
   useEffect(() => {
-    if (!isLive || !launch.live || !myTurn || !hud?.aiming || hud.gameOver || paused) return;
-    if (timeLeft > 0 || liveTimeoutSentRef.current || liveShotInFlightRef.current) return;
-    liveTimeoutSentRef.current = true;
-    void api
-      .liveTimeout({ profileId: profile.id, sessionId: launch.live.sessionId })
-      .then(({ session }) => {
-        // v2.65: a resposta traz o prazo do PRÓXIMO turno — aplica na
-        // hora, sem esperar o poll (mesmo motivo do posicionamento)
-        applyLiveSessionNow(session);
-        applyAuthoritative(session, 320);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        liveTimeoutSentRef.current = false;
-      });
-  }, [isLive, myTurn, hud?.aiming, hud?.gameOver, paused, timeLeft]);
+    if (!isLive || !launch.live || paused || hud?.gameOver || finalWinner !== null) return;
+    if (timeLeft > 0 || liveView?.status !== "playing") return;
+    if (liveShotInFlightRef.current || liveView.shotInFlight || hud?.moving) return;
+    const attempt = () => {
+      if (liveTimeoutSentRef.current) return;
+      liveTimeoutSentRef.current = true;
+      void api
+        .liveTimeout({ profileId: profile.id, sessionId: launch.live!.sessionId })
+        .then(({ session }) => {
+          applyLiveSessionNow(session);
+          // só aplica no motor se não houver replay rolando; senão o
+          // estado entra pela fila normal do poll/replay
+          if (!liveReplayingRef.current) applyAuthoritative(session, 320);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          liveTimeoutSentRef.current = false;
+        });
+    };
+    attempt();
+    const iv = setInterval(attempt, 2000);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, paused, hud?.gameOver, finalWinner, timeLeft, liveView?.status, liveView?.shotInFlight, hud?.moving]);
 
   // a fresh (re)match clears the quick-chat and camera zoom leftovers
   useEffect(() => {
     setChatPhrase(null);
     setChatOpen(false);
     setZoomed(false);
+    resetPowerBar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
 
   const pickPhrase = (phrase: string) => {
@@ -1983,6 +2118,7 @@ function GameScreen({
   const plate = (p: 0 | 1) => {
     const isP0 = p === 0;
     const name = isP0 ? profile.name : cfg.opponentName;
+    const nameBadge: BadgeRole = isP0 ? badgeRoleOfProfile(profile) : (cfg.opponentBadgeRole ?? "player");
     const active = hud?.turn === p && !hud?.gameOver;
     const tray = trayFor(p);
     // Versão 2.24: the owner showed the two plates rendering at
@@ -2002,8 +2138,10 @@ function GameScreen({
     // da estrela de nível. A estrela saiu da linha do nome (foi para o
     // canto do avatar), o avatar encolheu para 38px e a fonte desce
     // mais degraus — o nome aparece COMPLETO, sem reticências.
+    // com o selo ✓ ao lado, desce um degrau para o nome seguir completo
+    const nameLen = name.length + (nameBadge !== "player" ? 2 : 0);
     const nameSize =
-      name.length >= 16 ? 9 : name.length >= 14 ? 10 : name.length >= 12 ? 11 : name.length >= 10 ? 12 : name.length >= 8 ? 13 : 14.5;
+      nameLen >= 16 ? 9 : nameLen >= 14 ? 10 : nameLen >= 12 ? 11 : nameLen >= 10 ? 12 : nameLen >= 8 ? 13 : 14.5;
     // level on the gold star: the player's real profile level; an AI
     // opponent shows its difficulty persona's level and an online
     // opponent their own real level
@@ -2092,7 +2230,7 @@ function GameScreen({
                 na beirada ficava estranho, principalmente o da Maridill);
                 sem margem lateral para o centro ser o centro de verdade. */}
             <p className="min-w-0 flex-1 text-center leading-tight font-black whitespace-nowrap text-white" style={{ fontSize: nameSize, letterSpacing: "-0.02em", textShadow: "0 1px 3px rgba(0,0,0,0.55)" }} title={name}>
-              {name}
+              <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.round(nameSize)} />
             </p>
           </div>
           {/* ball tray: empty circles while the table is open; once the
@@ -2499,6 +2637,9 @@ function GameScreen({
                 const eng = engineRef.current;
                 eng?.setCharging(false);
                 eng?.shoot();
+                // a tacada saiu com a força puxada; a barra volta ao
+                // zero na hora, pronta para a próxima mira
+                resetPowerBar();
               }}
             />
           </div>
@@ -3140,6 +3281,14 @@ function Lobby({
     refetchInterval: 30_000,
   });
   const friendsOnline = friendsPresenceQ.data?.onlineCount ?? 0;
+  // Chat com amigos (v2.77): selo vermelho de mensagens não lidas no
+  // botão Amigos (junto do verde de online) — poll leve de 20s.
+  const chatOverviewQ = useQuery({
+    queryKey: ["chat-overview", profile.id],
+    queryFn: () => api.getChatOverview({ profileId: profile.id }),
+    refetchInterval: 20_000,
+  });
+  const chatUnread = chatOverviewQ.data?.totalUnread ?? 0;
   // Versão 2.63: idioma do seletor nas Configurações.
   const { lang, setLang } = useLang();
   const [sheet, setSheet] = useState<GameMode | null>(null);
@@ -3252,6 +3401,7 @@ function Lobby({
     onClick: () => void,
     badge?: number,
     badgeTone: "red" | "green" = "red",
+    badge2?: number,
   ) => (
     <button type="button" className="gg-panel relative flex flex-col items-center gap-1.5 px-2 py-3" onClick={onClick}>
       <span className="text-[var(--gold)]">{icon}</span>
@@ -3259,6 +3409,11 @@ function Lobby({
       {badge !== undefined && badge > 0 && (
         <span className={`absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black text-white ${badgeTone === "green" ? "bg-green-500" : "bg-red-500"}`}>
           {badge}
+        </span>
+      )}
+      {badge2 !== undefined && badge2 > 0 && (
+        <span className="absolute top-1.5 left-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+          {badge2}
         </span>
       )}
     </button>
@@ -3281,7 +3436,7 @@ function Lobby({
         </div>
         <div className="flex items-center gap-3">
           <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
-          <p className="min-w-0 flex-1 truncate text-lg leading-tight font-black">{profile.name}</p>
+          <p className="min-w-0 flex-1 truncate text-lg leading-tight font-black"><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} /></p>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
               round buttons with 16px icons inside a single fitted capsule
@@ -3685,7 +3840,7 @@ function Lobby({
         {menuBtn(tr("Missões"), <Target size={24} />, () => go("missions"), pendingMissions)}
         {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"))}
         {menuBtn(tr("Anúncios"), <Clapperboard size={24} />, () => go("ads"))}
-        {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"), friendsOnline, "green")}
+        {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"), friendsOnline, "green", chatUnread)}
         {menuBtn(tr("Perfil"), <User size={24} />, () => go("profile"))}
         {isAdmin && menuBtn("Admin", <Shield size={24} />, () => go("admin"))}
       </div>
@@ -3888,7 +4043,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.76</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.77</p>
         </Modal>
       )}
     </div>
@@ -3910,6 +4065,7 @@ type OnlineOpponent = {
   avatar: string;
   level: number;
   photoUrl: string;
+  badgeRole: BadgeRole;
 };
 
 function OnlineScreen({
@@ -4035,6 +4191,7 @@ function OnlineScreen({
       config.opponentAvatarKey = opp.avatar;
       config.opponentPhotoUrl = opp.photoUrl || undefined;
       config.opponentLevel = opp.level;
+      config.opponentBadgeRole = opp.badgeRole;
       config.live = true;
       applyMatchBalls(config, session.matchBallsId);
       startMatch({ config, live: { sessionId: session.sessionId } });
@@ -4231,7 +4388,7 @@ function OnlineScreen({
             <div className="mx-auto mt-3 flex max-w-xs items-center gap-3 rounded-xl border border-[var(--border)] bg-black/30 p-3 text-left">
               <AvatarBadge avatarKey={opponent.avatar} size={52} frame="transparent" photoUrl={opponent.photoUrl || undefined} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-black">{opponent.name}</p>
+                <p className="truncate font-black"><PlayerName name={opponent.name} badgeRole={opponent.badgeRole} /></p>
                 <p className="text-xs font-bold text-[var(--dim)]">
                   {tr("Nv. {level}", { level: opponent.level })} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
                 </p>
@@ -4354,7 +4511,7 @@ function OnlineScreen({
             <div className="mx-auto mt-3 flex max-w-xs items-center gap-3 rounded-xl border border-[var(--border)] bg-black/30 p-3 text-left">
               <AvatarBadge avatarKey={invite.guest.avatar} size={52} frame="transparent" photoUrl={invite.guest.photoUrl || undefined} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-black">{invite.guest.name}</p>
+                <p className="truncate font-black"><PlayerName name={invite.guest.name} badgeRole={invite.guest.badgeRole} /></p>
                 <p className="text-xs font-bold text-[var(--dim)]">
                   {tr("Nv. {level}", { level: invite.guest.level })} · {invite.mode === "9ball" ? "9 Ball" : "8 Ball"}
                 </p>
@@ -4446,6 +4603,160 @@ function OnlineScreen({
 // Desafiar que já cria o código de convite. A presença vem do servidor
 // (getFriends) e só existe para amigos — a lista de jogadores
 // cadastrados (estranhos) não mostra status de ninguém.
+
+// ---------------------------------------------------------- chat amigos --
+// Versão 2.77: conversa 1 a 1 com amigos fora da partida. Poll leve de
+// 4s com a conversa aberta (10-20s nas listas/home) — sem push: a
+// mensagem nova aparece com o jogo aberto e o selo de não lidas
+// avisa na home. Só amigos conversam (servidor impõe).
+type ChatPartner = {
+  id: number;
+  name: string;
+  avatar: string;
+  photoUrl: string;
+  online: boolean;
+  badgeRole: BadgeRole;
+};
+
+function chatTimeLabel(at: number): string {
+  const d = new Date(at);
+  const now = new Date();
+  const time = d.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return `${tr("ontem")} ${time}`;
+  return `${d.toLocaleDateString(getLocale(), { day: "2-digit", month: "2-digit" })} ${time}`;
+}
+
+function FriendChatScreen({
+  profileId,
+  friend,
+  back,
+  toast,
+}: {
+  profileId: number;
+  friend: ChatPartner;
+  back: () => void;
+  toast: (m: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState("");
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const messagesQ = useQuery({
+    queryKey: ["chat-messages", profileId, friend.id],
+    queryFn: () => api.getChatMessages({ profileId, friendProfileId: friend.id }),
+    refetchInterval: 4_000,
+  });
+  const messages = messagesQ.data?.messages ?? [];
+  // abrir/ler a conversa limpa o selo de não lidas (o servidor marca
+  // como lidas na leitura) — atualiza a lista e a home
+  useEffect(() => {
+    if (messagesQ.data) {
+      void queryClient.invalidateQueries({ queryKey: ["chat-overview", profileId] });
+    }
+  }, [messagesQ.data, profileId, queryClient]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length]);
+  const send = useMutation({
+    mutationFn: async (body: string) =>
+      api.sendChatMessage({ profileId, friendProfileId: friend.id, body }),
+    onSuccess: () => {
+      setDraft("");
+      void queryClient.invalidateQueries({ queryKey: ["chat-messages", profileId, friend.id] });
+      void queryClient.invalidateQueries({ queryKey: ["chat-overview", profileId] });
+    },
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível enviar.")),
+  });
+  const submit = () => {
+    const body = draft.trim();
+    if (!body || send.isPending) return;
+    send.mutate(body);
+  };
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pb-2" style={{ height: "calc(100dvh - 6.5rem)" }}>
+      <div className="flex items-center gap-3 pt-4 pt-safe">
+        <button type="button" onClick={back} aria-label={tr("Voltar para Amigos")} className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
+          <ChevronLeft size={22} />
+        </button>
+        <span className="relative shrink-0">
+          <AvatarBadge avatarKey={friend.avatar} size={42} photoUrl={friend.photoUrl || undefined} />
+          <span aria-hidden className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#14082e] ${friend.online ? "bg-green-400" : "bg-zinc-500"}`} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block leading-tight font-black break-words"><PlayerName name={friend.name} badgeRole={friend.badgeRole} badgeSize={15} /></span>
+          <span className={`block text-xs font-black ${friend.online ? "text-green-400" : "text-zinc-400"}`}>
+            {friend.online ? tr("Online agora") : tr("Offline")}
+          </span>
+        </span>
+      </div>
+
+      <div ref={scrollRef} className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5" aria-live="polite">
+        {messagesQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando conversa…")}</p>}
+        {messagesQ.isError && (
+          <p className="gg-panel p-4 text-sm font-bold text-red-300">
+            {messagesQ.error instanceof Error ? tr(messagesQ.error.message) : tr("Não foi possível carregar a conversa.")}
+          </p>
+        )}
+        {!messagesQ.isPending && messages.length === 0 && (
+          <div className="gg-panel p-5 text-center">
+            <MessageCircle size={28} className="mx-auto text-[var(--gold)]" aria-hidden />
+            <p className="mt-2 font-black">{tr("Nenhuma mensagem ainda")}</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+              {tr("Manda a primeira mensagem para {name} aqui embaixo.", { name: friend.name })}
+            </p>
+          </div>
+        )}
+        {messages.map((m) => (
+          <div key={m.id} className={`flex ${m.fromMe ? "justify-end" : "justify-start"}`}>
+            <div
+              className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 ${m.fromMe ? "rounded-br-md text-white" : "gg-panel rounded-bl-md"}`}
+              style={m.fromMe ? { background: "linear-gradient(150deg,#7c3aed,#4c1d95)" } : undefined}
+            >
+              <p className="text-[15px] leading-snug font-semibold break-words whitespace-pre-wrap">{m.body}</p>
+              <p className={`mt-1 text-right text-[10px] font-black ${m.fromMe ? "text-white/70" : "text-[var(--dim)]"}`}>
+                {chatTimeLabel(m.createdAt)}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-3 flex items-end gap-2">
+        <label className="gg-panel min-w-0 flex-1 px-3.5 py-2.5">
+          <span className="sr-only">{tr("Escrever mensagem para {name}", { name: friend.name })}</span>
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value.slice(0, 500))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            rows={1}
+            maxLength={500}
+            placeholder={tr("Escrever mensagem…")}
+            className="max-h-28 w-full resize-none bg-transparent text-[15px] font-semibold outline-none placeholder:text-[var(--dim)]"
+          />
+        </label>
+        <button
+          type="button"
+          className="gg-btn-gold flex h-12 w-12 shrink-0 items-center justify-center disabled:opacity-45"
+          onClick={submit}
+          disabled={!draft.trim() || send.isPending}
+          aria-label={tr("Enviar mensagem")}
+        >
+          <Send size={19} aria-hidden />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function FriendsScreen({
   state,
   back,
@@ -4463,6 +4774,16 @@ function FriendsScreen({
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [viewProfileId, setViewProfileId] = useState<number | null>(null);
+  // Chat com amigos (v2.77): conversa aberta + lista de conversas com
+  // última mensagem e não lidas (poll leve de 10s nesta tela).
+  const [chatWith, setChatWith] = useState<ChatPartner | null>(null);
+  const chatOverviewQ = useQuery({
+    queryKey: ["chat-overview", profile.id],
+    queryFn: () => api.getChatOverview({ profileId: profile.id }),
+    refetchInterval: 10_000,
+  });
+  const conversations = chatOverviewQ.data?.conversations ?? [];
+  const unreadByFriend = new Map(conversations.map((c) => [c.friendId, c.unread]));
   const playersQ = useQuery({ queryKey: ["players"], queryFn: () => api.listPlayers({}) });
   const friendsQ = useQuery({
     queryKey: ["friends", profile.id],
@@ -4537,7 +4858,7 @@ function FriendsScreen({
       >
         {avatarWithStatus(f.avatar, f.photoUrl, f.online)}
         <span className="min-w-0 flex-1">
-          <span className="block leading-tight font-black break-words">{f.name}</span>
+          <span className="block leading-tight font-black break-words"><PlayerName name={f.name} badgeRole={f.badgeRole} /></span>
           <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
             {tr("Nível {level}", { level: f.level })} • {fmt(f.wins)} {tr("vitórias")}
           </span>
@@ -4548,10 +4869,23 @@ function FriendsScreen({
         </span>
         <ChevronRight size={18} className="shrink-0 text-[var(--dim)]" aria-hidden />
       </button>
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 grid grid-cols-3 gap-2">
         <button
           type="button"
-          className={`${f.online ? "gg-btn-primary" : "gg-btn-ghost"} flex flex-1 items-center justify-center gap-1.5 px-3 py-2.5 text-sm`}
+          className="gg-btn-gold relative flex items-center justify-center gap-1 px-2 py-2.5 text-[13px]"
+          onClick={() => setChatWith({ id: f.id, name: f.name, avatar: f.avatar, photoUrl: f.photoUrl, online: f.online, badgeRole: f.badgeRole })}
+          aria-label={tr("Conversar com {name}", { name: f.name })}
+        >
+          <MessageCircle size={15} aria-hidden />{tr("Conversar")}
+          {(unreadByFriend.get(f.id) ?? 0) > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+              {unreadByFriend.get(f.id)}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          className={`${f.online ? "gg-btn-primary" : "gg-btn-ghost"} flex items-center justify-center gap-1 px-2 py-2.5 text-[13px]`}
           onClick={() => onChallenge(f.name)}
           aria-label={tr("Desafiar {name} pra jogar online", { name: f.name })}
         >
@@ -4559,7 +4893,7 @@ function FriendsScreen({
         </button>
         <button
           type="button"
-          className="gg-btn-ghost flex shrink-0 items-center gap-1.5 px-3.5 py-2.5 text-sm text-red-300"
+          className="gg-btn-ghost flex items-center justify-center gap-1 px-2 py-2.5 text-[13px] text-red-300"
           disabled={remove.isPending}
           onClick={() => remove.mutate(f.id)}
           aria-label={tr("Remover {name} dos amigos", { name: f.name })}
@@ -4579,7 +4913,7 @@ function FriendsScreen({
       >
         {avatarWithStatus(p.avatar, p.photoUrl)}
         <span className="min-w-0 flex-1">
-          <span className="block leading-tight font-black break-words">{p.name}</span>
+          <span className="block leading-tight font-black break-words"><PlayerName name={p.name} badgeRole={p.badgeRole} /></span>
           <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
             {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {tr("vitórias")}
           </span>
@@ -4599,9 +4933,60 @@ function FriendsScreen({
 
   const loading = playersQ.isPending || friendsQ.isPending;
 
+  if (chatWith) {
+    return (
+      <FriendChatScreen
+        profileId={profile.id}
+        friend={chatWith}
+        back={() => setChatWith(null)}
+        toast={toast}
+      />
+    );
+  }
+
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title={tr("Amigos")} onBack={back} />
+      {conversations.length > 0 && (
+        <>
+          <h3 className="mt-4 mb-2 flex items-center gap-2 font-black">
+            <MessageCircle size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Conversas")}
+            {(chatOverviewQ.data?.totalUnread ?? 0) > 0 && (
+              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+                {chatOverviewQ.data?.totalUnread}
+              </span>
+            )}
+          </h3>
+          <ul className="space-y-2">
+            {conversations.map((c) => (
+              <li key={c.friendId}>
+                <button
+                  type="button"
+                  className="gg-panel flex w-full items-center gap-3 p-3 text-left"
+                  onClick={() => setChatWith({ id: c.friendId, name: c.name, avatar: c.avatar, photoUrl: c.photoUrl, online: c.online, badgeRole: c.badgeRole })}
+                  aria-label={tr("Conversar com {name}", { name: c.name })}
+                >
+                  {avatarWithStatus(c.avatar, c.photoUrl, c.online)}
+                  <span className="min-w-0 flex-1">
+                    <span className="block leading-tight font-black break-words"><PlayerName name={c.name} badgeRole={c.badgeRole} /></span>
+                    <span className={`mt-0.5 block truncate text-[13px] font-semibold ${c.unread > 0 ? "text-white" : "text-[var(--dim)]"}`}>
+                      {c.lastFromMe ? `${tr("Você")}: ` : ""}{c.lastBody}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-[11px] font-black text-[var(--dim)]">{chatTimeLabel(c.lastAt)}</span>
+                    {c.unread > 0 && (
+                      <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+                        {c.unread}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <p className="mt-3 text-sm leading-relaxed font-semibold text-[var(--dim)]">
         {tr("Toque num amigo para ver o perfil dele. Quem está com a bolinha verde está online agora — toque em Desafiar para criar o código da partida.")}
       </p>
@@ -7548,6 +7933,7 @@ type HeroProfileData = {
   likeCount: number;
   likedByMe: boolean;
   isOwn: boolean;
+  badgeRole?: BadgeRole;
 };
 
 /** Cartão do jogador da foto de referência: avatar, nome + lápis,
@@ -7622,7 +8008,7 @@ function ProfileHeroCard({
           ) : (
             <div className="flex items-center gap-1.5">
               <h2 className="truncate text-[18px] leading-tight font-black whitespace-nowrap" title={data.name}>
-                {data.name}
+                <PlayerName name={data.name} badgeRole={data.badgeRole ?? "player"} badgeSize={16} />
               </h2>
               {onEditName && (
                 <button
@@ -8079,6 +8465,7 @@ function PlayerCardModal({
                   likeCount: data.likeCount,
                   likedByMe: data.likedByMe,
                   isOwn,
+                  badgeRole: data.badgeRole,
                 }}
                 onToggleLike={isOwn ? undefined : () => likeMut.mutate()}
                 likeBusy={likeMut.isPending}
@@ -8192,6 +8579,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             likeCount: state.likeCount,
             likedByMe: false,
             isOwn: true,
+            badgeRole: badgeRoleOfProfile(profile),
           }}
           onEditName={startRename}
           editingName={editingName}
@@ -8231,14 +8619,14 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
                     {m.opponentProfileId ? (
                       <button
                         type="button"
-                        className="font-black text-[var(--gold)] underline decoration-[var(--gold)]/50 underline-offset-2"
+                        className="font-black text-white underline decoration-white/40 underline-offset-2"
                         onClick={() => setViewProfileId(m.opponentProfileId)}
                         aria-label={tr("Ver o perfil de {name}", { name: m.opponentName })}
                       >
-                        {m.opponentName}
+                        <PlayerName name={m.opponentName} badgeRole={m.opponentBadgeRole} badgeSize={12} />
                       </button>
                     ) : (
-                      m.opponentName
+                      <PlayerName name={m.opponentName} badgeRole={m.opponentBadgeRole} badgeSize={12} />
                     )}
                   </>
                 ) : (
@@ -8730,8 +9118,8 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
               </span>
               <AvatarBadge avatarKey={r.avatar} size={36} photoUrl={r.photoUrl || undefined} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-black">
-                  {r.name} {r.me && <span className="text-xs text-[var(--gold)]">{tr("(você)")}</span>}
+                <span className="block leading-tight font-black break-words">
+                  <PlayerName name={r.name} badgeRole={r.badgeRole} /> {r.me && <span className="text-xs whitespace-nowrap text-[var(--gold)]">{tr("(você)")}</span>}
                 </span>
                 <span className="block text-[11px] font-semibold text-[var(--dim)]">
                   {tr("Nível {level}", { level: r.level })} • {r.seasonWins} {r.seasonWins === 1 ? tr("vitória") : tr("vitórias")} {tr("na temporada")}
@@ -9012,7 +9400,7 @@ function fmtEventDate(iso: string | null): string | null {
  * ligando quem venceu para a próxima fase, vencedor destacado em
  * dourado, fase atual marcada e campeão no fim. Vagas vazias mostram
  * "Aguardando jogador" — nunca um bot. */
-function BracketView({ bracket, profileName }: { bracket: BracketMatch[]; profileName: string }) {
+function BracketView({ bracket, profileName, badgeByName }: { bracket: BracketMatch[]; profileName: string; badgeByName?: Map<string, BadgeRole> }) {
   const byStage = (stage: string) => bracket.filter((m) => m.stage === stage);
   const quarters = byStage("quarters");
   const semis = byStage("semis");
@@ -9036,7 +9424,7 @@ function BracketView({ bracket, profileName }: { bracket: BracketMatch[]; profil
               : "bg-black/30"
         } ${name === profileName ? "ring-1 ring-[var(--accent)]" : ""}`}
       >
-        <span className="min-w-0 truncate">{waiting ? tr("Aguardando jogador") : name}</span>
+        <span className="min-w-0 truncate">{waiting ? tr("Aguardando jogador") : <PlayerName name={name} badgeRole={badgeByName?.get(name) ?? "player"} badgeSize={12} />}</span>
         {won && <Trophy size={13} className="shrink-0" aria-label={tr("Vencedor")} />}
       </span>
     );
@@ -9159,6 +9547,10 @@ function TournamentsScreen({
   });
 
   const tournaments = listQ.data?.tournaments ?? [];
+  const badgeByName = new Map<string, BadgeRole>(
+    (playersQ.data?.players ?? []).map((p) => [p.name, p.badgeRole]),
+  );
+  badgeByName.set(profile.name, badgeRoleOfProfile(profile));
   const joinedActive = tournaments.find((t) => t.status === "active" && t.joined);
   const finished = tournaments.filter((t) => t.status === "finished");
   const myNext = joinedActive
@@ -9194,6 +9586,7 @@ function TournamentsScreen({
       config.opponentAvatarKey = opp.avatar;
       config.opponentPhotoUrl = opp.photoUrl || undefined;
       config.opponentLevel = opp.level;
+      config.opponentBadgeRole = opp.badgeRole;
       config.live = true;
       applyMatchBalls(config, session.matchBallsId);
       startMatch({
@@ -9303,7 +9696,7 @@ function TournamentsScreen({
           <h3 className="mb-1 font-black">{joinedActive.name} — chave do torneio</h3>
           <p className="mb-3 text-xs font-semibold text-[var(--dim)]">{tr("Prêmio:")}<span className="text-[var(--gold)]">{tournamentPrizeText(joinedActive)}</span>
           </p>
-          <BracketView bracket={joinedActive.bracket} profileName={profile.name} />
+          <BracketView bracket={joinedActive.bracket} profileName={profile.name} badgeByName={badgeByName} />
           {myNext && (
             <button
               type="button"
@@ -9352,7 +9745,7 @@ function TournamentsScreen({
                       <Crown size={15} aria-hidden /> {tr("Campeão")}: {champion}
                     </p>
                   )}
-                  <BracketView bracket={t.bracket} profileName={profile.name} />
+                  <BracketView bracket={t.bracket} profileName={profile.name} badgeByName={badgeByName} />
                 </div>
               );
             })}
@@ -9374,6 +9767,22 @@ function AppShell() {
     return v ? Number(v) : null;
   });
   const [screen, setScreen] = useState<Screen>("lobby");
+  const [sessionNotice, setSessionNotice] = useState(false);
+  // Sessão morta (v2.77): o wrapper da API apaga token/perfil e dispara
+  // este evento uma vez; aqui o app sai limpo para a tela de Entrar com
+  // "Sua sessão expirou, entre de novo" — sem loop de getState com
+  // token morto e sem parecer senha errada.
+  useEffect(() => {
+    const onExpired = () => {
+      setSessionNotice(true);
+      setProfileId(null);
+      setLaunch(null);
+      setScreen("lobby");
+      void queryClient.removeQueries({ queryKey: ["state"] });
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, [queryClient]);
   // Desafio direto da tela de Amigos (v2.76): nome do amigo desafiado;
   // a tela Online consome e cria o código de convite sozinha.
   const [challengeName, setChallengeName] = useState<string | null>(null);
@@ -9412,7 +9821,29 @@ function AppShell() {
         sessionToken: localStorage.getItem("gg-session") ?? undefined,
       }),
     enabled: profileId != null,
+    // Sessão inválida não se repete: era isso que gerava 3 eventos
+    // sessao_invalida_leitura em 3 segundos no registro do Admin.
+    retry: (failureCount, error) => !isSessionError(error) && failureCount < 3,
   });
+
+  // Reserva da saída limpa: se o erro de sessão chegar pela query antes
+  // do evento do wrapper, limpa do mesmo jeito (uma vez só).
+  useEffect(() => {
+    if (stateQ.error && isSessionError(stateQ.error)) clearExpiredSession();
+  }, [stateQ.error]);
+
+  // Salário de admin (v2.77): quando o salário mensal cai (primeira
+  // atividade a partir do dia 1º), o servidor manda o aviso uma vez
+  // no estado — aqui vira toast e o saldo já vem atualizado.
+  const salaryNoticeRef = useRef<string | null>(null);
+  useEffect(() => {
+    const notice = stateQ.data?.adminSalaryNotice;
+    if (!notice || profileId == null) return;
+    const key = `${profileId}:${notice.month}`;
+    if (salaryNoticeRef.current === key) return;
+    salaryNoticeRef.current = key;
+    toast(tr("Salário de admin: +{n} diamantes", { n: fmt(notice.amount) }));
+  }, [stateQ.data?.adminSalaryNotice, profileId]);
 
   // Painel Admin live catalog: edited/new/removed shop items from the server
   // are applied over the built-in catalog, then a tick re-renders the app so
@@ -9492,6 +9923,7 @@ function AppShell() {
     // Sessão de login (Versão 2.46): o token prova que este aparelho
     // entrou com a senha do dono — as ações de Admin exigem ele.
     if (sessionToken) localStorage.setItem("gg-session", sessionToken);
+    setSessionNotice(false);
     setProfileId(id);
     setScreen("lobby");
   };
@@ -9574,7 +10006,7 @@ function AppShell() {
   if (profileId == null) {
     return (
       <div className="min-h-dvh" style={{ background: "radial-gradient(120% 90% at 50% 0%, #2a1350 0%, #07030d 60%)" }}>
-        <Splash onEnter={enterProfile} />
+        <Splash onEnter={enterProfile} sessionNotice={sessionNotice} />
         <Toast msg={toastMsg} />
       </div>
     );

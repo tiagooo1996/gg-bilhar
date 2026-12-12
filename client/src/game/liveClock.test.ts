@@ -67,7 +67,7 @@ describe("contagem ancorada (sem depender da hora do aparelho)", () => {
     expect(clockSecondsLeft(anchor, 30_000)).toBe(25);
   });
 
-  test("sem prazo (bola na mão) mostra o turno cheio", () => {
+  test("sem prazo (sessão antiga) mostra o turno cheio", () => {
     const noDeadline = makeClockAnchor({
       deadlineMs: 0,
       secondsLeft: 45,

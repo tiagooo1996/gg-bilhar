@@ -48,6 +48,10 @@ import {
   type LiveState,
 } from "./live";
 
+// Cargo público do nome colorido (v2.77): dono vermelho + ✓, admin
+// amarelo + ✓, jogador comum normal. Ver badgeRoleOf.
+const badgeRoleSchema = z.enum(["owner", "admin", "player"]);
+
 // ---------------------------------------------------------------- catalog --
 // Server-side copy of the shop catalog (id -> price/category). The client
 // renders names/rarity from its own catalog; prices are always validated here.
@@ -988,6 +992,7 @@ const matchmakingResponse = z.object({
       avatar: z.string(),
       level: z.number(),
       photoUrl: z.string(),
+      badgeRole: badgeRoleSchema,
     })
     .nullable(),
 });
@@ -1142,6 +1147,7 @@ async function matchmakingState(
         avatar: p.avatar,
         level: p.level,
         photoUrl: await photoUrlFor(ctx, p),
+        badgeRole: await badgeRoleOf(ctx, p),
       };
     }
   }
@@ -1179,6 +1185,7 @@ const invitePerson = z.object({
   avatar: z.string(),
   level: z.number(),
   photoUrl: z.string(),
+  badgeRole: badgeRoleSchema,
 });
 
 const inviteResponse = z.object({
@@ -1211,6 +1218,7 @@ async function publicPerson(
     avatar: p.avatar,
     level: p.level,
     photoUrl: await photoUrlFor(ctx, p),
+    badgeRole: await badgeRoleOf(ctx, p),
   };
 }
 
@@ -1999,6 +2007,11 @@ const profileShape = z.object({
   // e se foi marcada como apagada pelo Admin.
   hasPassword: z.boolean(),
   deleted: z.boolean(),
+  // Cargo (v2.77): 'player' comum ou 'admin' (staff, painel limitado).
+  // isOwner é o dono de verdade (ADMIN_EMAIL/primeiro perfil) — vale
+  // acima do cargo e nunca vem da coluna role.
+  role: z.enum(["player", "admin"]),
+  isOwner: z.boolean(),
 });
 
 type ProfileRow = typeof schema.profiles.$inferSelect;
@@ -2045,6 +2058,8 @@ async function toProfile(ctx: Ctx, row: ProfileRow) {
     hasPassword: (row.passwordHash ?? "").length > 0,
     // Versão 2.53 (M1): conta marcada como apagada pelo Admin.
     deleted: (row.deleted ?? 0) === 1,
+    role: row.role === "admin" ? ("admin" as const) : ("player" as const),
+    isOwner: await isOwnerProfile(ctx, row.id),
   };
 }
 
@@ -2189,6 +2204,39 @@ function isOnlineAt(lastSeenAt: number, now: number): boolean {
   return lastSeenAt > 0 && now - lastSeenAt <= PRESENCE_ONLINE_MS;
 }
 
+// Chat entre amigos (v2.77): conversa 1 a 1 fora da partida. Só quem
+// é amigo pode ler/mandar — a lista de amigos é direcionada (A
+// adicionou B), então vale qualquer direção: quem foi adicionado
+// consegue responder mesmo sem ter adicionado de volta. Estranho
+// (nenhuma direção) não lê nem manda. Limites anti-spam básicos:
+// texto até 500 caracteres e no máximo 20 mensagens por minuto.
+const CHAT_MAX_BODY = 500;
+const CHAT_RATE_LIMIT = 20;
+const CHAT_RATE_WINDOW_MS = 60_000;
+
+async function areFriends(ctx: Ctx, a: number, b: number): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: schema.friends.id })
+    .from(schema.friends)
+    .where(
+      or(
+        and(eq(schema.friends.profileId, a), eq(schema.friends.friendProfileId, b)),
+        and(eq(schema.friends.profileId, b), eq(schema.friends.friendProfileId, a)),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+async function requireChatFriend(ctx: Ctx, me: number, other: number): Promise<void> {
+  if (other === me) throw new Error("Você não pode conversar com você mesmo.");
+  await loadProfile(ctx, other);
+  if (!(await areFriends(ctx, me, other))) {
+    throw new Error("Só amigos podem conversar. Adicione esse jogador como amigo primeiro.");
+  }
+}
+
 async function enforceBan(ctx: Ctx, row: ProfileRow): Promise<void> {
   const db = ctx.db<typeof schema>();
   const now = Date.now();
@@ -2267,12 +2315,38 @@ function riskNote(signals: string[]): string {
   return ` [risco ${r.score}/100 · ${r.level} · ${r.action}]`;
 }
 
+// Estrangulamento do evento de sessão inválida na leitura (v2.77):
+// um cliente antigo/preso repetindo getState com token morto gerava
+// vários `sessao_invalida_leitura` em segundos e enchia o registro do
+// Admin. O cliente novo sai limpo na primeira recusa; aqui, mesmo um
+// cliente velho só grava 1 evento por perfil a cada 10 minutos. Os
+// demais eventos de segurança não são estrangulados.
+const INVALID_SESSION_LOG_WINDOW_MS = 10 * 60_000;
+const invalidSessionLogByDb = new WeakMap<object, Map<number, number>>();
+
 async function logSecurityEvent(
   ctx: Ctx,
   profileId: number | null,
   kind: string,
   detail: string,
 ): Promise<void> {
+  if (kind === "sessao_invalida_leitura" && profileId !== null) {
+    const dbKey = ctx.db() as object;
+    let byProfile = invalidSessionLogByDb.get(dbKey);
+    if (!byProfile) {
+      byProfile = new Map();
+      invalidSessionLogByDb.set(dbKey, byProfile);
+    }
+    const now = Date.now();
+    const last = byProfile.get(profileId) ?? 0;
+    if (now - last < INVALID_SESSION_LOG_WINDOW_MS) return;
+    byProfile.set(profileId, now);
+    if (byProfile.size > 10_000) {
+      for (const [id, at] of byProfile) {
+        if (now - at >= INVALID_SESSION_LOG_WINDOW_MS) byProfile.delete(id);
+      }
+    }
+  }
   try {
     const db = ctx.db<typeof schema>();
     await db.insert(schema.securityEvents).values({ profileId, kind, detail });
@@ -2481,16 +2555,26 @@ async function creditAdView(
 }
 
 // ------------------------------------------------------- admin access --
-// Only the owner profile may use the Painel Admin. The owner is the profile
-// whose login e-mail matches the ADMIN_EMAIL environment variable; when the
-// variable is not set, the fallback owner is the first profile ever created
-// (lowest id) — on the live game that is the owner's own account. Every
-// admin action must call requireAdmin with the caller's profile id first; a
-// denied attempt is logged as a security event for the AntiXit tab.
+// Painel Admin em dois níveis (v2.77):
+// - DONO: perfil cujo e-mail bate com ADMIN_EMAIL (sem a variável, o
+//   primeiro perfil criado). Acesso total, com sessão + PIN.
+// - ADMIN/STAFF (cargo, profiles.role = 'admin', dado só pelo dono):
+//   painel LIMITADO de moderação — ver jogadores, banir/desbanir,
+//   registro de ações/segurança e liberar/fechar torneios já criados.
+//   Acesso pelo cargo + sessão dele, SEM o PIN do dono. Dinheiro,
+//   preços, itens, economia, PIN, cargos e banco continuam só do dono
+//   e o servidor nega mesmo chamando a API direto (requireAdmin).
+// Toda ação de painel chama requireAdmin (só dono) ou
+// requireStaffOrOwner (moderação) antes de qualquer efeito.
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
+
+let cachedFirstProfileId: number | null = null;
 
 async function isOwnerProfile(ctx: Ctx, profileId: number): Promise<boolean> {
   const db = ctx.db<typeof schema>();
+  if (!ADMIN_EMAIL && cachedFirstProfileId !== null) {
+    return cachedFirstProfileId === profileId;
+  }
   const rows = await db
     .select()
     .from(schema.profiles)
@@ -2504,15 +2588,197 @@ async function isOwnerProfile(ctx: Ctx, profileId: number): Promise<boolean> {
     .from(schema.profiles)
     .orderBy(schema.profiles.id)
     .limit(1);
-  return first[0]?.id === profileId;
+  cachedFirstProfileId = first[0]?.id ?? null;
+  return cachedFirstProfileId === profileId;
 }
 
-// Fotos com requisito (Versão 2.60): o servidor é a autoridade do
-// desbloqueio — o cliente só mostra o requisito. Não existe papel de
-// moderador/staff no código (o "Staff" dos torneios é só o dono
-// liberando evento), então moderador/staff E dono usam o mesmo
-// critério: isOwnerProfile (ADMIN_EMAIL ou primeiro perfil). Se um
-// dia existir um papel de moderador, basta trocar isStaffProfile.
+/**
+ * Cargo público para o nome colorido (v2.77): dono = vermelho + ✓,
+ * admin/staff = amarelo + ✓, jogador comum = nome normal. Vai junto
+ * de toda resposta que traz nome de jogador — é público por design.
+ */
+async function badgeRoleOf(
+  ctx: Ctx,
+  row: { id: number; email?: string | null; role?: string | null },
+): Promise<"owner" | "admin" | "player"> {
+  if (ADMIN_EMAIL) {
+    if ((row.email ?? "").trim().toLowerCase() === ADMIN_EMAIL) return "owner";
+  } else if (await isOwnerProfile(ctx, row.id)) {
+    return "owner";
+  }
+  return row.role === "admin" ? "admin" : "player";
+}
+
+
+/** Cargo gravado no perfil: 'admin' = staff com painel limitado. */
+async function profileRole(ctx: Ctx, profileId: number): Promise<"player" | "admin"> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ role: schema.profiles.role })
+    .from(schema.profiles)
+    .where(eq(schema.profiles.id, profileId))
+    .limit(1);
+  return rows[0]?.role === "admin" ? "admin" : "player";
+}
+
+/** Staff = tem o cargo de admin OU é o dono. */
+async function isStaffProfile(ctx: Ctx, profileId: number): Promise<boolean> {
+  if (await isOwnerProfile(ctx, profileId)) return true;
+  return (await profileRole(ctx, profileId)) === "admin";
+}
+
+type PanelRole = "owner" | "admin" | "player";
+
+async function effectivePanelRole(ctx: Ctx, profileId: number): Promise<PanelRole> {
+  if (await isOwnerProfile(ctx, profileId)) return "owner";
+  return (await profileRole(ctx, profileId)) === "admin" ? "admin" : "player";
+}
+
+// ------------------------------------------------ salário de admin -----
+// Versão 2.77: quem tem o cargo de admin recebe um salário mensal em
+// diamantes (padrão 3.000, editável pelo dono na área de Cargos),
+// creditado pelo servidor no dia 1º do mês (horário de Brasília) na
+// primeira atividade/login a partir daí. Uma vez por mês por admin:
+// a chave de idempotência do ledger (admin-salary:<id>:<AAAA-MM>)
+// garante que login repetido não duplica. O dono NÃO recebe. Admin
+// nomeado no meio do mês só recebe a partir do próximo dia 1º
+// (roleGrantedAt precisa ser anterior ao início do mês). Cargo
+// tirado = salário para; o que já caiu fica.
+const ADMIN_SALARY_KEY = "adminSalaryGems";
+const ADMIN_SALARY_DEFAULT = 3000;
+
+async function adminSalaryAmount(ctx: Ctx): Promise<number> {
+  const raw = await getTextSetting(ctx, ADMIN_SALARY_KEY);
+  const n = raw != null ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : ADMIN_SALARY_DEFAULT;
+}
+
+/** Ano/mês no horário de Brasília (America/Sao_Paulo). */
+function brasiliaYearMonth(now: Date): { year: number; month: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string) => Number(parts.find((x) => x.type === t)?.value ?? "0");
+  return { year: get("year"), month: get("month") };
+}
+
+/** Epoch-ms do dia 1º 00:00 em Brasília (UTC-3, sem horário de verão). */
+function brasiliaMonthStartMs(year: number, month: number): number {
+  return Date.UTC(year, month - 1, 1, 3, 0, 0);
+}
+
+function salaryMonthKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+/** Último salário pago a um perfil (ledger), ou null. */
+async function lastAdminSalary(
+  ctx: Ctx,
+  profileId: number,
+): Promise<{ amount: number; at: number } | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.ledger)
+    .where(
+      and(
+        eq(schema.ledger.profileId, profileId),
+        eq(schema.ledger.reason, "admin_salary"),
+      ),
+    )
+    .orderBy(desc(schema.ledger.id))
+    .limit(1);
+  const r = rows[0];
+  return r ? { amount: r.delta, at: r.createdAt.getTime() } : null;
+}
+
+/** Quando cai o próximo salário deste admin (epoch-ms do dia 1º). */
+async function nextAdminSalaryAt(
+  ctx: Ctx,
+  profile: { id: number; roleGrantedAt?: number | null },
+  now: Date,
+): Promise<number> {
+  const { year, month } = brasiliaYearMonth(now);
+  const start = brasiliaMonthStartMs(year, month);
+  const grantedAt = profile.roleGrantedAt ?? 0;
+  const last = await lastAdminSalary(ctx, profile.id);
+  const paidThisMonth = last !== null && last.at >= start;
+  if (grantedAt > 0 && grantedAt < start && !paidThisMonth) return start;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextYear = month === 12 ? year + 1 : year;
+  return brasiliaMonthStartMs(nextYear, nextMonth);
+}
+
+/**
+ * Credita o salário do mês se este perfil tem direito agora.
+ * Devolve o aviso para o cliente (valor + mês) só quando creditou
+ * nesta chamada; nos outros casos, null.
+ */
+async function claimAdminSalary(
+  ctx: Ctx,
+  profileId: number,
+): Promise<{ amount: number; month: string } | null> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.profiles)
+    .where(eq(schema.profiles.id, profileId)).limit(1);
+  const profile = rows[0];
+  if (!profile || profile.deleted === 1) return null;
+  if (profile.role !== "admin") return null;
+  if (await isOwnerProfile(ctx, profileId)) return null;
+  const now = new Date();
+  const { year, month } = brasiliaYearMonth(now);
+  const start = brasiliaMonthStartMs(year, month);
+  // nomeado neste mês: primeiro salário só no próximo dia 1º
+  if (!profile.roleGrantedAt || profile.roleGrantedAt >= start) return null;
+  const monthKey = salaryMonthKey(year, month);
+  const idempotencyKey = `admin-salary:${profileId}:${monthKey}`;
+  const existing = await db
+    .select({ id: schema.ledger.id })
+    .from(schema.ledger)
+    .where(eq(schema.ledger.idempotencyKey, idempotencyKey))
+    .limit(1);
+  if (existing[0]) return null;
+  const amount = await adminSalaryAmount(ctx);
+  if (amount <= 0) return null;
+  // Reserva a chave no ledger ANTES de creditar: se duas atividades
+  // simultâneas passarem juntas, o índice único deixa uma só linha —
+  // e só quem gravou a linha credita (sem duplicar diamantes).
+  let reserved = false;
+  try {
+    await db.insert(schema.ledger).values({
+      profileId,
+      delta: amount,
+      reason: "admin_salary",
+      balanceAfter: profile.gems + amount,
+      currency: "gems",
+      idempotencyKey,
+    });
+    reserved = true;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/unique/i.test(msg)) throw e;
+  }
+  if (!reserved) return null;
+  const balance = await creditGems(ctx, profileId, amount);
+  if (balance !== null && balance !== profile.gems + amount) {
+    // saldo mudou no meio do caminho: corrige o balanceAfter da linha
+    await db.update(schema.ledger).set({ balanceAfter: balance })
+      .where(eq(schema.ledger.idempotencyKey, idempotencyKey));
+  }
+  await logAdminAction(
+    ctx, profileId, "adminSalary", profileId,
+    JSON.stringify({ mes: monthKey, diamantes: amount }),
+  );
+  ctx.invalidateQueries();
+  return { amount, month: monthKey };
+}
+
+// Fotos com requisito (Versão 2.60; cargo de verdade na v2.77): o
+// servidor é a autoridade do desbloqueio — o cliente só mostra o
+// requisito. A foto Moderador é de quem tem o cargo de admin (ou é o
+// dono); a foto Dono continua exclusiva do dono.
 //
 // Vitórias ONLINE: conta só linhas do histórico com won=1 e
 // origin='online' — vitória contra a IA ('ia') ou local NÃO conta.
@@ -2541,7 +2807,7 @@ async function photoUnlockStatus(
     return ok ? { unlocked: true, requirement: "" } : { unlocked: false, requirement: "Exclusiva do dono" };
   }
   if (def.staffOnly) {
-    const ok = await isOwnerProfile(ctx, profileId);
+    const ok = await isStaffProfile(ctx, profileId);
     return ok ? { unlocked: true, requirement: "" } : { unlocked: false, requirement: "Exclusiva para moderadores" };
   }
   if (def.unlockOnlineWins) {
@@ -2591,6 +2857,12 @@ async function verifyAdminPin(ctx: Ctx, pin: string | undefined): Promise<boolea
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// Um token por aparelho (v2.77, política confirmada): login novo NÃO
+// invalida as sessões anteriores — o jogador fica logado no site e no
+// app ao mesmo tempo. Quem derruba todas é banimento/reset/delete
+// (applyPunishment e ações Admin apagam todas as sessões do perfil) e
+// o logoutAll. Não há troca de senha no jogo hoje; se ela nascer,
+// deve apagar todas as sessões como o banimento faz.
 async function createSession(ctx: Ctx, profileId: number): Promise<string> {
   const db = ctx.db<typeof schema>();
   const token = randomUUID();
@@ -2724,10 +2996,22 @@ async function requireSession(
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_LOCK_MS = 15 * 60_000;
 type PinBucket = { failures: number; blockedUntil: number };
-const pinAttempts = new Map<number, PinBucket>();
+// Baldes por banco (WeakMap pela instância do db): em produção é um
+// banco só; nos testes cada arquivo tem o seu e o bloqueio de um não
+// vaza para o outro.
+const pinAttemptsByDb = new WeakMap<object, Map<number, PinBucket>>();
+function pinAttempts(ctx: Ctx): Map<number, PinBucket> {
+  const db = ctx.db() as object;
+  let map = pinAttemptsByDb.get(db);
+  if (!map) {
+    map = new Map();
+    pinAttemptsByDb.set(db, map);
+  }
+  return map;
+}
 
 async function checkPinAttempts(ctx: Ctx, profileId: number): Promise<void> {
-  const bucket = pinAttempts.get(profileId);
+  const bucket = pinAttempts(ctx).get(profileId);
   if (bucket && bucket.blockedUntil > Date.now()) {
     await logSecurityEvent(
       ctx,
@@ -2740,7 +3024,7 @@ async function checkPinAttempts(ctx: Ctx, profileId: number): Promise<void> {
 }
 
 async function recordPinFailure(ctx: Ctx, profileId: number): Promise<void> {
-  const bucket = pinAttempts.get(profileId) ?? { failures: 0, blockedUntil: 0 };
+  const bucket = pinAttempts(ctx).get(profileId) ?? { failures: 0, blockedUntil: 0 };
   bucket.failures += 1;
   if (bucket.failures >= PIN_MAX_ATTEMPTS) {
     bucket.blockedUntil = Date.now() + PIN_LOCK_MS;
@@ -2752,11 +3036,11 @@ async function recordPinFailure(ctx: Ctx, profileId: number): Promise<void> {
       `PIN do Admin bloqueado por 15 minutos após ${PIN_MAX_ATTEMPTS} tentativas erradas.`,
     );
   }
-  pinAttempts.set(profileId, bucket);
+  pinAttempts(ctx).set(profileId, bucket);
 }
 
-function resetPinAttempts(profileId: number): void {
-  pinAttempts.delete(profileId);
+function resetPinAttempts(ctx: Ctx, profileId: number): void {
+  pinAttempts(ctx).delete(profileId);
 }
 
 /** verifyAdminPin com limite de tentativas (M2): conta o erro, cobra
@@ -2768,7 +3052,7 @@ async function verifyAdminPinLimited(
 ): Promise<boolean> {
   await checkPinAttempts(ctx, profileId);
   const ok = await verifyAdminPin(ctx, pin);
-  if (ok) resetPinAttempts(profileId);
+  if (ok) resetPinAttempts(ctx, profileId);
   else await recordPinFailure(ctx, profileId);
   return ok;
 }
@@ -2947,7 +3231,12 @@ async function requireOwnerSession(
   // o registro são a proteção, sem punição automática.
   try {
     const caller = await loadProfileRaw(ctx, callerProfileId);
-    if (!(await isOwnerProfile(ctx, callerProfileId))) {
+    // Staff com cargo tentando função só do dono: negado e registrado,
+    // mas SEM punição — ele tem painel legítimo, só passou do limite.
+    if (
+      !(await isOwnerProfile(ctx, callerProfileId)) &&
+      (await profileRole(ctx, callerProfileId)) !== "admin"
+    ) {
       await recordInfraction(
         ctx,
         caller.id,
@@ -2959,7 +3248,34 @@ async function requireOwnerSession(
   } catch {
     // perfil inexistente: nada a punir — a negação já protegeu
   }
-  throw new Error("Acesso negado — somente o dono pode usar o Painel Admin.");
+  throw new Error("Acesso negado — esta função é somente do dono.");
+}
+
+/**
+ * Painel limitado do staff (v2.77): dono entra com sessão + PIN (como
+ * sempre); admin com cargo entra com a sessão dele, sem PIN. Jogador
+ * comum é negado (e a tentativa falsa de Admin continua punida como
+ * antes). Devolve o cargo de quem chamou.
+ */
+async function requireStaffOrOwner(
+  ctx: Ctx,
+  callerProfileId: number,
+  sessionToken?: string,
+  pin?: string,
+): Promise<"owner" | "admin"> {
+  if (await isOwnerProfile(ctx, callerProfileId)) {
+    await requireAdmin(ctx, callerProfileId, sessionToken, pin);
+    return "owner";
+  }
+  if (
+    (await profileRole(ctx, callerProfileId)) === "admin" &&
+    (await verifySession(ctx, callerProfileId, sessionToken))
+  ) {
+    return "admin";
+  }
+  // sem cargo ou sem sessão: mesmo caminho de negação do painel
+  await requireOwnerSession(ctx, callerProfileId, sessionToken);
+  throw new Error("Acesso negado — somente o dono ou um admin podem usar o Painel Admin.");
 }
 
 // Dono + sessão válida + PIN de segurança. O PIN errado NÃO pune: quem
@@ -3197,11 +3513,18 @@ const stateResponse = z.object({
       tournamentStage: z.string().nullable(),
       /** Id do adversário online (Versão 2.55) — abre o card dele. */
       opponentProfileId: z.number().nullable(),
+      opponentBadgeRole: badgeRoleSchema,
       createdAt: z.string(),
     }),
   ),
   /** Likes recebidos no perfil (Versão 2.55) — popularidade. */
   likeCount: z.number(),
+  // Salário de admin (v2.77): aviso quando o salário mensal acabou de
+  // cair nesta leitura (null nos outros casos) — o cliente mostra o
+  // toast "Salário de admin: +X diamantes".
+  adminSalaryNotice: z
+    .object({ amount: z.number(), month: z.string() })
+    .nullable(),
   /** Vitórias online e fotos desbloqueadas (Versão 2.60): o cliente
    * usa onlineWins para mostrar o progresso e unlockedPhotos para
    * saber quais fotos o perfil já pode equipar. */
@@ -3240,11 +3563,21 @@ const stateResponse = z.object({
   }),
 });
 
-async function buildState(ctx: Ctx, profileId: number) {
+async function buildState(
+  ctx: Ctx,
+  profileId: number,
+  opts?: { claimSalary?: boolean },
+) {
   const db = ctx.db<typeof schema>();
   // a finished season pays its podiums the first time anyone reads
   // state after the month turns — no cron needed
   await settleRankingSeasons(ctx);
+  // Salário de admin (v2.77): só quando o próprio admin está ativo no
+  // jogo (login/leitura do próprio estado) — o dono lendo outro perfil
+  // não dispara o pagamento nem consome o aviso.
+  const adminSalaryNotice = opts?.claimSalary
+    ? await claimAdminSalary(ctx, profileId)
+    : null;
   const profile = await loadProfile(ctx, profileId);
   const inv = await db
     .select()
@@ -3348,7 +3681,7 @@ async function buildState(ctx: Ctx, profileId: number) {
     league: await leagueView(ctx, profile),
     // Versão 2.72: Evento de Natal (banner + presente + missões).
     christmas: await christmasView(ctx, profileId),
-    matchHistory: hist.map((r) => ({
+    matchHistory: await Promise.all(hist.map(async (r) => ({
       id: r.id,
       mode: r.mode,
       won: r.won === 1,
@@ -3361,9 +3694,13 @@ async function buildState(ctx: Ctx, profileId: number) {
       tournamentId: r.tournamentId,
       tournamentStage: r.tournamentStage,
       opponentProfileId: r.opponentProfileId ?? null,
+      opponentBadgeRole: r.opponentProfileId
+        ? await badgeRoleOf(ctx, await loadProfileRaw(ctx, r.opponentProfileId).catch(() => ({ id: r.opponentProfileId!, email: "", role: "player" })))
+        : ("player" as const),
       createdAt: r.createdAt.toISOString(),
-    })),
+    }))),
     likeCount,
+    adminSalaryNotice,
     onlineWins,
     unlockedPhotos,
   };
@@ -3879,7 +4216,7 @@ const liveSessionViewSchema = z.object({
   version: z.number(),
   turnProfileId: z.number(),
   turnSecondsLeft: z.number(),
-  /** Prazo do turno em epoch ms (0 = sem prazo, bola na mão) — o
+  /** Prazo do turno em epoch ms (mirando ou bola na mão; 0 só em sessão antiga) — o
    * cliente EXIBE o relógio a partir daqui (v2.65): ele só mostra o
    * tempo que o servidor manda, sem relógio próprio e sem drift. */
   turnDeadlineMs: z.number(),
@@ -4132,7 +4469,9 @@ async function touchLiveSession(ctx: Ctx, row: LiveSessionRow, state: LiveState)
 /** Cria a sessão do par (idempotente: devolve a ativa se já existir).
  * playerA é sempre o menor id — o seat é determinístico dos dois
  * lados. A saída é de quem quebrou (`breakerId`), com bola na mão e
- * sem prazo até posicionar a branca. Versão 2.48: a sessão nasce com
+ * com o prazo de 45 s já correndo (posicionar + mirar dentro dele —
+ * sem isso o cronômetro ficava parado nos 45 na bola na mão, a
+ * reclamação do amigo do dono). Versão 2.48: a sessão nasce com
  * a aposta do par (menor nível dos dois) e só é criada se os dois
  * tiverem saldo para ela. */
 async function createLiveSessionForPair(
@@ -4193,7 +4532,7 @@ async function createLiveSessionForPair(
       status: "playing",
       turnProfileId: breakerId,
       version: 1,
-      turnDeadlineMs: 0,
+      turnDeadlineMs: nextTurnDeadline(now),
       winnerProfileId: null,
       state: JSON.stringify(state),
     })
@@ -4420,7 +4759,8 @@ async function enforceLiveSession(
       fouled,
       {
         turnProfileId: liveProfileOf(fresh, fouled.turnSeat),
-        turnDeadlineMs: fouled.ballInHandSeat !== null ? 0 : nextTurnDeadline(now),
+        // bola na mão também tem prazo: posicionar + mirar em 45 s
+        turnDeadlineMs: nextTurnDeadline(now),
       },
       fresh.version,
     );
@@ -4459,12 +4799,18 @@ async function liveSessionView(
         id: schema.profiles.id,
         equippedCue: schema.profiles.equippedCue,
         equippedBalls: schema.profiles.equippedBalls,
+        trialCueUntil: schema.profiles.trialCueUntil,
       })
       .from(schema.profiles)
       .where(inArray(schema.profiles.id, [row.playerAId, row.playerBId]));
     const seat0 = rows.find((r) => r.id === row.playerAId);
     const opp = rows.find((r) => r.id === oppId);
-    opponentCueId = opp?.equippedCue ?? null;
+    // o teste do Taco Dourado (Assistir e Ganhar) também aparece para
+    // o adversário, igual ao que o dono do teste vê na própria mesa
+    opponentCueId =
+      opp && opp.equippedCue === "cue-classic" && (opp.trialCueUntil ?? 0) > Date.now()
+        ? "cue-gold"
+        : (opp?.equippedCue ?? null);
     matchBallsId =
       seat0?.equippedBalls === "balls-neon" || opp?.equippedBalls === "balls-neon" ||
       rows.some((r) => r.equippedBalls === "balls-neon")
@@ -4482,9 +4828,10 @@ async function liveSessionView(
     version: row.version,
     turnProfileId: row.turnProfileId,
     turnSecondsLeft:
-      // v2.65/v2.68 (timer do servidor): sem prazo correndo (bola na
-      // mão) o relógio está parado nos 45 s cheios — não -1. O cliente
-      // exibe 45 nesse caso; o servidor tem que concordar com ele.
+      // v2.77 (cronômetro parado): bola na mão TAMBÉM tem prazo
+      // correndo (45 s para posicionar + mirar) — antes o prazo era
+      // 0 até confirmar a posição e o relógio ficava congelado nos
+      // 45 dos dois lados. Prazo 0 só resta em sessão antiga.
       row.turnDeadlineMs > 0 ? Math.max(0, Math.ceil((row.turnDeadlineMs - now) / 1000)) : LIVE_TURN_MS / 1000,
     turnDeadlineMs: row.turnDeadlineMs,
     serverNowMs: now,
@@ -4776,6 +5123,7 @@ export const Actions = {
           avatar: z.string(),
           photoUrl: z.string(),
           level: z.number(),
+          badgeRole: badgeRoleSchema,
         }),
       ),
     }),
@@ -4798,6 +5146,7 @@ export const Actions = {
           avatar: r.avatar,
           photoUrl: await photoUrlFor(ctx, r),
           level: r.level,
+          badgeRole: await badgeRoleOf(ctx, r),
         });
       }
       return { profiles };
@@ -5238,7 +5587,11 @@ export const Actions = {
       } else if (targetHasPassword) {
         throw new Error("Sessão expirada. Entre de novo para continuar.");
       }
-      const state = await buildState(ctx, args.profileId);
+      const state = await buildState(ctx, args.profileId, {
+        claimSalary:
+          args.callerProfileId === undefined ||
+          args.callerProfileId === args.profileId,
+      });
       // Presença (v2.76): ler o PRÓPRIO estado conta como atividade;
       // o dono lendo outro perfil não marca o outro como online.
       if (args.callerProfileId === undefined || args.callerProfileId === args.profileId) {
@@ -5270,6 +5623,7 @@ export const Actions = {
           level: z.number(),
           wins: z.number(),
           matches: z.number(),
+          badgeRole: badgeRoleSchema,
         }),
       ),
     }),
@@ -5290,6 +5644,7 @@ export const Actions = {
           level: r.level,
           wins: r.wins,
           matches: r.matches,
+          badgeRole: await badgeRoleOf(ctx, r),
         });
       }
       return { players };
@@ -5314,6 +5669,7 @@ export const Actions = {
           matches: z.number(),
           online: z.boolean(),
           lastSeenAt: z.number(),
+          badgeRole: badgeRoleSchema,
         }),
       ),
       onlineCount: z.number(),
@@ -5348,6 +5704,7 @@ export const Actions = {
           matches: r.matches,
           online: isOnlineAt(r.lastSeenAt ?? 0, now),
           lastSeenAt: r.lastSeenAt ?? 0,
+          badgeRole: await badgeRoleOf(ctx, r),
         })),
       );
       // Online primeiro; depois quem foi visto mais recentemente.
@@ -5417,6 +5774,224 @@ export const Actions = {
         );
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  // ------------------------------------------------- chat de amigos --
+  // Versão 2.77: conversa 1 a 1 com amigos fora da partida. O servidor
+  // guarda as mensagens; só os dois participantes leem. Sem push: o
+  // cliente atualiza por poll leve com o jogo aberto.
+  getChatOverview: defineAction({
+    description:
+      "Lists the caller's friend conversations (last message, unread count, partner public info) and the total unread count for the home badge. Only friends can chat.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+    }),
+    response: z.object({
+      conversations: z.array(
+        z.object({
+          friendId: z.number(),
+          name: z.string(),
+          avatar: z.string(),
+          photoUrl: z.string(),
+          online: z.boolean(),
+          lastBody: z.string(),
+          lastAt: z.number(),
+          lastFromMe: z.boolean(),
+          unread: z.number(),
+          badgeRole: badgeRoleSchema,
+        }),
+      ),
+      totalUnread: z.number(),
+      serverNow: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const now = Date.now();
+      await touchPresence(ctx, profile.id, now);
+      const msgs = await db
+        .select()
+        .from(schema.friendMessages)
+        .where(
+          or(
+            eq(schema.friendMessages.senderProfileId, profile.id),
+            eq(schema.friendMessages.recipientProfileId, profile.id),
+          ),
+        )
+        .orderBy(desc(schema.friendMessages.id))
+        .limit(500);
+      const byPartner = new Map<number, { last: (typeof msgs)[number]; unread: number }>();
+      for (const m of msgs) {
+        const partnerId =
+          m.senderProfileId === profile.id ? m.recipientProfileId : m.senderProfileId;
+        const cur = byPartner.get(partnerId);
+        if (!cur) byPartner.set(partnerId, { last: m, unread: 0 });
+        if (m.recipientProfileId === profile.id && m.readAt === 0) {
+          byPartner.get(partnerId)!.unread++;
+        }
+      }
+      if (byPartner.size === 0) {
+        return { conversations: [], totalUnread: 0, serverNow: now };
+      }
+      const partnerRows = await db
+        .select()
+        .from(schema.profiles)
+        .where(
+          and(
+            inArray(schema.profiles.id, [...byPartner.keys()]),
+            eq(schema.profiles.deleted, 0),
+          ),
+        );
+      const conversations = await Promise.all(
+        partnerRows.map(async (r) => {
+          const c = byPartner.get(r.id)!;
+          return {
+            friendId: r.id,
+            name: r.name,
+            avatar: r.avatar,
+            photoUrl: await photoUrlFor(ctx, r),
+            online: isOnlineAt(r.lastSeenAt ?? 0, now),
+            lastBody: c.last.body,
+            lastAt: c.last.createdAt,
+            lastFromMe: c.last.senderProfileId === profile.id,
+            unread: c.unread,
+            badgeRole: await badgeRoleOf(ctx, r),
+          };
+        }),
+      );
+      conversations.sort((a, b) => b.lastAt - a.lastAt);
+      return {
+        conversations,
+        totalUnread: conversations.reduce((sum, c) => sum + c.unread, 0),
+        serverNow: now,
+      };
+    },
+  }),
+
+  getChatMessages: defineAction({
+    description:
+      "Returns the last 100 messages of the 1-to-1 conversation with a friend (oldest first) and marks the friend's messages as read. Strangers cannot read.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      friendProfileId: z.number().int().positive(),
+    }),
+    response: z.object({
+      messages: z.array(
+        z.object({
+          id: z.number(),
+          fromMe: z.boolean(),
+          body: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
+      serverNow: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      await requireChatFriend(ctx, profile.id, args.friendProfileId);
+      const now = Date.now();
+      await touchPresence(ctx, profile.id, now);
+      const rows = await db
+        .select()
+        .from(schema.friendMessages)
+        .where(
+          or(
+            and(
+              eq(schema.friendMessages.senderProfileId, profile.id),
+              eq(schema.friendMessages.recipientProfileId, args.friendProfileId),
+            ),
+            and(
+              eq(schema.friendMessages.senderProfileId, args.friendProfileId),
+              eq(schema.friendMessages.recipientProfileId, profile.id),
+            ),
+          ),
+        )
+        .orderBy(desc(schema.friendMessages.id))
+        .limit(100);
+      // abrir a conversa marca as mensagens do amigo como lidas
+      await db
+        .update(schema.friendMessages)
+        .set({ readAt: now })
+        .where(
+          and(
+            eq(schema.friendMessages.senderProfileId, args.friendProfileId),
+            eq(schema.friendMessages.recipientProfileId, profile.id),
+            eq(schema.friendMessages.readAt, 0),
+          ),
+        );
+      return {
+        messages: rows
+          .slice()
+          .reverse()
+          .map((m) => ({
+            id: m.id,
+            fromMe: m.senderProfileId === profile.id,
+            body: m.body,
+            createdAt: m.createdAt,
+          })),
+        serverNow: now,
+      };
+    },
+  }),
+
+  sendChatMessage: defineAction({
+    description:
+      "Sends a chat message to a friend (max 500 chars, max 20 messages per minute). Strangers cannot send.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      friendProfileId: z.number().int().positive(),
+      body: z.string().min(1).max(CHAT_MAX_BODY),
+    }),
+    response: z.object({
+      message: z.object({
+        id: z.number(),
+        fromMe: z.boolean(),
+        body: z.string(),
+        createdAt: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      await requireChatFriend(ctx, profile.id, args.friendProfileId);
+      const body = args.body.trim();
+      if (!body) throw new Error("Escreva uma mensagem primeiro.");
+      const now = Date.now();
+      const recent = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.friendMessages)
+        .where(
+          and(
+            eq(schema.friendMessages.senderProfileId, profile.id),
+            gt(schema.friendMessages.createdAt, now - CHAT_RATE_WINDOW_MS),
+          ),
+        );
+      if (Number(recent[0]?.n ?? 0) >= CHAT_RATE_LIMIT) {
+        throw new Error("Calma aí: muitas mensagens seguidas. Espere um pouquinho.");
+      }
+      const inserted = await db
+        .insert(schema.friendMessages)
+        .values({
+          senderProfileId: profile.id,
+          recipientProfileId: args.friendProfileId,
+          body,
+          createdAt: now,
+          readAt: 0,
+        })
+        .returning({ id: schema.friendMessages.id });
+      await touchPresence(ctx, profile.id, now);
+      ctx.invalidateQueries();
+      return {
+        message: { id: inserted[0]!.id, fromMe: true, body, createdAt: now },
+      };
     },
   }),
 
@@ -5493,6 +6068,7 @@ export const Actions = {
           seasonWins: z.number(),
           seasonXp: z.number(),
           me: z.boolean(),
+          badgeRole: badgeRoleSchema,
         }),
       ),
       vitorias: z.array(
@@ -5506,6 +6082,7 @@ export const Actions = {
           seasonWins: z.number(),
           seasonXp: z.number(),
           me: z.boolean(),
+          badgeRole: badgeRoleSchema,
         }),
       ),
       myNivel: z.number(),
@@ -5548,6 +6125,7 @@ export const Actions = {
             seasonWins: r.wins,
             seasonXp: r.xp,
             me: p.id === me.id,
+            badgeRole: await badgeRoleOf(ctx, p),
           });
         }
         return { shaped, myPlace: myIdx >= 0 ? myIdx + 1 : 0 };
@@ -5623,6 +6201,7 @@ export const Actions = {
       ownedCueIds: z.array(z.string()),
       likeCount: z.number(),
       likedByMe: z.boolean(),
+      badgeRole: badgeRoleSchema,
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -5689,6 +6268,7 @@ export const Actions = {
           .filter((id) => ITEM_PRICES[id]?.slot === "cue"),
         likeCount: Number(likeRows[0]?.n ?? 0),
         likedByMe: likedRows.length > 0,
+        badgeRole: await badgeRoleOf(ctx, target),
       };
     },
   }),
@@ -6724,7 +7304,7 @@ export const Actions = {
       tournaments: z.array(tournamentShape.extend({ slotsFilled: z.number() })),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -6810,7 +7390,18 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const panelRole = await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      // Staff (v2.77) só libera/fecha torneio já criado: mudar nome,
+      // premiação, rank, convidados ou data é só do dono.
+      if (
+        panelRole === "admin" &&
+        (args.name !== undefined || args.prizeCoins !== undefined ||
+          args.prizeGems !== undefined || args.prizeItemId !== undefined ||
+          args.minLevel !== undefined || args.invitedIds !== undefined ||
+          args.eventDate !== undefined)
+      ) {
+        throw new Error("Admin só pode liberar ou fechar torneios já criados — editar premiação e dados do torneio é só do dono.");
+      }
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -6849,6 +7440,10 @@ export const Actions = {
         .update(schema.tournaments)
         .set(patch)
         .where(eq(schema.tournaments.id, t.id));
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminUpdateTournament", null,
+        JSON.stringify({ torneio: t.id, nome: t.name, status: args.status ?? t.status, cargo: panelRole }),
+      );
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -6865,7 +7460,7 @@ export const Actions = {
     }),
     response: z.object({ tournamentId: z.number(), status: z.literal("open") }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -6886,6 +7481,10 @@ export const Actions = {
         args.callerProfileId,
         "torneio_liberado",
         `Torneio ${t.id} (${t.name}) liberado — inscrições abertas.`,
+      );
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminReleaseTournament", null,
+        JSON.stringify({ torneio: t.id, nome: t.name }),
       );
       ctx.invalidateQueries();
       return { tournamentId: t.id, status: "open" as const };
@@ -7891,12 +8490,17 @@ export const Actions = {
       // dono não pode mais ser descoberto por enumeração.
       sessionToken: z.string().min(8).max(128).optional(),
     }),
-    response: z.object({ isAdmin: z.boolean() }),
+    response: z.object({
+      isAdmin: z.boolean(),
+      isOwner: z.boolean(),
+      role: z.enum(["owner", "admin", "player"]),
+    }),
     async handler(ctx, args) {
       if (!(await verifySession(ctx, args.profileId, args.sessionToken))) {
-        return { isAdmin: false };
+        return { isAdmin: false, isOwner: false, role: "player" as const };
       }
-      return { isAdmin: await isOwnerProfile(ctx, args.profileId) };
+      const role = await effectivePanelRole(ctx, args.profileId);
+      return { isAdmin: role !== "player", isOwner: role === "owner", role };
     },
   }),
 
@@ -8975,7 +9579,8 @@ export const Actions = {
         next,
         {
           turnProfileId: liveProfileOf(cur, next.turnSeat),
-          turnDeadlineMs: next.ballInHandSeat !== null ? 0 : nextTurnDeadline(shotAt),
+          // próximo turno (mirando ou bola na mão) nasce com 45 s
+          turnDeadlineMs: nextTurnDeadline(shotAt),
         },
         cur.version,
       );
@@ -8986,7 +9591,7 @@ export const Actions = {
 
   confirmLivePlacement: defineAction({
     description:
-      "Partida ao vivo: o jogador com bola na mão confirma onde quer colocar a branca. O servidor valida a posição (dentro da mesa e sem tocar outra bola) e abre o turno de 30 s.",
+      "Partida ao vivo: o jogador com bola na mão confirma onde quer colocar a branca. O servidor valida a posição (dentro da mesa e sem tocar outra bola); o prazo de 45 s do turno continua correndo (posicionar + mirar dentro dele).",
     request: z.object({
       profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(),
@@ -9023,7 +9628,13 @@ export const Actions = {
         ctx,
         cur,
         state,
-        { turnProfileId: profile.id, turnDeadlineMs: nextTurnDeadline(now) },
+        {
+          turnProfileId: profile.id,
+          // confirmar a posição NÃO renova o prazo: os 45 s são do
+          // turno inteiro (posicionar + mirar). Sessão antiga sem
+          // prazo ganha um agora.
+          turnDeadlineMs: cur.turnDeadlineMs > now ? cur.turnDeadlineMs : nextTurnDeadline(now),
+        },
         cur.version,
       );
       if (!saved) throw new Error("O estado da partida mudou — recarregue e jogue de novo.");
@@ -9320,7 +9931,7 @@ export const Actions = {
       sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
     response: z.object({ profiles: z.array(profileShape) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const panelRole = await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -9328,7 +9939,15 @@ export const Actions = {
         .orderBy(desc(schema.profiles.id))
         .limit(100);
       const profiles = [];
-      for (const r of rows) profiles.push(await toProfile(ctx, r));
+      for (const r of rows) {
+        const view = await toProfile(ctx, r);
+        // Staff modera, não mexe em dinheiro: saldo não vai para ele.
+        if (panelRole === "admin") {
+          view.coins = 0;
+          view.gems = 0;
+        }
+        profiles.push(view);
+      }
       return { profiles };
     },
   }),
@@ -10372,7 +10991,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.securityEvents);
       const rows = await db
@@ -10430,7 +11049,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -10451,6 +11070,107 @@ export const Actions = {
           createdAt: r.createdAt.toISOString(),
         })),
       };
+    },
+  }),
+
+  // --------------------------------------------- cargos / equipe (v2.77) --
+  // O dono dá/tirar o cargo de admin (staff com painel limitado) e
+  // define o salário mensal em diamantes. Só o dono — staff chamando
+  // estas ações pela API é negado em requireAdmin.
+  adminGetTeam: defineAction({
+    description:
+      "Owner only: lists the admin team (staff role holders) with role grant date, last monthly diamond salary and next salary date, plus the current salary amount.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
+    response: z.object({
+      salaryGems: z.number(),
+      team: z.array(z.object({
+        profileId: z.number(),
+        name: z.string(),
+        avatar: z.string(),
+        photoUrl: z.string(),
+        level: z.number(),
+        roleGrantedAt: z.number(),
+        lastSalaryAt: z.number().nullable(),
+        lastSalaryAmount: z.number().nullable(),
+        nextSalaryAt: z.number(),
+      })),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.profiles)
+        .where(and(eq(schema.profiles.role, "admin"), eq(schema.profiles.deleted, 0)))
+        .orderBy(schema.profiles.id);
+      const now = new Date();
+      const team = [];
+      for (const r of rows) {
+        const last = await lastAdminSalary(ctx, r.id);
+        team.push({
+          profileId: r.id,
+          name: r.name,
+          avatar: r.avatar,
+          photoUrl: await photoUrlFor(ctx, r),
+          level: r.level,
+          roleGrantedAt: r.roleGrantedAt ?? 0,
+          lastSalaryAt: last?.at ?? null,
+          lastSalaryAmount: last?.amount ?? null,
+          nextSalaryAt: await nextAdminSalaryAt(ctx, r, now),
+        });
+      }
+      return { salaryGems: await adminSalaryAmount(ctx), team };
+    },
+  }),
+
+  adminSetRole: defineAction({
+    description:
+      "Owner only: grants or removes the admin (staff) role of a player. Staff get the limited moderation panel and the monthly diamond salary from the next 1st of the month.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
+      profileId: z.number().int().positive(),
+      role: z.enum(["player", "admin"]) }),
+    response: z.object({ ok: z.literal(true), role: z.enum(["player", "admin"]) }),
+    async handler(ctx, args): Promise<{ ok: true; role: "player" | "admin" }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      if (args.profileId === args.callerProfileId) {
+        throw new Error("Você já é o dono — não precisa de cargo.");
+      }
+      if (await isOwnerProfile(ctx, args.profileId)) {
+        throw new Error("A conta do dono não recebe cargo — ela já manda em tudo.");
+      }
+      const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.profiles)
+        .set({
+          role: args.role,
+          roleGrantedAt: args.role === "admin" ? Date.now() : 0,
+        })
+        .where(eq(schema.profiles.id, target.id));
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminSetRole", target.id,
+        JSON.stringify({ jogador: target.name, cargo: args.role }),
+      );
+      ctx.invalidateQueries();
+      return { ok: true, role: args.role };
+    },
+  }),
+
+  adminSetAdminSalary: defineAction({
+    description:
+      "Owner only: sets the monthly diamond salary paid automatically to each admin (staff) on the 1st of the month. Applies to the next payments.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
+      salaryGems: z.number().int().min(0).max(100000) }),
+    response: z.object({ ok: z.literal(true), salaryGems: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; salaryGems: number }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await setTextSetting(ctx, ADMIN_SALARY_KEY, String(args.salaryGems));
+      await logAdminAction(
+        ctx, args.callerProfileId, "adminSetAdminSalary", null,
+        JSON.stringify({ salarioDiamantes: args.salaryGems }),
+      );
+      ctx.invalidateQueries();
+      return { ok: true, salaryGems: args.salaryGems };
     },
   }),
 
@@ -10514,12 +11234,19 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true), type: z.string(), bannedUntil: z.number() }),
     async handler(ctx, args): Promise<{ ok: true; type: string; bannedUntil: number }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       if (args.profileId === args.callerProfileId) {
         throw new Error("Você não pode banir a sua própria conta.");
       }
       if (await isOwnerProfile(ctx, args.profileId)) {
         throw new Error("A conta do dono não pode ser banida.");
+      }
+      // Staff não bane outro admin — só o dono mexe na equipe.
+      if (
+        (await profileRole(ctx, args.profileId)) === "admin" &&
+        !(await isOwnerProfile(ctx, args.callerProfileId))
+      ) {
+        throw new Error("Só o dono pode banir um admin da equipe.");
       }
       const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
       const type: PunishmentType =
@@ -10560,7 +11287,7 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db
@@ -10619,7 +11346,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const all = await db
         .select()

@@ -200,6 +200,77 @@ describe("C1 — sessão obrigatória", () => {
     expect(state.profile.hasPassword).toBe(false);
   });
 
+  test("sessão inválida repetida grava um evento só no registro (v2.77)", async () => {
+    const id = await makeProfile({ password: "senha123", coins: 1000 });
+    for (let i = 0; i < 3; i += 1) {
+      const err = await callErr("getState", {
+        profileId: id,
+        callerProfileId: id,
+        sessionToken: "token-morto-12345678",
+      });
+      expect(err.message).toMatch(/Sessão expirada/);
+    }
+    const events = await db
+      .select()
+      .from(schema.securityEvents)
+      .where(
+        and(
+          eq(schema.securityEvents.profileId, id),
+          eq(schema.securityEvents.kind, "sessao_invalida_leitura"),
+        ),
+      );
+    expect(events.length).toBe(1);
+  });
+
+  test("site e app logados ao mesmo tempo; sair de um não derruba o outro (v2.77)", async () => {
+    const id = await makeProfile({ password: "senha123", coins: 1000 });
+    const row = await getProfile(id);
+    const site = await login(row.email, "senha123");
+    const app = await login(row.email, "senha123");
+    expect(site.sessionToken).not.toBe(app.sessionToken);
+    for (const sessionToken of [site.sessionToken, app.sessionToken]) {
+      const state = (await call("getState", { profileId: id, callerProfileId: id, sessionToken })) as {
+        profile: { id: number };
+      };
+      expect(state.profile.id).toBe(id);
+    }
+    await call("logoutProfile", { profileId: id, sessionToken: site.sessionToken });
+    const siteErr = await callErr("getState", {
+      profileId: id,
+      callerProfileId: id,
+      sessionToken: site.sessionToken,
+    });
+    expect(siteErr.message).toMatch(/Sessão expirada/);
+    const appState = (await call("getState", {
+      profileId: id,
+      callerProfileId: id,
+      sessionToken: app.sessionToken,
+    })) as { profile: { id: number } };
+    expect(appState.profile.id).toBe(id);
+  });
+
+  test("banimento derruba todas as sessões (site + app) (v2.77)", async () => {
+    const owner = await login("dono@exemplo.com", "dono1234");
+    const id = await makeProfile({ password: "senha123", coins: 1000 });
+    const row = await getProfile(id);
+    const site = await login(row.email, "senha123");
+    const app = await login(row.email, "senha123");
+    await call("adminBanProfile", {
+      callerProfileId: 1,
+      sessionToken: owner.sessionToken,
+      pin: "1234",
+      profileId: id,
+      type: "temporario",
+      days: 7,
+      reason: "teste v2.77",
+    });
+    expect(await db.select().from(schema.sessions).where(eq(schema.sessions.profileId, id))).toEqual([]);
+    for (const sessionToken of [site.sessionToken, app.sessionToken]) {
+      const err = await callErr("getState", { profileId: id, callerProfileId: id, sessionToken });
+      expect(err.message).toMatch(/Sessão expirada|banida/i);
+    }
+  });
+
   test("listProfiles não devolve coins", async () => {
     const res = (await call("listProfiles", {})) as { profiles: Array<Record<string, unknown>> };
     expect(res.profiles.length).toBeGreaterThan(0);

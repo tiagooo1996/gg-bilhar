@@ -19,6 +19,8 @@ import logoArtUrl from "../assets/logo-gg-bilhar.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
 import { monotonicPotted } from "./liveView";
+import { POWER_PULL_REST, clampPowerPull, shotPowerFromPull } from "./powerCurve";
+import { tableCameraFraming } from "./tableFraming";
 
 /** Per-model dressing for the owner's real-GLB cues (buildModelCue):
  * the scale that brings each model to the procedural cue's length, the
@@ -91,6 +93,9 @@ export interface MatchConfig {
   // Card de perfil (Versão 2.55): id do adversário online, para o
   // histórico guardar de quem foi a partida.
   opponentProfileId?: number;
+  // Nome colorido (v2.77): cargo público do adversário para a placa
+  // (dono vermelho + ✓, admin amarelo + ✓).
+  opponentBadgeRole?: "owner" | "admin" | "player";
   // Live match (Versão 2.45): a real-time match against another phone.
   // The local player is always seat 0 and the opponent seat 1; the
   // server is authoritative (turn, groups, ball positions). No AI is
@@ -131,15 +136,27 @@ export interface LiveShotStarted {
   params: LiveShotParams;
   startedAt: number;
 }
+/** O visual completo de um taco/skin equipado: cores, brilho, forma
+ * (silhueta/modelo) e arte de superfície — o mesmo pacote que monta
+ * o taco local, reutilizado para desenhar o taco do adversário. */
+export interface CueVisualStyle {
+  cueColors: { shaft: string; wrap: string; tip: string };
+  cueGlow?: string;
+  cueShape?: CueShape;
+  cueDesign?: CueDesign;
+}
+
 /** A mira ao vivo do adversário, como o servidor a reporta — para o
- * taco fantasma (Versão 2.48). cueStyle traz as cores do taco equipado
- * dele, para o fantasma ler como O taco dele, não um taco cinza. */
+ * taco dele na mesa (Versão 2.48; v2.77: o taco/skin DE VERDADE que
+ * ele equipou, não um cilindro translúcido só com as cores — era a
+ * reclamação do dono: "não aparece o taco que o adversário tá
+ * usando, aparece só o taco iniciante, não aparece as skins"). */
 export interface OpponentAimState {
   angle: number;
   power: number;
   cueX: number;
   cueZ: number;
-  cueStyle?: { shaft: string; wrap: string; tip: string; glow?: string };
+  cueStyle?: CueVisualStyle;
 }
 /** The server's authoritative match state, already translated to
  * engine seats (local player 0, opponent 1) by the caller. */
@@ -1149,6 +1166,12 @@ export class PoolGame {
   private opponentCueMesh = new THREE.Group();
   private opponentCueStyleKey = "";
   private opponentCueInScene = false;
+  // v2.77: materiais/chamas do taco do adversário (para tremular como
+  // o local) e token para descartar modelo GLB que chega tarde demais
+  // (o adversário trocou de taco / a partida acabou no meio do load)
+  private opponentCueMats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }> = [];
+  private opponentFlameSprites: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
+  private opponentCueBuildToken = 0;
   private turn: 0 | 1 = 0;
   private groups: [Group | null, Group | null] = [null, null];
   private pottedBy: [number[], number[]] = [[], []];
@@ -1162,7 +1185,9 @@ export class PoolGame {
    * resolveShot. */
   private lastShotParams: LiveShotParams | null = null;
   private aimAngle = 0; // 0 rad points +x, toward the rack on the break
-  private power = 0.55;
+  // v2.77: repouso em 0 — antes nascia em 0,55 e nunca zerava, a
+  // tacada seguinte já começava puxada (erro achado pelo dono).
+  private power = POWER_PULL_REST;
   private charging = false;
   private spin = { x: 0, y: 0 };
   private shotRec: ShotRecord | null = null;
@@ -1804,20 +1829,56 @@ export class PoolGame {
   }
 
   private buildCue() {
+    this.buildCueVisual(
+      this.cueMesh,
+      {
+        cueColors: this.cfg.cueColors,
+        cueGlow: this.cfg.cueGlow,
+        cueShape: this.cfg.cueShape,
+        cueDesign: this.cfg.cueDesign,
+      },
+      this.cueMats,
+      this.flameSprites,
+      () => !this.disposed,
+    );
+    const tilt = new THREE.Group();
+    tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
+    tilt.add(this.cueMesh);
+    this.cuePivot.add(tilt);
+    this.scene.add(this.cuePivot);
+  }
+
+  /** Monta o visual COMPLETO de um taco/skin (modelo, silhueta, arte
+   * de superfície, chamas) dentro de `target` — o mesmo construtor
+   * para o taco local e para o taco do adversário online (v2.77:
+   * antes o adversário era um cilindro translúcido só com as cores,
+   * então skin/taco novo dele nunca aparecia na mesa). `mats`/`flames`
+   * recebem os materiais e sprites de chama de quem chamou (para o
+   * pulso da habilidade e a tremulação); `isCurrent` descarta um
+   * modelo GLB que termina de carregar depois de o visual já ter sido
+   * trocado. */
+  private buildCueVisual(
+    target: THREE.Group,
+    style: CueVisualStyle,
+    mats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }>,
+    flames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }>,
+    isCurrent: () => boolean,
+  ) {
     // Model cues (Versão 2.29/2.30): the owner's own 3D models — the
     // Venom's skull baseball bat and the Passe Dragon's Gohan staff —
     // ARE the cue, replacing the procedural build entirely (see
-    // buildModelCue).
-    if (this.cfg.cueShape === "blackanime") {
-      this.buildBlackAnime();
+    // buildModelCueInto). O Black Anime (v2.75) é a textura do dono.
+    if (style.cueShape === "blackanime") {
+      this.buildBlackAnimeInto(target, mats, flames);
       return;
     }
-    if (this.cfg.cueShape === "skullbat" || this.cfg.cueShape === "gohanstaff") {
-      this.buildModelCue(this.cfg.cueShape);
+    if (style.cueShape === "skullbat" || style.cueShape === "gohanstaff") {
+      this.buildModelCueInto(target, style.cueShape, mats, flames, isCurrent);
       return;
     }
-    const { shaft, wrap, tip } = this.cfg.cueColors;
-    const glow = this.cfg.cueGlow;
+    const { shaft, wrap, tip } = style.cueColors;
+    const glow = style.cueGlow;
+    const fireCue = style.cueShape === "trident";
     // The cue is built BOLD on purpose. Two earlier versions failed the
     // player the same way: a realistic-proportioned shaft is a ~3px hair
     // at the match camera, so the cue read as a stray line floating beside
@@ -1835,9 +1896,9 @@ export class PoolGame {
     // the glowing details emit light, and the finish (polished metal,
     // transparent crystal, energy blade) the art shows. Before this the
     // cue was a flat colour wash and read as "nothing like the image".
-    const design = this.cfg.cueDesign;
-    const shaftSurf = design ? cueSurface(design, "shaft", this.cfg.cueColors, glow) : null;
-    const buttSurf = design ? cueSurface(design, "butt", this.cfg.cueColors, glow) : null;
+    const design = style.cueDesign;
+    const shaftSurf = design ? cueSurface(design, "shaft", style.cueColors, glow) : null;
+    const buttSurf = design ? cueSurface(design, "butt", style.cueColors, glow) : null;
     const shaftMat = new THREE.MeshPhysicalMaterial({
       color: shaftSurf ? 0xffffff : shaft,
       map: shaftSurf?.map,
@@ -1852,8 +1913,8 @@ export class PoolGame {
       // the flaming trident burns bright orange even at rest, like the
       // shop art — a dim tint was why it read as a plain dark cue
       emissiveIntensity: shaftSurf
-        ? shaftSurf.finish.emissiveIntensity * (this.fireCue ? 1.25 : 1)
-        : glow ? (this.fireCue ? 1.2 : 0.55) : 0.13,
+        ? shaftSurf.finish.emissiveIntensity * (fireCue ? 1.25 : 1)
+        : glow ? (fireCue ? 1.2 : 0.55) : 0.13,
     });
     const wrapMat = new THREE.MeshPhysicalMaterial({
       color: buttSurf ? 0xffffff : wrap,
@@ -1867,7 +1928,7 @@ export class PoolGame {
       emissive: new THREE.Color(buttSurf ? buttSurf.emissiveColor : (glow ?? wrap)),
       emissiveIntensity: buttSurf
         ? buttSurf.finish.emissiveIntensity * 0.85
-        : glow ? (this.fireCue ? 0.8 : 0.22) : 0.1,
+        : glow ? (fireCue ? 0.8 : 0.22) : 0.1,
     });
     const tipMat = new THREE.MeshStandardMaterial({
       color: tip,
@@ -1877,11 +1938,11 @@ export class PoolGame {
     });
     // keep the emissive materials so an ability activation can pulse the
     // cue's glow (the equipped cue flashes in its own colour in-match)
-    this.cueMats = [
+    mats.push(
       { mat: shaftMat, base: shaftMat.emissiveIntensity },
       { mat: wrapMat, base: wrapMat.emissiveIntensity },
       { mat: tipMat, base: tipMat.emissiveIntensity },
-    ];
+    );
     const ferruleMat = new THREE.MeshStandardMaterial({ color: 0xf5f2e8, roughness: 0.35 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.22, metalness: 1 });
     const capMat = new THREE.MeshStandardMaterial({ color: 0x0a0a0e, roughness: 0.7 });
@@ -1913,8 +1974,8 @@ export class PoolGame {
     const bandB = seg(0.0305, 0.0305, 0.026, -1.335, goldMat);
     const bandC = seg(0.032, 0.032, 0.05, -1.47, goldMat);
     const buttCap = seg(0.0335, 0.031, 0.026, -1.695, capMat);
-    this.cueMesh.add(tipMesh, ferrule, shaftMesh, joint, buttMesh, bandA, bandB, bandC, buttCap);
-    if (this.cfg.cueShape === "trident") {
+    target.add(tipMesh, ferrule, shaftMesh, joint, buttMesh, bandA, bandB, bandC, buttCap);
+    if (style.cueShape === "trident") {
       // Tridente Flamejante: a real three-pronged trident head mounted on
       // the butt end — GOLDEN prongs wreathed in flame, exactly like the
       // reference render (the head is ornate gold metal, not dark iron —
@@ -1928,14 +1989,14 @@ export class PoolGame {
         emissiveIntensity: 1.1,
       });
       // the trident head pulses with the rest of the cue's fire glow
-      this.cueMats.push({ mat: ironMat, base: ironMat.emissiveIntensity });
+      mats.push({ mat: ironMat, base: ironMat.emissiveIntensity });
       const collar = seg(0.035, 0.035, 0.034, -1.725, ironMat);
-      this.cueMesh.add(collar);
+      target.add(collar);
       const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.21, 12), ironMat);
       crossbar.rotation.z = Math.PI / 2;
       crossbar.position.z = -1.775;
       crossbar.castShadow = true;
-      this.cueMesh.add(crossbar);
+      target.add(crossbar);
       const prong = (x: number, len: number) => {
         const grp = new THREE.Group();
         const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, len, 12), ironMat);
@@ -1950,10 +2011,10 @@ export class PoolGame {
         grp.position.set(x, 0, -1.775);
         return grp;
       };
-      this.cueMesh.add(prong(-0.085, 0.19), prong(0, 0.27), prong(0.085, 0.19));
-      this.buildCueFlames();
+      target.add(prong(-0.085, 0.19), prong(0, 0.27), prong(0.085, 0.19));
+      this.buildCueFlamesInto(target, flames);
     }
-    if (this.cfg.cueShape === "glove") {
+    if (style.cueShape === "glove") {
       // Luva de Boxe: a real boxing glove mounted on the butt end — a fat
       // rounded red fist with a white cuff and laces, big enough to read
       // as a glove at the match camera, not a red tint on a plain cue.
@@ -1965,14 +2026,14 @@ export class PoolGame {
         emissive: new THREE.Color(0xd92323),
         emissiveIntensity: 0.14,
       });
-      this.cueMats.push({ mat: leatherMat, base: leatherMat.emissiveIntensity });
+      mats.push({ mat: leatherMat, base: leatherMat.emissiveIntensity });
       // the reference glove's cuff is deep-red leather with GOLD trim
       // (not a white cuff): red cuff cylinder + a gold trim ring on top
       const cuffMat = new THREE.MeshStandardMaterial({ color: 0x8f1d1d, roughness: 0.5 });
       const cuffTrimMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.25, metalness: 1 });
       const cuff = seg(0.037, 0.04, 0.075, -1.745, cuffMat);
       const cuffTrim = seg(0.0405, 0.0405, 0.014, -1.715, cuffTrimMat);
-      this.cueMesh.add(cuffTrim);
+      target.add(cuffTrim);
       const fist = new THREE.Mesh(new THREE.SphereGeometry(0.088, 24, 18), leatherMat);
       fist.scale.set(1, 0.94, 1.3);
       fist.position.z = -1.885;
@@ -1982,14 +2043,14 @@ export class PoolGame {
       thumb.scale.set(1, 0.8, 1.5);
       thumb.position.set(0.072, -0.018, -1.83);
       thumb.castShadow = true;
-      this.cueMesh.add(cuff, fist, thumb);
+      target.add(cuff, fist, thumb);
       // white lace bars across the cuff/fist seam
       for (let i = 0; i < 3; i++) {
         const lace = seg(0.0415 - i * 0.0012, 0.0415 - i * 0.0012, 0.012, -1.762 - i * 0.02, cuffMat);
-        this.cueMesh.add(lace);
+        target.add(lace);
       }
     }
-    if (this.cfg.cueShape === "umbrella") {
+    if (style.cueShape === "umbrella") {
       // Guarda-Chuva: a real umbrella on the butt end — an open dark
       // canopy with gold ribs and tip, and the curved J-handle behind it,
       // so the skin reads instantly at the match camera.
@@ -2003,7 +2064,7 @@ export class PoolGame {
         emissiveIntensity: 0.16,
         side: THREE.DoubleSide,
       });
-      this.cueMats.push({ mat: canopyMat, base: canopyMat.emissiveIntensity });
+      mats.push({ mat: canopyMat, base: canopyMat.emissiveIntensity });
       const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.25, metalness: 1 });
       // canopy: an open cone flaring away from the cue, rim toward the tip
       const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.085, 24, 1, true), canopyMat);
@@ -2023,7 +2084,7 @@ export class PoolGame {
       hook.rotation.z = Math.PI / 2;
       hook.position.set(0, -0.042, -1.9);
       hook.castShadow = true;
-      this.cueMesh.add(canopy, canopyRim, stub, spike, hook);
+      target.add(canopy, canopyRim, stub, spike, hook);
       // gold ribs: thin spokes from the canopy centre to its rim
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
@@ -2031,10 +2092,10 @@ export class PoolGame {
         rib.position.set(Math.cos(a) * 0.0775, Math.sin(a) * 0.0775, -1.774);
         rib.rotation.z = a + Math.PI / 2;
         rib.rotation.y = 0.505; // lie along the cone's slope
-        this.cueMesh.add(rib);
+        target.add(rib);
       }
     }
-    if (this.cfg.cueShape === "rocket") {
+    if (style.cueShape === "rocket") {
       // Foguete: a real cartoon rocket on the butt end — yellow body, red
       // nose cone and fins, a round window and a dark nozzle with living
       // exhaust flames flickering behind it, like the shop art.
@@ -2045,7 +2106,7 @@ export class PoolGame {
         emissive: new THREE.Color(0xf97316),
         emissiveIntensity: 0.22,
       });
-      this.cueMats.push({ mat: bodyMat, base: bodyMat.emissiveIntensity });
+      mats.push({ mat: bodyMat, base: bodyMat.emissiveIntensity });
       const redMat = new THREE.MeshPhysicalMaterial({ color: 0xdc2626, roughness: 0.35, clearcoat: 0.7 });
       const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x2a2a33, roughness: 0.4, metalness: 0.8 });
       const body = seg(0.052, 0.056, 0.3, -1.875, bodyMat);
@@ -2063,7 +2124,7 @@ export class PoolGame {
       );
       winGlass.position.set(0, 0.0465, -1.899);
       winGlass.rotation.x = -Math.PI / 2 + 0.5; // tilted up with the frame
-      this.cueMesh.add(body, nose, nozzle, winFrame, winGlass);
+      target.add(body, nose, nozzle, winFrame, winGlass);
       // three red fins sweeping back from the body toward the nozzle
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * Math.PI * 2 + 0.5;
@@ -2072,7 +2133,7 @@ export class PoolGame {
         fin.rotation.z = a;
         fin.rotation.y = 0.35;
         fin.castShadow = true;
-        this.cueMesh.add(fin);
+        target.add(fin);
       }
       // exhaust flames flickering out of the nozzle (they animate with
       // the shared flame-sprite flicker in updateCueAndGuides)
@@ -2092,11 +2153,11 @@ export class PoolGame {
         const size = 0.075 + (i === 1 ? 0.025 : 0);
         s.scale.set(size * 0.66, size, 1);
         s.renderOrder = 9;
-        this.cueMesh.add(s);
-        this.flameSprites.push({ s, base: size, phase: Math.random() * Math.PI * 2, speed: 1.3 + Math.random() * 0.8 });
+        target.add(s);
+        flames.push({ s, base: size, phase: Math.random() * Math.PI * 2, speed: 1.3 + Math.random() * 0.8 });
       }
     }
-    if (this.cfg.cueShape === "racket") {
+    if (style.cueShape === "racket") {
       // Raquete: a real tennis racket on the butt end — grip, throat and
       // an oval head with a string bed, so the skin reads at a glance.
       const frameMat = new THREE.MeshPhysicalMaterial({
@@ -2110,10 +2171,10 @@ export class PoolGame {
         emissive: new THREE.Color(0xa855f7),
         emissiveIntensity: 0.55,
       });
-      this.cueMats.push({ mat: frameMat, base: frameMat.emissiveIntensity });
+      mats.push({ mat: frameMat, base: frameMat.emissiveIntensity });
       const gripMat = new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.7 });
       const grip = seg(0.02, 0.023, 0.17, -1.775, gripMat);
-      this.cueMesh.add(grip);
+      target.add(grip);
       // throat: two bars splitting from the grip into the head
       for (const sx of [-1, 1]) {
         const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.1, 8), frameMat);
@@ -2121,13 +2182,13 @@ export class PoolGame {
         bar.rotation.x = Math.PI / 2;
         bar.rotation.y = sx * 0.5;
         bar.castShadow = true;
-        this.cueMesh.add(bar);
+        target.add(bar);
       }
       const head = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.0135, 10, 36), frameMat);
       head.scale.set(1, 1.28, 1);
       head.position.z = -2.03;
       head.castShadow = true;
-      this.cueMesh.add(head);
+      target.add(head);
       // string bed: a light violet grid clipped to the oval by length —
       // the reference strings glow pale purple like the rim
       const stringMat = new THREE.LineBasicMaterial({ color: 0xd8b4fe, transparent: true, opacity: 0.8 });
@@ -2145,9 +2206,9 @@ export class PoolGame {
       const stringGeo = new THREE.BufferGeometry();
       stringGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pts), 3));
       const strings = new THREE.LineSegments(stringGeo, stringMat);
-      this.cueMesh.add(strings);
+      target.add(strings);
     }
-    if (this.cfg.cueShape === "celery") {
+    if (style.cueShape === "celery") {
       // Aipo: a real celery stalk on the butt end — a ribbed light-green
       // stalk with darker grooves running along it and a tuft of leaves
       // fanning out of the back, so the skin reads as celery at the
@@ -2159,7 +2220,7 @@ export class PoolGame {
         emissive: new THREE.Color(0x4ade80),
         emissiveIntensity: 0.35,
       });
-      this.cueMats.push({ mat: stalkMat, base: stalkMat.emissiveIntensity });
+      mats.push({ mat: stalkMat, base: stalkMat.emissiveIntensity });
       const grooveMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.55 });
       const leafMat = new THREE.MeshPhysicalMaterial({
         color: 0x22c55e,
@@ -2169,16 +2230,16 @@ export class PoolGame {
         emissiveIntensity: 0.3,
         side: THREE.DoubleSide,
       });
-      this.cueMats.push({ mat: leafMat, base: leafMat.emissiveIntensity });
+      mats.push({ mat: leafMat, base: leafMat.emissiveIntensity });
       const stalk = seg(0.028, 0.035, 0.37, -1.895, stalkMat);
-      this.cueMesh.add(stalk);
+      target.add(stalk);
       // grooves: thin darker ribs running the length of the stalk
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2 + 0.4;
         const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.35, 6), grooveMat);
         rib.rotation.x = Math.PI / 2;
         rib.position.set(Math.cos(a) * 0.0315, Math.sin(a) * 0.0315, -1.895);
-        this.cueMesh.add(rib);
+        target.add(rib);
       }
       // leaf tuft: flattened leaf shapes fanning out of the stalk's back
       const leafGeo = new THREE.SphereGeometry(0.055, 12, 10);
@@ -2193,7 +2254,7 @@ export class PoolGame {
         leaf.rotation.x = -0.62;
         leaf.castShadow = true;
         grp.add(leaf);
-        this.cueMesh.add(grp);
+        target.add(grp);
       }
       // two small leaves sprouting near the collar, like the shop art
       for (const sx of [-1, 1]) {
@@ -2202,10 +2263,10 @@ export class PoolGame {
         leaf.position.set(sx * 0.038, 0.012, -1.76);
         leaf.rotation.set(-0.5, 0, sx * 0.7);
         leaf.castShadow = true;
-        this.cueMesh.add(leaf);
+        target.add(leaf);
       }
     }
-    if (this.cfg.cueShape === "saber") {
+    if (style.cueShape === "saber") {
       // Sabre de Luz Pixel: the butt end carries the sabre's hilt — a dark
       // violet grip, the GOLD crown guard from the reference render (two
       // side prongs and a centre spike, with a small violet gem) and a
@@ -2222,26 +2283,26 @@ export class PoolGame {
         emissive: new THREE.Color(0xf5c542),
         emissiveIntensity: 0.35,
       });
-      this.cueMats.push({ mat: guardMat, base: guardMat.emissiveIntensity });
+      mats.push({ mat: guardMat, base: guardMat.emissiveIntensity });
       const bladeMat = new THREE.MeshStandardMaterial({
         color: 0xe0faff,
         roughness: 0.2,
         emissive: new THREE.Color(0x22d3ee),
         emissiveIntensity: 2.1,
       });
-      this.cueMats.push({ mat: bladeMat, base: bladeMat.emissiveIntensity });
+      mats.push({ mat: bladeMat, base: bladeMat.emissiveIntensity });
       const hilt = seg(0.034, 0.036, 0.075, -1.745, hiltMat);
-      this.cueMesh.add(hilt);
+      target.add(hilt);
       // gold crown guard: a ring plus three prongs pointing back, the
       // centre one tallest, like the emitter crown in the render
       const guardRing = seg(0.041, 0.041, 0.02, -1.79, guardMat);
-      this.cueMesh.add(guardRing);
+      target.add(guardRing);
       for (const [gx, gh] of [[-0.033, 0.055], [0, 0.085], [0.033, 0.055]] as const) {
         const prong = new THREE.Mesh(new THREE.ConeGeometry(0.009, gh, 8), guardMat);
         prong.rotation.x = -Math.PI / 2;
         prong.position.set(gx, 0, -1.80 - gh / 2);
         prong.castShadow = true;
-        this.cueMesh.add(prong);
+        target.add(prong);
       }
       // the violet gem set into the hilt, as in the render
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.016), new THREE.MeshStandardMaterial({
@@ -2251,17 +2312,17 @@ export class PoolGame {
         roughness: 0.2,
       }));
       gem.position.set(0, 0.036, -1.745);
-      this.cueMesh.add(gem);
+      target.add(gem);
       // the energy blade burning out of the hilt, slightly tapered
       const blade = seg(0.017, 0.02, 0.34, -1.99, bladeMat);
       blade.castShadow = true;
-      this.cueMesh.add(blade);
+      target.add(blade);
       const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.07, 12), bladeMat);
       bladeTip.rotation.x = -Math.PI / 2;
       bladeTip.position.z = -2.195;
-      this.cueMesh.add(bladeTip);
+      target.add(bladeTip);
     }
-    if (this.cfg.cueShape === "pen") {
+    if (style.cueShape === "pen") {
       // Caneta Dourada: a real fountain-pen nib on the butt end — a flat
       // golden nib with its slit and breather hole, a GOLD section ring
       // and the pen's gold clip riding the cap. The reference pen is
@@ -2274,10 +2335,10 @@ export class PoolGame {
         emissive: new THREE.Color(0xf5c542),
         emissiveIntensity: 0.35,
       });
-      this.cueMats.push({ mat: nibMat, base: nibMat.emissiveIntensity });
+      mats.push({ mat: nibMat, base: nibMat.emissiveIntensity });
       const blackMat = new THREE.MeshPhysicalMaterial({ color: 0x101014, roughness: 0.3, clearcoat: 0.8 });
       const section = seg(0.036, 0.033, 0.05, -1.735, nibMat);
-      this.cueMesh.add(section);
+      target.add(section);
       // nib: a flattened cone — wide across, thin vertically, its point
       // facing back (-z) and its base seated on the section ring
       const nib = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.17, 20), nibMat);
@@ -2285,22 +2346,22 @@ export class PoolGame {
       nib.rotation.x = -Math.PI / 2;
       nib.position.z = -1.845;
       nib.castShadow = true;
-      this.cueMesh.add(nib);
+      target.add(nib);
       // the slit: a hairline dark groove down the nib's top face
       const slit = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.11), blackMat);
       slit.position.set(0, 0.0085, -1.85);
-      this.cueMesh.add(slit);
+      target.add(slit);
       // breather hole at the slit's end
       const hole = new THREE.Mesh(new THREE.SphereGeometry(0.006, 10, 8), blackMat);
       hole.position.set(0, 0.0085, -1.795);
-      this.cueMesh.add(hole);
+      target.add(hole);
       // the clip: a slim gold bar riding along the cap's side
       const clip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.006, 0.16), nibMat);
       clip.position.set(0, 0.037, -1.79);
       clip.castShadow = true;
-      this.cueMesh.add(clip);
+      target.add(clip);
     }
-    if (this.cfg.cueShape === "dragon") {
+    if (style.cueShape === "dragon") {
       // Pele do Dragão do Fogo: a golden dragon head sculpted on the butt
       // end — scaled head, snout, two swept horns, a crest of spikes and
       // burning red eyes, so rank S reads as a dragon at the match camera
@@ -2313,37 +2374,37 @@ export class PoolGame {
         emissive: new THREE.Color(0xfb4d1a),
         emissiveIntensity: 0.4,
       });
-      this.cueMats.push({ mat: goldDragonMat, base: goldDragonMat.emissiveIntensity });
+      mats.push({ mat: goldDragonMat, base: goldDragonMat.emissiveIntensity });
       const eyeMat = new THREE.MeshStandardMaterial({
         color: 0xff2a1a,
         emissive: new THREE.Color(0xff2a1a),
         emissiveIntensity: 2.2,
       });
-      this.cueMats.push({ mat: eyeMat, base: eyeMat.emissiveIntensity });
+      mats.push({ mat: eyeMat, base: eyeMat.emissiveIntensity });
       const neck = seg(0.037, 0.041, 0.07, -1.745, goldDragonMat);
-      this.cueMesh.add(neck);
+      target.add(neck);
       // head: a scaled sphere with a tapered snout cone pointing back
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.062, 20, 16), goldDragonMat);
       head.scale.set(0.92, 0.82, 1.35);
       head.position.z = -1.845;
       head.castShadow = true;
-      this.cueMesh.add(head);
+      target.add(head);
       const snout = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.11, 14), goldDragonMat);
       snout.scale.set(1, 1, 0.72);
       snout.rotation.x = -Math.PI / 2;
       snout.position.z = -1.955;
       snout.castShadow = true;
-      this.cueMesh.add(snout);
+      target.add(snout);
       // horns sweeping back from the top of the skull
       for (const sx of [-1, 1]) {
         const horn = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.11, 10), goldDragonMat);
         horn.position.set(sx * 0.036, 0.045, -1.83);
         horn.rotation.set(-0.9, 0, sx * -0.5);
         horn.castShadow = true;
-        this.cueMesh.add(horn);
+        target.add(horn);
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), eyeMat);
         eye.position.set(sx * 0.038, 0.018, -1.885);
-        this.cueMesh.add(eye);
+        target.add(eye);
       }
       // crest spikes along the top of the head and neck
       for (let i = 0; i < 3; i++) {
@@ -2351,10 +2412,10 @@ export class PoolGame {
         spike.position.set(0, 0.052 - i * 0.004, -1.775 - i * 0.055);
         spike.rotation.x = -0.5;
         spike.castShadow = true;
-        this.cueMesh.add(spike);
+        target.add(spike);
       }
     }
-    if (this.cfg.cueShape === "ice") {
+    if (style.cueShape === "ice") {
       // Pele Gelo Eterno: a fan of real ice crystals bursting out of the
       // butt end — translucent blue shards of different heights, cold
       // emissive light, unmistakable against the dark table.
@@ -2368,9 +2429,9 @@ export class PoolGame {
         emissive: new THREE.Color(0x7dd3fc),
         emissiveIntensity: 0.75,
       });
-      this.cueMats.push({ mat: iceMat, base: iceMat.emissiveIntensity });
+      mats.push({ mat: iceMat, base: iceMat.emissiveIntensity });
       const collar = seg(0.036, 0.038, 0.04, -1.725, iceMat);
-      this.cueMesh.add(collar);
+      target.add(collar);
       // shards: cones (pointing +y by default) rotated to point back (-z),
       // fanned out from the collar by their holder groups
       const back = (x: number, y: number, len: number, dx: number, dy: number) => {
@@ -2382,7 +2443,7 @@ export class PoolGame {
         s.position.z = -len / 2;
         grp.add(s);
         grp.castShadow = true;
-        this.cueMesh.add(grp);
+        target.add(grp);
       };
       back(0, 0, 0.30, 0, 0);
       back(0.035, 0.02, 0.20, -0.4, 0.25);
@@ -2390,7 +2451,7 @@ export class PoolGame {
       back(0.02, -0.035, 0.16, -0.25, -0.4);
       back(-0.02, -0.035, 0.16, 0.25, -0.4);
     }
-    if (this.cfg.cueShape === "prism") {
+    if (style.cueShape === "prism") {
       // Taco Prisma / Taco de Cristal: a faceted crystal on the butt end —
       // one big octahedron refracting the item's own glow (cyan on the
       // Cristal, violet on the Prisma) with two smaller shards orbiting
@@ -2408,24 +2469,24 @@ export class PoolGame {
         emissive: new THREE.Color(glowHex),
         emissiveIntensity: 0.8,
       });
-      this.cueMats.push({ mat: prismMat, base: prismMat.emissiveIntensity });
+      mats.push({ mat: prismMat, base: prismMat.emissiveIntensity });
       const collar = seg(0.036, 0.038, 0.035, -1.722, goldMat);
-      this.cueMesh.add(collar);
+      target.add(collar);
       const big = new THREE.Mesh(new THREE.OctahedronGeometry(0.062), prismMat);
       big.scale.set(0.85, 0.85, 1.6);
       big.position.z = -1.85;
       big.castShadow = true;
-      this.cueMesh.add(big);
+      target.add(big);
       for (const sx of [-1, 1]) {
         const small = new THREE.Mesh(new THREE.OctahedronGeometry(0.026), prismMat);
         small.scale.set(0.8, 0.8, 1.5);
         small.position.set(sx * 0.055, sx * 0.018, -1.775);
         small.rotation.z = sx * 0.5;
         small.castShadow = true;
-        this.cueMesh.add(small);
+        target.add(small);
       }
     }
-    if (this.cfg.cueShape === "reindeer") {
+    if (style.cueShape === "reindeer") {
       // Skin Rena do Noel (Versão 2.72, exclusiva das missões de
       // Natal): cabeça de rena na ponta do cabo — chifres ramificados
       // marrons, orelhas, focinho claro, nariz vermelho brilhando e
@@ -2441,7 +2502,7 @@ export class PoolGame {
         emissive: new THREE.Color(0xdc2626),
         emissiveIntensity: 1.15,
       });
-      this.cueMats.push({ mat: noseMat, base: noseMat.emissiveIntensity });
+      mats.push({ mat: noseMat, base: noseMat.emissiveIntensity });
       const bellMat = new THREE.MeshPhysicalMaterial({
         color: 0xf5c542,
         roughness: 0.2,
@@ -2450,35 +2511,35 @@ export class PoolGame {
         emissive: new THREE.Color(0xf5c542),
         emissiveIntensity: 0.35,
       });
-      this.cueMats.push({ mat: bellMat, base: bellMat.emissiveIntensity });
+      mats.push({ mat: bellMat, base: bellMat.emissiveIntensity });
       // cabeça (focinho apontando para trás, -z)
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 14), furMat);
       head.scale.set(0.92, 0.92, 1.25);
       head.position.z = -1.79;
       head.castShadow = true;
-      this.cueMesh.add(head);
+      target.add(head);
       const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), muzzleMat);
       muzzle.scale.set(0.9, 0.82, 1.15);
       muzzle.position.set(0, -0.012, -1.855);
       muzzle.castShadow = true;
-      this.cueMesh.add(muzzle);
+      target.add(muzzle);
       const nose = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), noseMat);
       nose.position.set(0, -0.004, -1.895);
       nose.castShadow = true;
-      this.cueMesh.add(nose);
+      target.add(nose);
       // olhos
       const eyeMat = new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.25, metalness: 0.3 });
       for (const sx of [-1, 1]) {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), eyeMat);
         eye.position.set(sx * 0.032, 0.02, -1.825);
-        this.cueMesh.add(eye);
+        target.add(eye);
         // orelha achatada
         const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 9), furMat);
         ear.scale.set(1.25, 0.45, 0.7);
         ear.position.set(sx * 0.062, 0.018, -1.755);
         ear.rotation.z = sx * -0.5;
         ear.castShadow = true;
-        this.cueMesh.add(ear);
+        target.add(ear);
         // chifre: haste principal inclinada para fora/trás + 3 pontas
         const antler = new THREE.Group();
         antler.position.set(sx * 0.03, 0.042, -1.765);
@@ -2498,19 +2559,19 @@ export class PoolGame {
         tine(0.145, 0.06, 0.45, -sx);
         antler.rotation.z = sx * -0.42;
         antler.rotation.x = 0.28;
-        this.cueMesh.add(antler);
+        target.add(antler);
       }
       // sino dourado pendurado sob o focinho
       const bell = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 11), bellMat);
       bell.scale.set(1, 0.92, 1);
       bell.position.set(0, -0.062, -1.815);
       bell.castShadow = true;
-      this.cueMesh.add(bell);
+      target.add(bell);
       const collar = seg(0.036, 0.038, 0.04, -1.728, bellMat);
-      this.cueMesh.add(collar);
+      target.add(collar);
     }
 
-    if (this.cfg.cueShape === "broom") {
+    if (style.cueShape === "broom") {
       // Taco Vassoura (Versão 2.74, pedido do dono): uma vassoura de
       // verdade na ponta do cabo — feixe de cerdas de palha em leque,
       // amarrado com corda e faixa vermelha, com brilho dourado nas
@@ -2526,7 +2587,7 @@ export class PoolGame {
             emissiveIntensity: 0.12,
           }),
       );
-      for (const m of strawMats) this.cueMats.push({ mat: m, base: m.emissiveIntensity });
+      for (const m of strawMats) mats.push({ mat: m, base: m.emissiveIntensity });
       const twineMat = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.8 });
       const redBandMat = new THREE.MeshPhysicalMaterial({
         color: 0xdc2626,
@@ -2535,14 +2596,14 @@ export class PoolGame {
         emissive: new THREE.Color(0xdc2626),
         emissiveIntensity: 0.22,
       });
-      this.cueMats.push({ mat: redBandMat, base: redBandMat.emissiveIntensity });
+      mats.push({ mat: redBandMat, base: redBandMat.emissiveIntensity });
       // núcleo de palha: cone achatado que dá volume ao feixe
       const core = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.36, 14), strawMats[1]);
       core.scale.set(1.35, 1, 0.62);
       core.rotation.x = Math.PI / 2;
       core.position.z = -1.90;
       core.castShadow = true;
-      this.cueMesh.add(core);
+      target.add(core);
       // cerdas individuais em leque (três anéis, comprimentos variados
       // com semente fixa para o desenho ser sempre o mesmo)
       let seed = 7;
@@ -2559,7 +2620,7 @@ export class PoolGame {
         b.position.set(0, spread * 0.5, -len / 2);
         b.rotation.x = Math.PI / 2 - Math.atan2(spread, len);
         grp.add(b);
-        this.cueMesh.add(grp);
+        target.add(grp);
       };
       for (let i = 0; i < 26; i++) {
         const a = (i / 26) * Math.PI * 2 + rnd() * 0.2;
@@ -2577,14 +2638,14 @@ export class PoolGame {
       const binding = seg(0.04, 0.046, 0.075, -1.745, twineMat);
       const redBand = seg(0.047, 0.047, 0.03, -1.79, redBandMat);
       const goldRing = seg(0.044, 0.044, 0.016, -1.715, goldMat);
-      this.cueMesh.add(binding, redBand, goldRing);
+      target.add(binding, redBand, goldRing);
       for (let i = 0; i < 3; i++) {
         const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.0455, 0.0045, 7, 22), twineMat);
         wrap.position.z = -1.725 - i * 0.022;
-        this.cueMesh.add(wrap);
+        target.add(wrap);
       }
     }
-    if (this.cfg.cueShape === "rocketship") {
+    if (style.cueShape === "rocketship") {
       // Taco Foguete Espacial (Versão 2.74): foguete branco/vermelho/
       // azul na ponta do cabo, nariz apontando para a bola branca,
       // janelinha de vidro com moldura dourada, aletas azuis, bocal
@@ -2598,7 +2659,7 @@ export class PoolGame {
         emissive: new THREE.Color(0x38bdf8),
         emissiveIntensity: 0.14,
       });
-      this.cueMats.push({ mat: hullMat, base: hullMat.emissiveIntensity });
+      mats.push({ mat: hullMat, base: hullMat.emissiveIntensity });
       const redMat = new THREE.MeshPhysicalMaterial({
         color: 0xdc2626,
         roughness: 0.3,
@@ -2606,7 +2667,7 @@ export class PoolGame {
         emissive: new THREE.Color(0xdc2626),
         emissiveIntensity: 0.2,
       });
-      this.cueMats.push({ mat: redMat, base: redMat.emissiveIntensity });
+      mats.push({ mat: redMat, base: redMat.emissiveIntensity });
       const blueMat = new THREE.MeshPhysicalMaterial({
         color: 0x2563eb,
         roughness: 0.3,
@@ -2614,7 +2675,7 @@ export class PoolGame {
         emissive: new THREE.Color(0x38bdf8),
         emissiveIntensity: 0.3,
       });
-      this.cueMats.push({ mat: blueMat, base: blueMat.emissiveIntensity });
+      mats.push({ mat: blueMat, base: blueMat.emissiveIntensity });
       const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa7b4, roughness: 0.28, metalness: 0.95 });
       // corpo + nariz vermelho apontando para a frente (+z, para a bola)
       const body = seg(0.068, 0.074, 0.30, -1.94, hullMat);
@@ -2624,7 +2685,7 @@ export class PoolGame {
       nose.castShadow = true;
       const stripe = seg(0.075, 0.075, 0.045, -1.83, redMat);
       const stripe2 = seg(0.076, 0.076, 0.03, -2.05, blueMat);
-      this.cueMesh.add(body, nose, stripe, stripe2);
+      target.add(body, nose, stripe, stripe2);
       // janelinha: moldura dourada + vidro azul brilhando, dos dois lados
       const glassMat = new THREE.MeshPhysicalMaterial({
         color: 0x7dd3fc,
@@ -2634,7 +2695,7 @@ export class PoolGame {
         emissive: new THREE.Color(0x38bdf8),
         emissiveIntensity: 1.15,
       });
-      this.cueMats.push({ mat: glassMat, base: glassMat.emissiveIntensity });
+      mats.push({ mat: glassMat, base: glassMat.emissiveIntensity });
       for (const sy of [1, -1]) {
         const frame = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 22), goldMat);
         frame.position.set(0, sy * 0.066, -1.90);
@@ -2642,7 +2703,7 @@ export class PoolGame {
         const glass = new THREE.Mesh(new THREE.CircleGeometry(0.031, 22), glassMat);
         glass.position.set(0, sy * 0.067, -1.90);
         glass.rotation.x = sy > 0 ? -Math.PI / 2 : Math.PI / 2;
-        this.cueMesh.add(frame, glass);
+        target.add(frame, glass);
       }
       // aletas azuis varridas para trás, com ponta vermelha
       for (let i = 0; i < 4; i++) {
@@ -2657,11 +2718,11 @@ export class PoolGame {
         finTip.position.set(0, 0.168, -2.08);
         finTip.rotation.x = 0.32;
         finGrp.add(fin, finTip);
-        this.cueMesh.add(finGrp);
+        target.add(finGrp);
       }
       // bocal metálico + chama viva atrás
       const nozzle = seg(0.04, 0.058, 0.07, -2.115, steelMat);
-      this.cueMesh.add(nozzle);
+      target.add(nozzle);
       const flameTex = makeFlameTexture();
       for (let i = 0; i < 4; i++) {
         const mat = new THREE.SpriteMaterial({
@@ -2678,11 +2739,11 @@ export class PoolGame {
         const size = 0.11 - Math.abs(i - 1.5) * 0.018;
         s.scale.set(size * 0.62, size, 1);
         s.renderOrder = 9;
-        this.cueMesh.add(s);
-        this.flameSprites.push({ s, base: size, phase: Math.random() * Math.PI * 2, speed: 1.5 + Math.random() * 0.9 });
+        target.add(s);
+        flames.push({ s, base: size, phase: Math.random() * Math.PI * 2, speed: 1.5 + Math.random() * 0.9 });
       }
     }
-    if (this.cfg.cueShape === "katana") {
+    if (style.cueShape === "katana") {
       // Taco Katana (Versão 2.74): lâmina de aço polido apontando para
       // trás, com fio brilhante, sulco central (hi), guarda tsuba
       // dourada redonda, cabo enrolado em vermelho e borla dourada.
@@ -2694,7 +2755,7 @@ export class PoolGame {
         emissive: new THREE.Color(0xe2e8f0),
         emissiveIntensity: 0.32,
       });
-      this.cueMats.push({ mat: steelMat, base: steelMat.emissiveIntensity });
+      mats.push({ mat: steelMat, base: steelMat.emissiveIntensity });
       const edgeMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.08,
@@ -2702,29 +2763,29 @@ export class PoolGame {
         emissive: new THREE.Color(0xffffff),
         emissiveIntensity: 0.85,
       });
-      this.cueMats.push({ mat: edgeMat, base: edgeMat.emissiveIntensity });
+      mats.push({ mat: edgeMat, base: edgeMat.emissiveIntensity });
       const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.9 });
       const wrapRedMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.62 });
       // cabo enrolado (sobre a ponta do butt) + losangos dourados
       const grip = seg(0.04, 0.043, 0.13, -1.705, wrapRedMat);
-      this.cueMesh.add(grip);
+      target.add(grip);
       for (let i = 0; i < 4; i++) {
         const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.011), goldMat);
         dia.scale.set(1, 0.45, 1.4);
         dia.position.set(0, 0.041, -1.67 - i * 0.028);
-        this.cueMesh.add(dia);
+        target.add(dia);
       }
       // tsuba: disco dourado com anel e quatro relevos
       const tsuba = seg(0.088, 0.088, 0.016, -1.785, goldMat);
       const tsubaRing = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.008, 8, 30), goldMat);
       tsubaRing.position.z = -1.785;
       tsubaRing.castShadow = true;
-      this.cueMesh.add(tsuba, tsubaRing);
+      target.add(tsuba, tsubaRing);
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
         const boss = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), goldMat);
         boss.position.set(Math.cos(a) * 0.064, Math.sin(a) * 0.064, -1.796);
-        this.cueMesh.add(boss);
+        target.add(boss);
       }
       // lâmina: cone achatado (largo em x, fino em y) com leve curva
       // simulada por dois trechos, fio brilhante e sulco central
@@ -2748,7 +2809,7 @@ export class PoolGame {
       fuller2.position.y = -0.0075;
       bladeGrp.add(fuller2);
       bladeGrp.rotation.x = 0.045;
-      this.cueMesh.add(bladeGrp);
+      target.add(bladeGrp);
       // borla vermelha/dourada pendurada no cabo
       const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.07, 7), wrapRedMat);
       cord.position.set(0.03, -0.055, -1.68);
@@ -2757,10 +2818,10 @@ export class PoolGame {
       tassel.rotation.x = Math.PI;
       tassel.position.set(0.043, -0.115, -1.68);
       tassel.castShadow = true;
-      this.cueMesh.add(cord, tassel);
+      target.add(cord, tassel);
     }
 
-    if (this.elementalCue) {
+    if ((!!style.cueShape && ELEMENTAL_SHAPES.includes(style.cueShape))) {
       // Coleção Elemental: a butt-end emblem per element, built from the
       // same primitives as the shop preview, in the skin's own glow
       // colour — Inferno's lava flames, Frostbite's ice shards, Thunder's
@@ -2769,7 +2830,7 @@ export class PoolGame {
       // toxic skull, Blood Moon's red moon, Arcane's ringed gem, Ocean
       // Soul's droplet and Diamond's big prism crystal. The materials
       // join cueMats so ability activations pulse the emblem too.
-      const shape = this.cfg.cueShape!;
+      const shape = style.cueShape!;
       const glowHex = glow ?? "#ffffff";
       const emblemMat = new THREE.MeshPhysicalMaterial({
         color: glowHex,
@@ -2779,10 +2840,10 @@ export class PoolGame {
         emissive: new THREE.Color(glowHex),
         emissiveIntensity: 1.15,
       });
-      this.cueMats.push({ mat: emblemMat, base: emblemMat.emissiveIntensity });
+      mats.push({ mat: emblemMat, base: emblemMat.emissiveIntensity });
       const darkMat = new THREE.MeshStandardMaterial({ color: 0x14101c, roughness: 0.4, metalness: 0.7 });
       const collar = seg(0.036, 0.038, 0.045, -1.728, darkMat);
-      this.cueMesh.add(collar);
+      target.add(collar);
       const orb = (r: number, z: number, sx = 0.85, sy = 0.85, sz = 1.5) => {
         const m = new THREE.Mesh(new THREE.OctahedronGeometry(r), emblemMat);
         m.scale.set(sx, sy, sz);
@@ -2810,11 +2871,11 @@ export class PoolGame {
       };
       switch (shape) {
         case "inferno": {
-          this.cueMesh.add(backConeAt(0.027, 0.2, -0.046, 0, -1.76, 0.25), backConeAt(0.03, 0.3, 0, 0, -1.76), backConeAt(0.027, 0.2, 0.046, 0, -1.76, -0.25), orb(0.033, -1.8));
+          target.add(backConeAt(0.027, 0.2, -0.046, 0, -1.76, 0.25), backConeAt(0.03, 0.3, 0, 0, -1.76), backConeAt(0.027, 0.2, 0.046, 0, -1.76, -0.25), orb(0.033, -1.8));
           break;
         }
         case "frostbite": {
-          this.cueMesh.add(backConeAt(0.021, 0.34, 0, 0, -1.75), backConeAt(0.019, 0.24, 0.04, 0.02, -1.75, -0.45), backConeAt(0.019, 0.24, -0.04, 0.02, -1.75, 0.45), backConeAt(0.017, 0.18, 0.02, -0.04, -1.75, -0.3), backConeAt(0.017, 0.18, -0.02, -0.04, -1.75, 0.3));
+          target.add(backConeAt(0.021, 0.34, 0, 0, -1.75), backConeAt(0.019, 0.24, 0.04, 0.02, -1.75, -0.45), backConeAt(0.019, 0.24, -0.04, 0.02, -1.75, 0.45), backConeAt(0.017, 0.18, 0.02, -0.04, -1.75, -0.3), backConeAt(0.017, 0.18, -0.02, -0.04, -1.75, 0.3));
           break;
         }
         case "thunder": {
@@ -2825,13 +2886,13 @@ export class PoolGame {
             segB.rotation.y = i % 2 === 0 ? 0.65 : -0.65;
             segB.castShadow = true;
             bx = i % 2 === 0 ? -0.028 : 0.028;
-            this.cueMesh.add(segB);
+            target.add(segB);
           }
-          this.cueMesh.add(backConeAt(0.017, 0.09, 0, 0, -2.2));
+          target.add(backConeAt(0.017, 0.09, 0, 0, -2.2));
           break;
         }
         case "phantom": {
-          this.cueMesh.add(orb(0.052, -1.93), ringAt(0.078, -1.93, 0.7, 0));
+          target.add(orb(0.052, -1.93), ringAt(0.078, -1.93, 0.7, 0));
           break;
         }
         case "dragonking": {
@@ -2839,22 +2900,22 @@ export class PoolGame {
           head.scale.set(0.92, 0.82, 1.35);
           head.position.z = -1.85;
           head.castShadow = true;
-          this.cueMesh.add(head, backConeAt(0.042, 0.11, 0, 0, -1.9));
+          target.add(head, backConeAt(0.042, 0.11, 0, 0, -1.9));
           for (const sx of [-1, 1]) {
             const horn = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.11, 10), emblemMat);
             horn.position.set(sx * 0.036, 0.045, -1.83);
             horn.rotation.set(-0.9, 0, sx * -0.5);
             horn.castShadow = true;
-            this.cueMesh.add(horn);
+            target.add(horn);
           }
           break;
         }
         case "phoenix": {
-          this.cueMesh.add(backConeAt(0.025, 0.24, -0.056, 0, -1.76, 0.55), backConeAt(0.028, 0.32, 0, 0, -1.76), backConeAt(0.025, 0.24, 0.056, 0, -1.76, -0.55));
+          target.add(backConeAt(0.025, 0.24, -0.056, 0, -1.76, 0.55), backConeAt(0.028, 0.32, 0, 0, -1.76), backConeAt(0.025, 0.24, 0.056, 0, -1.76, -0.55));
           break;
         }
         case "divine": {
-          this.cueMesh.add(ringAt(0.072, -1.86, 0, 0), orb(0.043, -1.99, 0.7, 0.7, 1.5));
+          target.add(ringAt(0.072, -1.86, 0, 0), orb(0.043, -1.99, 0.7, 0.7, 1.5));
           break;
         }
         case "venom": {
@@ -2862,11 +2923,11 @@ export class PoolGame {
           skull.scale.set(0.95, 1, 1.15);
           skull.position.z = -1.87;
           skull.castShadow = true;
-          this.cueMesh.add(skull);
+          target.add(skull);
           for (const sx of [-1, 1]) {
             const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), darkMat);
             eye.position.set(sx * 0.024, 0.012, -1.915);
-            this.cueMesh.add(eye, backConeAt(0.008, 0.045, sx * 0.02, -0.034, -1.9));
+            target.add(eye, backConeAt(0.008, 0.045, sx * 0.02, -0.034, -1.9));
           }
           break;
         }
@@ -2877,24 +2938,24 @@ export class PoolGame {
           const cres = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.009, 8, 26, Math.PI * 1.35), darkMat);
           cres.position.z = -1.9;
           cres.rotation.z = 0.8;
-          this.cueMesh.add(moonBall, cres);
+          target.add(moonBall, cres);
           break;
         }
         case "arcane": {
-          this.cueMesh.add(orb(0.05, -1.94), ringAt(0.08, -1.94, 0.9, 0), ringAt(0.08, -1.94, 0, 0.9));
+          target.add(orb(0.05, -1.94), ringAt(0.08, -1.94, 0.9, 0), ringAt(0.08, -1.94, 0, 0.9));
           break;
         }
         case "ocean": {
-          this.cueMesh.add(backConeAt(0.046, 0.24, 0, 0, -1.78), ringAt(0.072, -1.84, 0.5, 0));
+          target.add(backConeAt(0.046, 0.24, 0, 0, -1.78), ringAt(0.072, -1.84, 0.5, 0));
           break;
         }
         case "diamond": {
-          this.cueMesh.add(orb(0.068, -1.88, 0.85, 0.85, 1.7));
+          target.add(orb(0.068, -1.88, 0.85, 0.85, 1.7));
           for (const sx of [-1, 1]) {
             const small = orb(0.028, -1.8, 0.8, 0.8, 1.5);
             small.position.x = sx * 0.058;
             small.position.y = sx * 0.02;
-            this.cueMesh.add(small);
+            target.add(small);
           }
           break;
         }
@@ -2902,31 +2963,25 @@ export class PoolGame {
           break;
       }
     }
-    const tilt = new THREE.Group();
-    tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
-    tilt.add(this.cueMesh);
-    this.cuePivot.add(tilt);
-    this.scene.add(this.cuePivot);
   }
 
   /** Taco Black Anime (Versão 2.75): refeito com a textura que o
    * dono mandou (blackAnimeCue.ts) — a arte dele aplicada no taco,
    * núcleo 3D discreto por baixo, asa para o lado de cima visível na
    * câmera da partida e fogo contido, sem nuvem cobrindo o taco. */
-  private buildBlackAnime() {
+  private buildBlackAnimeInto(
+    target: THREE.Group,
+    mats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }>,
+    flames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }>,
+  ) {
     const built = buildBlackAnimeCue(makeFlameTexture());
-    this.cueMesh.add(built.group);
-    this.cueMats = built.mats;
-    this.flameSprites.push(...built.flames);
+    target.add(built.group);
+    mats.push(...built.mats);
+    flames.push(...built.flames);
     // luz quente fraca, só um toque — sem ofuscar a mesa
     const warm = new THREE.PointLight(0xff5a00, 1.1, 1.1, 1.8);
     warm.position.set(0.15, 0.12, -1.2);
-    this.cueMesh.add(warm);
-    const tilt = new THREE.Group();
-    tilt.rotation.x = 0.13;
-    tilt.add(this.cueMesh);
-    this.cuePivot.add(tilt);
-    this.scene.add(this.cuePivot);
+    target.add(warm);
   }
 
   /** Model cues (Versão 2.29/2.30): the cue IS one of the owner's real
@@ -2946,7 +3001,13 @@ export class PoolGame {
    * and lands on the cue group the moment it arrives; if the file ever
    * fails, a plain cue in the item's colours takes its place so the
    * player is never left cueless. */
-  private buildModelCue(kind: "skullbat" | "gohanstaff") {
+  private buildModelCueInto(
+    target: THREE.Group,
+    kind: "skullbat" | "gohanstaff",
+    mats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }>,
+    flames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }>,
+    isCurrent: () => boolean,
+  ) {
     const fx = MODEL_CUE_FX[kind];
     const tex = makeFlameTexture();
     const addFlame = (x: number, y: number, z: number, size: number, tint: string) => {
@@ -2963,8 +3024,8 @@ export class PoolGame {
       s.position.set(x, y, z);
       s.scale.set(size * 0.66, size, 1);
       s.renderOrder = 9;
-      this.cueMesh.add(s);
-      this.flameSprites.push({
+      target.add(s);
+      flames.push({
         s,
         base: size,
         phase: Math.random() * Math.PI * 2,
@@ -2986,20 +3047,13 @@ export class PoolGame {
     // ball and the cloth
     const glowLight = new THREE.PointLight(fx.light, 5, 1.9, 1.7);
     glowLight.position.set(0, 0.1, -1.2);
-    this.cueMesh.add(glowLight);
-    // the scene hookup — the same tilt + pivot the procedural buildCue
-    // ends with (skipping it is what left the cue invisible in the
-    // first 2.27 test)
-    const tilt = new THREE.Group();
-    tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
-    tilt.add(this.cueMesh);
-    this.cuePivot.add(tilt);
-    this.scene.add(this.cuePivot);
-    // the real model, the moment it lands
+    target.add(glowLight);
+    // the real model, the moment it lands — se o visual já trocou
+    // (adversário mudou de taco), o modelo tardio é descartado
     void loadModel(kind).then((root) => {
-      if (this.disposed) return;
+      if (this.disposed || !isCurrent()) return;
       if (!root) {
-        this.buildFallbackCue(fx.fallback);
+        this.buildFallbackCueInto(target, fx.fallback, mats);
         return;
       }
       root.scale.setScalar(fx.scale); // ≈1.78 long, the procedural cue's size
@@ -3007,23 +3061,27 @@ export class PoolGame {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
         mesh.castShadow = true;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
+        const meshMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of meshMats) {
           const std = m as THREE.MeshStandardMaterial;
-          if (std && "emissive" in std && !this.cueMats.some((cm) => cm.mat === std)) {
+          if (std && "emissive" in std && !mats.some((cm) => cm.mat === std)) {
             // pulse with ability activations, like every other cue
-            this.cueMats.push({ mat: std, base: std.emissiveIntensity });
+            mats.push({ mat: std, base: std.emissiveIntensity });
           }
         }
       });
-      this.cueMesh.add(root);
+      target.add(root);
     });
   }
 
   /** If the owner's model file ever fails to load, the item still
    * plays with a cue: a plain shaft in the item's own colours in the
    * same local frame — never an empty hand. */
-  private buildFallbackCue(fallback: { shaft: number; tip: number; glow: string }) {
+  private buildFallbackCueInto(
+    target: THREE.Group,
+    fallback: { shaft: number; tip: number; glow: string },
+    mats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }>,
+  ) {
     const shaftMat = new THREE.MeshStandardMaterial({
       color: fallback.shaft,
       roughness: 0.35,
@@ -3036,10 +3094,10 @@ export class PoolGame {
       emissive: new THREE.Color(fallback.glow),
       emissiveIntensity: 0.4,
     });
-    this.cueMats = [
+    mats.push(
       { mat: shaftMat, base: shaftMat.emissiveIntensity },
       { mat: tipMat, base: tipMat.emissiveIntensity },
-    ];
+    );
     const seg = (rTop: number, rBottom: number, len: number, z: number, mat: THREE.Material) => {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, len, 20), mat);
       m.rotation.x = Math.PI / 2;
@@ -3047,7 +3105,7 @@ export class PoolGame {
       m.castShadow = true;
       return m;
     };
-    this.cueMesh.add(
+    target.add(
       seg(0.0145, 0.0145, 0.016, -0.008, tipMat),
       seg(0.015, 0.0215, 1.0, -0.548, shaftMat),
       seg(0.0215, 0.0335, 0.68, -1.382, shaftMat),
@@ -3060,7 +3118,10 @@ export class PoolGame {
    * orange light riding on the cue so the fire spills onto the cue ball
    * and the cloth around it. Sprites always face the camera, so the
    * tongues read as fire from the match camera at any aim angle. */
-  private buildCueFlames() {
+  private buildCueFlamesInto(
+    target: THREE.Group,
+    flames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }>,
+  ) {
     const tex = makeFlameTexture();
     const addFlame = (x: number, y: number, z: number, size: number, tint: string) => {
       const mat = new THREE.SpriteMaterial({
@@ -3076,8 +3137,8 @@ export class PoolGame {
       s.position.set(x, y, z);
       s.scale.set(size * 0.66, size, 1);
       s.renderOrder = 9;
-      this.cueMesh.add(s);
-      this.flameSprites.push({
+      target.add(s);
+      flames.push({
         s,
         base: size,
         phase: Math.random() * Math.PI * 2,
@@ -3099,7 +3160,7 @@ export class PoolGame {
     // the fire lights its surroundings: a small warm light on the cue
     const fireLight = new THREE.PointLight(0xff7a1a, 5, 1.9, 1.7);
     fireLight.position.set(0, 0.09, -1.15);
-    this.cueMesh.add(fireLight);
+    target.add(fireLight);
   }
 
   /** Rising-flame particle pool for the trident: the cue ball's fire
@@ -3908,6 +3969,7 @@ export class PoolGame {
   }
 
   private enterAim(message?: string, sub?: string) {
+    this.resetPower();
     this.phase = "aim";
     this.strikeT = 0;
     this.emitHud(message, sub);
@@ -3915,6 +3977,7 @@ export class PoolGame {
   }
 
   private enterPlaceMode(first = false, note?: string) {
+    this.resetPower();
     this.phase = "place";
     const cue = this.cueBall();
     cue.active = true;
@@ -3983,7 +4046,13 @@ export class PoolGame {
 
   // ------------------------------------------------------------- public API --
   setPower(p: number) {
-    this.power = THREE.MathUtils.clamp(p, 0.05, 1);
+    this.power = clampPowerPull(p);
+  }
+  /** Barra de volta ao repouso (0%, taco encostado): depois de cada
+   * tacada e no começo de cada mira/bola na mão, online, IA e local. */
+  resetPower() {
+    this.power = POWER_PULL_REST;
+    this.charging = false;
   }
   /** True while the player is holding the power bar pulled: the cue
    * draws back behind the ball in proportion to the charged power, and
@@ -4189,7 +4258,10 @@ export class PoolGame {
     const ab = this.cfg.cueAbility;
     // passive stats: the Efeito stat scales the spin the pad asked for
     const efeitoMult = this.spinScale();
-    let power = this.power;
+    // v2.77 (balanceamento): a puxada da barra passa pela curva
+    // progressiva — puxada pequena sai fraca de verdade, força
+    // máxima só no fim (powerCurve.ts). Habilidade multiplica depois.
+    let power = shotPowerFromPull(this.power);
     let spinX = this.spin.x * efeitoMult;
     let spinY = this.spin.y * efeitoMult;
     let speedMult = 1;
@@ -4286,9 +4358,10 @@ export class PoolGame {
       spinY,
       speedFactor: this.pendingShot.speedFactor,
     };
-    // Versão 2.48 (ao vivo): qualquer tacada começando apaga o taco
-    // fantasma do adversário — a mira dele acabou, a bola está rolando.
-    this.setOpponentAim(null);
+    // Versão 2.48 (ao vivo): a MINHA tacada apaga o taco do
+    // adversário. Na tacada DELE (replay, human=false) o taco dele
+    // fica e anima o strike (v2.77) — some quando a bola rola.
+    if (human) this.setOpponentAim(null);
     // Versão 2.48 (ao vivo): só a tacada HUMANA em modo live avisa o
     // servidor na hora — o replay do adversário (human=false) e as
     // partidas contra a IA não disparam nada.
@@ -4297,6 +4370,9 @@ export class PoolGame {
     }
     this.phase = "strike";
     this.strikeT = 0;
+    // os parâmetros já foram capturados acima: a puxada zera para a
+    // próxima mira não herdar a força desta tacada
+    this.resetPower();
     this.emitHud("", "");
   }
 
@@ -4305,6 +4381,8 @@ export class PoolGame {
   private activeSpinDecay = 1;
 
   private applyShot() {
+    // a bola vai rolar: o taco do adversário (replay) sai de cena
+    this.opponentCuePivot.visible = false;
     const cue = this.cueBall();
     const p = this.pendingShot!;
     const speed = (0.9 + p.power * (MAX_SPEED - 0.9)) * p.speedFactor;
@@ -5056,6 +5134,7 @@ export class PoolGame {
     this.remoteReplay = false;
     this.remoteReplaySpeed = 1;
     this.shotRec = null;
+    this.resetPower();
     for (const b of this.balls) {
       b.vx = 0;
       b.vz = 0;
@@ -5079,33 +5158,49 @@ export class PoolGame {
     };
   }
 
-  /** Mostra (ou esconde, com null) o taco FANTASMA do adversário
-   * (Versão 2.48): um taco simples e translúcido, montado com as cores
-   * do taco dele quando cueStyle vier — sem a arte complexa do taco
-   * local e sem nenhuma guia de mira. O posicionamento reaproveita a
-   * lógica do cuePivot: atrás da branca, rotation.y = π/2 − angle, e o
-   * taco recua conforme a força, como o taco local no charging. O App
-   * é quem decide quando mostrar (vez do adversário, mira fresca, sem
-   * tacada em voo); aqui só se obedece — e o beginStrike apaga o
-   * fantasma assim que qualquer tacada começa. */
+  /** Garante o taco do adversário montado na cena (sem mostrar):
+   * o App chama a cada poll com o estilo resolvido do item equipado
+   * dele, então o modelo/skin já está pronto quando a vez dele chega
+   * (modelo GLB carrega em segundo plano, sem pipocar na mira). */
+  prepareOpponentCue(style: CueVisualStyle) {
+    this.ensureOpponentCueInScene();
+    this.buildOpponentCue(style);
+  }
+
+  private ensureOpponentCueInScene() {
+    if (this.opponentCueInScene) return;
+    const tilt = new THREE.Group();
+    tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
+    tilt.add(this.opponentCueMesh);
+    this.opponentCuePivot.add(tilt);
+    this.opponentCuePivot.visible = false;
+    this.scene.add(this.opponentCuePivot);
+    this.opponentCueInScene = true;
+  }
+
+  /** Mostra (ou esconde, com null) o taco do adversário mirando
+   * (Versão 2.48; v2.77: o taco/skin DE VERDADE que ele equipou —
+   * modelo, silhueta, arte e efeitos, pelo mesmo construtor do taco
+   * local — e não mais um cilindro translúcido só com as cores, que
+   * era a reclamação do dono). Sem guias de mira. O posicionamento
+   * reaproveita a lógica do cuePivot: atrás da branca,
+   * rotation.y = π/2 − angle, recuando conforme a puxada dele. */
   setOpponentAim(aim: OpponentAimState | null) {
-    if (!this.opponentCueInScene) {
-      const tilt = new THREE.Group();
-      tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
-      tilt.add(this.opponentCueMesh);
-      this.opponentCuePivot.add(tilt);
-      this.opponentCuePivot.visible = false;
-      this.scene.add(this.opponentCuePivot);
-      this.opponentCueInScene = true;
-    }
+    this.ensureOpponentCueInScene();
     if (!aim) {
-      this.opponentCuePivot.visible = false;
+      // durante o replay da tacada dele o taco continua visível
+      // (animação do strike em updateCueAndGuides); fora disso some
+      if (!(this.remoteReplay && this.phase === "strike")) {
+        this.opponentCuePivot.visible = false;
+      }
       return;
     }
     this.buildOpponentCue(
-      aim.cueStyle ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
+      aim.cueStyle ?? {
+        cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
+      },
     );
-    // o taco recua conforme a força, como o taco local no charging
+    // o taco recua conforme a puxada, como o taco local no charging
     const gap = 0.078 + aim.power * 0.3;
     this.opponentCuePivot.position.set(aim.cueX, BALL_R + 0.014, aim.cueZ);
     this.opponentCuePivot.rotation.y = Math.PI / 2 - aim.angle;
@@ -5114,60 +5209,32 @@ export class PoolGame {
     this.opponentCuePivot.visible = true;
   }
 
-  /** (Re)monta o taco fantasma com as cores do adversário — o mesmo
-   * traço do taco local (ponta, virola, haste, junta, empunhadura,
-   * anéis e tampa), mas translúcido e sem arte, brilho de habilidade
-   * ou efeitos. Só reconstrói quando as cores mudam. */
-  private buildOpponentCue(style: { shaft: string; wrap: string; tip: string; glow?: string }) {
-    const key = `${style.shaft}|${style.wrap}|${style.tip}|${style.glow ?? ""}`;
+  /** (Re)monta o taco do adversário com o visual completo do item
+   * equipado dele. Só reconstrói quando o estilo muda (uma vez por
+   * partida, em geral). Os filhos antigos são só removidos da cena,
+   * sem dispose: geometrias/materiais de modelo são compartilhados
+   * com o taco local e descartar aqui quebraria o outro lado. */
+  private buildOpponentCue(style: CueVisualStyle) {
+    const key = [
+      style.cueColors.shaft,
+      style.cueColors.wrap,
+      style.cueColors.tip,
+      style.cueGlow ?? "",
+      style.cueShape ?? "",
+      style.cueDesign ?? "",
+    ].join("|");
     if (key === this.opponentCueStyleKey && this.opponentCueMesh.children.length > 0) return;
     this.opponentCueStyleKey = key;
-    for (const child of [...this.opponentCueMesh.children]) {
-      const mesh = child as THREE.Mesh;
-      mesh.geometry?.dispose();
-      (mesh.material as THREE.Material | undefined)?.dispose();
-      this.opponentCueMesh.remove(child);
-    }
-    const mat = (color: string, emissive?: string) =>
-      new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.4,
-        metalness: 0.2,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-        emissive: new THREE.Color(emissive ?? color),
-        emissiveIntensity: emissive ? 0.5 : 0.12,
-      });
-    const shaftMat = mat(style.shaft, style.glow);
-    const wrapMat = mat(style.wrap, style.glow);
-    const tipMat = mat(style.tip);
-    const ferruleMat = mat("#f5f2e8");
-    const goldMat = mat("#f5c542");
-    const capMat = mat("#0a0a0e");
-    const seg = (
-      rTop: number,
-      rBottom: number,
-      len: number,
-      z: number,
-      m: THREE.Material,
-    ) => {
-      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, len, 20), m);
-      mesh.rotation.x = Math.PI / 2;
-      mesh.position.z = z;
-      return mesh;
-    };
-    // ponta na frente (z ≈ 0) e o corpo para -z, como o taco local
-    this.opponentCueMesh.add(
-      seg(0.0145, 0.0145, 0.016, -0.008, tipMat),
-      seg(0.0148, 0.0148, 0.032, -0.032, ferruleMat),
-      seg(0.015, 0.0215, 1.0, -0.548, shaftMat),
-      seg(0.0225, 0.0225, 0.034, -1.065, goldMat),
-      seg(0.0215, 0.0335, 0.6, -1.382, wrapMat),
-      seg(0.0285, 0.0285, 0.05, -1.21, goldMat),
-      seg(0.0305, 0.0305, 0.026, -1.335, goldMat),
-      seg(0.032, 0.032, 0.05, -1.47, goldMat),
-      seg(0.0335, 0.031, 0.026, -1.695, capMat),
+    const token = ++this.opponentCueBuildToken;
+    this.opponentCueMesh.clear();
+    this.opponentCueMats = [];
+    this.opponentFlameSprites = [];
+    this.buildCueVisual(
+      this.opponentCueMesh,
+      style,
+      this.opponentCueMats,
+      this.opponentFlameSprites,
+      () => !this.disposed && token === this.opponentCueBuildToken,
     );
   }
 
@@ -5235,6 +5302,8 @@ export class PoolGame {
     this.turn = s.turnSeat;
     this.shotCount = s.shotCount;
     this.shotRec = null;
+    // estado autoritativo novo = mira nova (ou espera): barra zerada
+    this.resetPower();
     this.remoteReplay = false;
     this.remoteReplaySpeed = 1;
     this.aiAimAnim = null;
@@ -5983,12 +6052,51 @@ export class PoolGame {
     }
   }
 
+  /** Tremulação das línguas de chama de um taco (local ou do
+   * adversário): cada uma estica, aperta e gira na própria fase, para
+   * o fogo nunca repetir nem ficar parado como adesivo. Qualidade
+   * adaptativa: no nível mais fraco metade das chamas some. */
+  private flickerFlames(
+    flames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }>,
+    now: number,
+  ) {
+    let flameIdx = 0;
+    for (const f of flames) {
+      f.s.visible = !(this.qualityTier === 2 && flameIdx++ % 2 === 0);
+      const w1 = Math.sin(now / 90 * f.speed + f.phase);
+      const w2 = Math.sin(now / 53 * f.speed + f.phase * 1.7);
+      f.s.scale.set(f.base * 0.66 * (1 + 0.16 * w2), f.base * (1 + 0.3 * w1 + 0.1 * w2), 1);
+      const mat = f.s.material as THREE.SpriteMaterial;
+      mat.opacity = ((mat.userData.baseOpacity as number | undefined) ?? 0.92) * (0.82 + 0.18 * (0.5 + 0.5 * w1));
+      mat.rotation = 0.16 * Math.sin(now / 140 * f.speed + f.phase);
+    }
+  }
+
   private updateCueAndGuides(dt: number) {
     void dt;
     const cue = this.cueBall();
     const now = performance.now();
-    const showCue = (this.phase === "aim" || this.phase === "strike") && cue.active;
+    // v2.77: no replay da tacada do adversário quem aparece é o taco
+    // DELE (animando o strike), não o meu — antes o replay mostrava
+    // o taco local batendo na branca na vez do outro.
+    const oppStriking = this.remoteReplay && this.phase === "strike" && cue.active;
+    const showCue =
+      (this.phase === "aim" || this.phase === "strike") && cue.active && !this.remoteReplay;
     this.cuePivot.visible = showCue;
+    if (oppStriking) {
+      this.ensureOpponentCueInScene();
+      const t = Math.min(1, this.strikeT / 0.16);
+      const gap = t < 0.5 ? 0.078 + (t / 0.5) * 0.15 : 0.228 - ((t - 0.5) / 0.5) * 0.192;
+      this.opponentCuePivot.position.set(cue.x, BALL_R + 0.014, cue.z);
+      this.opponentCuePivot.rotation.y = Math.PI / 2 - this.aimAngle;
+      this.opponentCuePivot.scale.setScalar(0.9);
+      this.opponentCueMesh.position.z = -gap;
+      this.opponentCuePivot.visible = true;
+    }
+    // chamas dos dois tacos tremulam mesmo com o taco local escondido
+    // (vez do adversário) — antes o return abaixo congelava o fogo dele
+    this.flickerFlames(this.flameSprites, now);
+    this.flickerFlames(this.opponentFlameSprites, now);
     const showGuides = this.phase === "aim" && cue.active;
     this.aimRibbon.visible = false;
     this.aimCore.visible = false;
@@ -6060,23 +6168,6 @@ export class PoolGame {
       // the trident's emissive orange BREATHES with the fire even at rest
       const firePulse = this.fireCue ? 0.4 + 0.3 * Math.sin(now / 130) + 0.12 * Math.sin(now / 47) : 0;
       for (const cm of this.cueMats) cm.mat.emissiveIntensity = cm.base + boost * wave + firePulse;
-    }
-    // Tridente Flamejante: flicker every flame tongue on the cue — each
-    // one stretches, squeezes and twists on its own phase and speed, so
-    // the fire never repeats and never sits still like a sticker
-    if (this.flameSprites.length > 0) {
-      let flameIdx = 0;
-      for (const f of this.flameSprites) {
-        // qualidade adaptativa: no nível mais fraco metade das chamas
-        // some (o fogo continua, o custo cai) — fluidez vale mais
-        f.s.visible = !(this.qualityTier === 2 && flameIdx++ % 2 === 0);
-        const w1 = Math.sin(now / 90 * f.speed + f.phase);
-        const w2 = Math.sin(now / 53 * f.speed + f.phase * 1.7);
-        f.s.scale.set(f.base * 0.66 * (1 + 0.16 * w2), f.base * (1 + 0.3 * w1 + 0.1 * w2), 1);
-        const mat = f.s.material as THREE.SpriteMaterial;
-        mat.opacity = ((mat.userData.baseOpacity as number | undefined) ?? 0.92) * (0.82 + 0.18 * (0.5 + 0.5 * w1));
-        mat.rotation = 0.16 * Math.sin(now / 140 * f.speed + f.phase);
-      }
     }
 
     if (!showGuides) return;
@@ -6246,8 +6337,7 @@ export class PoolGame {
     // around the cue ball — the table itself never rotates, tilts or
     // slides diagonally, in any phase.
     const aspect = this.camera.aspect || 1;
-    const tanHalf = Math.tan(THREE.MathUtils.degToRad(20));
-    this.viewRotated = aspect < 1;
+    const CAM_SIDE = 0.02; // ~88.9° de elevação: vista quase de cima
     // Versão 2.19: the owner wants the table to FILL its whole space
     // and read dead STRAIGHT, never tilted — the sideways offset drops
     // from 0.20 to 0.10 (~84° elevation, the last whisper of trapezoid
@@ -6272,33 +6362,28 @@ export class PoolGame {
     // table reads straight and square, "reto", as asked. The look
     // target stays dead centre (0,0,0); nothing else about the
     // framing changes.
-    const look = new THREE.Vector3(0, 0, 0);
-    const halfLong = 1.37; // PLAY_W/2 + rails + corner caps + air
-    const halfShort = 0.79; // PLAY_H/2 + rails + air
-    // camera direction: UP, with only 0.02 of sideways offset — dead
-    // overhead for framing purposes (see the 2.25 note above)
-    const CAM_SIDE = 0.02;
-    const sinEl = 1 / Math.hypot(CAM_SIDE, 1); // foreshortening of the far axis
+    // v2.77 (pedido do dono: "aumentando um pouquinho o tamanho
+    // dela, puxar um pouquinho mais pra cima... sem botar nada em
+    // cima de nada. E sem estragar o que tá feito"): o enquadramento
+    // vem de tableFraming.ts — ar em volta da mesa apertado (mesa
+    // ~3% maior) e subida adaptativa usando só parte da folga
+    // vertical real da tela, então nada corta e nada sobrepõe a
+    // interface (a mesa continua dentro do canvas, abaixo das
+    // placas/banner e ao lado da coluna de botões). A câmera e o
+    // alvo deslocam JUNTOS (pan puro): direção, elevação e mesa
+    // fixa/vertical não mudam; física e mira não são tocadas.
+    const framing = tableCameraFraming(aspect, this.camDist);
+    this.viewRotated = framing.viewRotated;
+    const look = new THREE.Vector3(framing.lookOffsetLong, 0, framing.lookOffsetShort);
+    const d = framing.distance;
     let base: THREE.Vector3;
     if (this.viewRotated) {
       // portrait: screen-right runs along the table's SHORT axis, so
       // the LONG axis runs up the screen — the vertical reference look
-      const fit = THREE.MathUtils.clamp(
-        Math.max(halfShort / (tanHalf * aspect), (halfLong * sinEl) / tanHalf),
-        2.78,
-        9,
-      );
-      const d = fit * (this.camDist / 3.02);
-      base = new THREE.Vector3(-d * CAM_SIDE, d * 1.0, 0);
+      base = new THREE.Vector3(framing.lookOffsetLong - d * CAM_SIDE, d * 1.0, 0);
     } else {
       // landscape: screen-right runs along the table's LONG axis
-      const fit = THREE.MathUtils.clamp(
-        Math.max(halfLong / (tanHalf * Math.min(aspect, 2)), (halfShort * sinEl) / tanHalf),
-        2.78,
-        9,
-      );
-      const d = fit * (this.camDist / 3.02);
-      base = new THREE.Vector3(0, d * 1.0, d * CAM_SIDE);
+      base = new THREE.Vector3(0, d * 1.0, framing.lookOffsetShort + d * CAM_SIDE);
     }
     if (!this.camSnapped) {
       // first frame: land directly on the fixed framing — no opening

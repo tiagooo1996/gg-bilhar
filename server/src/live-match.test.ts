@@ -269,6 +269,11 @@ describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", (
     let view = await getSession(a, tokenA);
     expect(view.turnProfileId).toBe(a);
     expect(view.ballInHandSeat).toBe(0);
+    // v2.77 (cronômetro parado): a sessão já nasce com o prazo
+    // correndo — posicionar a branca conta nos 45 s do turno
+    expect(view.turnDeadlineMs).toBeGreaterThan(Date.now());
+    expect(view.turnSecondsLeft).toBeLessThanOrEqual(45);
+    const breakDeadline = view.turnDeadlineMs;
     const placed = (await call("confirmLivePlacement", {
       profileId: a,
       sessionToken: tokenA,
@@ -277,6 +282,8 @@ describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", (
       z: 0,
     })) as { session: LiveSessionView };
     expect(placed.session.ballInHandSeat).toBeNull();
+    // confirmar a posição NÃO renova o prazo (45 s do turno inteiro)
+    expect(placed.session.turnDeadlineMs).toBe(breakDeadline);
     // A derruba a branca (e a bola 1) na saída
     const submitted = (await call("submitLiveShot", {
       profileId: a,
@@ -290,12 +297,16 @@ describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", (
     expect(submitted.session.turnSeat).toBe(1);
     expect(submitted.session.ballInHandSeat).toBe(1);
     expect(submitted.session.foulMessage).toMatch(/branca/i);
-    // B vê a mesma coisa no poll, sem prazo até posicionar a branca
+    // B vê a mesma coisa no poll, com o prazo JÁ correndo na bola
+    // na mão (v2.77: antes era 0 e o cronômetro ficava parado)
     view = await getSession(b, tokenB);
     expect(view.turnSeat).toBe(1);
     expect(view.ballInHandSeat).toBe(1);
-    expect(view.turnDeadlineMs).toBe(0);
-    // B posiciona a branca: o prazo de 45 s começa AGORA (v2.68)
+    expect(view.turnDeadlineMs).toBeGreaterThan(Date.now());
+    expect(view.turnSecondsLeft).toBeGreaterThanOrEqual(40);
+    expect(view.turnSecondsLeft).toBeLessThanOrEqual(45);
+    const ballInHandDeadline = view.turnDeadlineMs;
+    // B posiciona a branca: o mesmo prazo continua (não renova)
     const placedB = (await call("confirmLivePlacement", {
       profileId: b,
       sessionToken: tokenB,
@@ -304,7 +315,7 @@ describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", (
       z: 0,
     })) as { session: LiveSessionView };
     expect(placedB.session.ballInHandSeat).toBeNull();
-    expect(placedB.session.turnDeadlineMs).toBeGreaterThan(Date.now());
+    expect(placedB.session.turnDeadlineMs).toBe(ballInHandDeadline);
     expect(placedB.session.turnSecondsLeft).toBeGreaterThanOrEqual(40);
     expect(placedB.session.turnSecondsLeft).toBeLessThanOrEqual(45);
   });
@@ -385,7 +396,7 @@ describe("turno de 45s + timeout (v2.68)", () => {
       z: 0,
     })) as { session: LiveSessionView };
     expect(placed.session.turnSeat).toBe(0);
-    expect(placed.session.turnSecondsLeft).toBeGreaterThanOrEqual(44);
+    expect(placed.session.turnSecondsLeft).toBeGreaterThanOrEqual(40);
     // força o prazo para o passado (como se os 45 s tivessem passado)
     await db
       .update(schema.liveSessions)
@@ -395,10 +406,20 @@ describe("turno de 45s + timeout (v2.68)", () => {
     expect(view.turnSeat).toBe(1);
     expect(view.ballInHandSeat).toBe(1);
     expect(view.foulMessage).toMatch(/tempo/i);
-    // bola na mão: sem prazo correndo, relógio parado nos 45 cheios
-    expect(view.turnDeadlineMs).toBe(0);
-    expect(view.turnSecondsLeft).toBe(45);
-    void a;
+    // bola na mão com prazo correndo (v2.77): o cronômetro anda
+    // também posicionando — nada de relógio parado nos 45
+    expect(view.turnDeadlineMs).toBeGreaterThan(Date.now());
+    expect(view.turnSecondsLeft).toBeGreaterThanOrEqual(40);
+    expect(view.turnSecondsLeft).toBeLessThanOrEqual(45);
+    // e se ele também não posicionar a tempo, a falta passa de novo
+    await db
+      .update(schema.liveSessions)
+      .set({ turnDeadlineMs: Date.now() - 1000 })
+      .where(eq(schema.liveSessions.id, sessionId));
+    const view2 = await getSession(a, tokenA);
+    expect(view2.turnSeat).toBe(0);
+    expect(view2.ballInHandSeat).toBe(0);
+    expect(view2.turnDeadlineMs).toBeGreaterThan(Date.now());
   });
 });
 

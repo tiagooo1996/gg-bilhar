@@ -54,6 +54,7 @@ import {
   type SkinRank,
 } from "./game/catalog";
 import { BallSetDots, ItemPreview } from "./game/ItemPreview";
+import { PlayerName, badgeRoleOfProfile } from "./game/PlayerName";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -77,10 +78,13 @@ function setAdminPin(pin: string) {
 }
 
 function adminAuth(callerId: number, pinOverride?: string) {
+  const pin = pinOverride ?? adminPin;
   return {
     callerProfileId: callerId,
     sessionToken: localStorage.getItem("gg-session") ?? "",
-    pin: pinOverride ?? adminPin,
+    // Staff (v2.77) não tem PIN: sem PIN o campo nem vai — o servidor
+    // autoriza pelo cargo + sessão. O dono manda o PIN como sempre.
+    ...(pin ? { pin } : {}),
   };
 }
 
@@ -2539,7 +2543,7 @@ const ANTIXIT_KIND_LABELS: Record<string, string> = {
   roleta_giro_rapido: "Giro da roleta rápido demais",
 };
 
-function AntiXitTab({ callerId }: { callerId: number }) {
+function AntiXitTab({ callerId, isOwner }: { callerId: number; isOwner: boolean }) {
   const eventsQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(callerId) }) });
   const events = eventsQ.data?.events ?? [];
   // Invasion simulation battery (Versão 2.22): synthetic cheat payloads
@@ -2571,6 +2575,7 @@ function AntiXitTab({ callerId }: { callerId: number }) {
         </p>
       </div>
 
+      {isOwner && (
       <div className="gg-panel p-4">
         <p className="flex items-center gap-2 font-black text-[var(--gold)]">
           <Play size={17} aria-hidden /> Simulações de invasão
@@ -2620,6 +2625,7 @@ function AntiXitTab({ callerId }: { callerId: number }) {
           </div>
         )}
       </div>
+      )}
       {eventsQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Carregando registro de segurança…</p>}
       {!eventsQ.isPending && events.length === 0 && (
         <p className="gg-panel p-4 text-sm font-bold text-[var(--dim)]">
@@ -2806,7 +2812,7 @@ function adminPrizeText(t: { prizeCoins: number; prizeGems: number; prizeItemId:
   return parts.length > 0 ? parts.join(" + ") : "Sem prêmio configurado";
 }
 
-function TournamentsTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+function TournamentsTab({ toast, callerId, isOwner }: { toast: (m: string) => void; callerId: number; isOwner: boolean }) {
   const queryClient = useQueryClient();
   const listQ = useQuery({
     queryKey: ["admin-tournaments"],
@@ -2945,11 +2951,11 @@ function TournamentsTab({ toast, callerId }: { toast: (m: string) => void; calle
     <div className="mt-3 space-y-2">
       <div className="gg-panel p-4">
         <p className="text-sm leading-relaxed font-semibold text-[var(--dim)]">
-          Torneios de evento com jogadores de verdade — sem bots. Crie como rascunho, libere para abrir
-          as inscrições e o torneio começa sozinho quando as 8 vagas fecharem. A premiação só é paga na
-          coroação do campeão.
+          {isOwner
+            ? "Torneios de evento com jogadores de verdade — sem bots. Crie como rascunho, libere para abrir as inscrições e o torneio começa sozinho quando as 8 vagas fecharem. A premiação só é paga na coroação do campeão."
+            : "Você pode liberar ou fechar os torneios já criados pelo dono. Criar e editar premiação é só do dono."}
         </p>
-        {!formOpen && (
+        {isOwner && !formOpen && (
           <button type="button" className="gg-btn-gold mt-3 flex items-center gap-1.5 px-4 py-2.5 text-sm" onClick={openCreate}>
             <Plus size={16} aria-hidden /> Criar torneio
           </button>
@@ -3144,7 +3150,7 @@ function TournamentsTab({ toast, callerId }: { toast: (m: string) => void; calle
               </p>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
-              {!finished && (
+              {isOwner && !finished && (
                 <button
                   type="button"
                   className="gg-btn-ghost px-3 py-2 text-xs disabled:opacity-45"
@@ -3259,6 +3265,324 @@ function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: st
   );
 }
 
+
+// ------------------------------------------------------- moderação ------
+// Versão 2.77: banir/desbanir é a função central do staff. O dono usa
+// o mesmo bloco. Toda ação entra no registro de auditoria no servidor.
+function ModerationPanel({
+  profile,
+  toast,
+  callerId,
+}: {
+  profile: AdminProfile;
+  toast: (m: string) => void;
+  callerId: number;
+}) {
+  const queryClient = useQueryClient();
+  const [reason, setReason] = useState("");
+  const [confirmPerm, setConfirmPerm] = useState(false);
+  const banned =
+    profile.bannedPermanent > 0 || (profile.bannedUntil > 0 && profile.bannedUntil > Date.now());
+  const historyQ = useQuery({
+    queryKey: ["admin-punishments", profile.id],
+    queryFn: () => api.adminListPunishments({ ...adminAuth(callerId), profileId: profile.id, limit: 20 }),
+  });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-profiles"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-punishments", profile.id] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-audit"] });
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Erro na moderação.");
+  const ban = useMutation({
+    mutationFn: async (type: "temporario" | "permanente") =>
+      api.adminBanProfile({
+        ...adminAuth(callerId),
+        profileId: profile.id,
+        type,
+        reason: reason.trim() || "Moderação GG Bilhar",
+        days: 7,
+      }),
+    onSuccess: (_r, type) => {
+      toast(type === "permanente" ? `${profile.name} banido permanentemente.` : `${profile.name} banido por 7 dias.`);
+      setReason("");
+      setConfirmPerm(false);
+      refresh();
+    },
+    onError: fail,
+  });
+  const unban = useMutation({
+    mutationFn: async () =>
+      api.adminUnbanProfile({ ...adminAuth(callerId), profileId: profile.id, reason: reason.trim() || undefined }),
+    onSuccess: () => {
+      toast(`${profile.name} desbanido.`);
+      setReason("");
+      refresh();
+    },
+    onError: fail,
+  });
+  return (
+    <div className="gg-panel gg-pop mt-3 p-4">
+      <p className="flex flex-wrap items-center gap-2 font-black">
+        <Shield size={17} className="text-[var(--gold)]" aria-hidden /> Moderação — <PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} />
+        {profile.isOwner && <span className="rounded bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black text-black">DONO</span>}
+        {!profile.isOwner && profile.role === "admin" && (
+          <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black text-white">ADMIN</span>
+        )}
+        {banned && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black text-white">BANIDO</span>}
+      </p>
+      <p className="mt-1 text-xs font-bold text-[var(--dim)]">
+        Nv. {profile.level} • {fmt(profile.wins)}V / {fmt(profile.losses)}D • {fmt(profile.matches)} partidas • {profile.strikes} strike(s)
+        {profile.bannedPermanent > 0
+          ? " • ban permanente"
+          : profile.bannedUntil > Date.now()
+            ? ` • ban até ${new Date(profile.bannedUntil).toLocaleString("pt-BR")}`
+            : ""}
+      </p>
+      <label className="mt-3 block">
+        <span className={labelCls}>Motivo (vai para o registro)</span>
+        <input
+          type="text"
+          maxLength={200}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className={inputCls}
+          placeholder="Ex.: trapaça na partida online"
+          aria-label="Motivo do banimento"
+        />
+      </label>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {banned ? (
+          <button type="button" className="gg-btn-gold px-3 py-2.5 text-sm" onClick={() => unban.mutate()} disabled={unban.isPending}>
+            Desbanir
+          </button>
+        ) : (
+          <button type="button" className="gg-btn-primary px-3 py-2.5 text-sm" onClick={() => ban.mutate("temporario")} disabled={ban.isPending}>
+            Banir 7 dias
+          </button>
+        )}
+        {confirmPerm ? (
+          <button type="button" className="rounded-xl bg-red-600 px-3 py-2.5 text-sm font-black text-white" onClick={() => ban.mutate("permanente")} disabled={ban.isPending}>
+            Confirmar ban permanente?
+          </button>
+        ) : (
+          <button type="button" className="gg-btn-ghost px-3 py-2.5 text-sm text-red-300" onClick={() => setConfirmPerm(true)}>
+            Banir permanente
+          </button>
+        )}
+      </div>
+      {(historyQ.data?.punishments.length ?? 0) > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {historyQ.data!.punishments.map((x) => (
+            <li key={x.id} className="rounded-lg bg-black/30 px-3 py-2 text-xs font-semibold text-[var(--dim)]">
+              <span className="font-black text-white">{x.type}</span> — {x.reason}
+              <span className="block">{new Date(x.createdAt).toLocaleString("pt-BR")} • por {x.appliedBy}{x.active ? " • ativo" : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Registro de ações do painel (auditoria): quem fez o quê, em quem e
+// quando — dono e staff leem; toda ação de staff entra aqui.
+function AuditLogSection({ callerId, profiles }: { callerId: number; profiles: AdminProfile[] }) {
+  const auditQ = useQuery({
+    queryKey: ["admin-audit"],
+    queryFn: () => api.adminListAuditLog({ ...adminAuth(callerId), limit: 60 }),
+  });
+  const nameOf = (id: number | null) =>
+    id === null ? "—" : (profiles.find((p) => p.id === id)?.name ?? `#${id}`);
+  const entries = auditQ.data?.entries ?? [];
+  return (
+    <div className="gg-panel mt-3 p-4">
+      <p className="flex items-center gap-2 font-black">
+        <ScrollTextIcon /> Registro de ações do painel
+      </p>
+      <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+        Tudo que o dono e os admins fazem no painel fica registrado aqui, com quem fez.
+      </p>
+      {auditQ.isPending && <p className="mt-2 text-sm font-bold text-[var(--dim)]">Carregando registro…</p>}
+      {!auditQ.isPending && entries.length === 0 && (
+        <p className="mt-2 text-sm font-bold text-[var(--dim)]">Nenhuma ação registrada ainda.</p>
+      )}
+      <ul className="mt-2 space-y-1.5">
+        {entries.map((e) => (
+          <li key={e.id} className="rounded-lg bg-black/30 px-3 py-2 text-xs font-semibold text-[var(--dim)]">
+            <span className="font-black text-white">{nameOf(e.adminProfileId)}</span> — {e.action}
+            {e.targetProfileId !== null && <> em <span className="font-black text-white">{nameOf(e.targetProfileId)}</span></>}
+            <span className="block break-words">{e.detail}</span>
+            <span className="block">{new Date(e.createdAt).toLocaleString("pt-BR")}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ScrollTextIcon() {
+  return <Shield size={17} className="text-[var(--gold)]" aria-hidden />;
+}
+
+// ---------------------------------------------------------- cargos ------
+// Versão 2.77 (só dono): dar/tirar o cargo de admin, ver a equipe e
+// definir o salário mensal em diamantes dos admins.
+function CargosTab({ toast, callerId, profiles }: { toast: (m: string) => void; callerId: number; profiles: AdminProfile[] }) {
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [salary, setSalary] = useState<string | null>(null);
+  const teamQ = useQuery({
+    queryKey: ["admin-team"],
+    queryFn: () => api.adminGetTeam({ ...adminAuth(callerId) }),
+  });
+  const team = teamQ.data?.team ?? [];
+  const salaryValue = salary ?? String(teamQ.data?.salaryGems ?? 3000);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-team"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-profiles"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-audit"] });
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Erro nos cargos.");
+  const setRole = useMutation({
+    mutationFn: async (args: { profileId: number; role: "player" | "admin"; name: string }) =>
+      api.adminSetRole({ ...adminAuth(callerId), profileId: args.profileId, role: args.role }),
+    onSuccess: (_r, args) => {
+      toast(args.role === "admin" ? `${args.name} agora é ADMIN da equipe!` : `Cargo de admin tirado de ${args.name}.`);
+      refresh();
+    },
+    onError: fail,
+  });
+  const saveSalary = useMutation({
+    mutationFn: async () =>
+      api.adminSetAdminSalary({ ...adminAuth(callerId), salaryGems: Math.max(0, intOf(salaryValue)) }),
+    onSuccess: (r) => {
+      toast(`Salário dos admins: ${fmt(r.salaryGems)} diamantes por mês.`);
+      setSalary(null);
+      refresh();
+    },
+    onError: fail,
+  });
+  const norm = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const candidates = profiles.filter(
+    (p) => !p.isOwner && p.role !== "admin" && (!search.trim() || norm(p.name).includes(norm(search))),
+  );
+  const dateLabel = (at: number | null) =>
+    at ? new Date(at).toLocaleDateString("pt-BR") : "—";
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Gem size={17} className="text-sky-300" aria-hidden /> Salário mensal dos admins
+        </p>
+        <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          Cai automático na conta de cada admin todo dia 1º do mês (na primeira entrada a partir do dia 1º),
+          uma vez por mês. Admin novo recebe a partir do próximo dia 1º. Você (dono) não recebe.
+        </p>
+        <div className="mt-2 flex gap-2">
+          <label className="min-w-0 flex-1">
+            <span className={labelCls}>Diamantes por mês</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={100000}
+              value={salaryValue}
+              onChange={(e) => setSalary(e.target.value)}
+              className={inputCls}
+              aria-label="Salário mensal dos admins em diamantes"
+            />
+          </label>
+          <button type="button" className="gg-btn-gold shrink-0 self-end px-4 py-2.5 text-sm" onClick={() => saveSalary.mutate()} disabled={saveSalary.isPending}>
+            Salvar
+          </button>
+        </div>
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Shield size={17} className="text-[var(--gold)]" aria-hidden /> Equipe ({team.length})
+        </p>
+        {teamQ.isPending && <p className="mt-2 text-sm font-bold text-[var(--dim)]">Carregando equipe…</p>}
+        {!teamQ.isPending && team.length === 0 && (
+          <p className="mt-2 text-sm font-bold text-[var(--dim)]">
+            Nenhum admin ainda. Busque um jogador aqui embaixo e toque em Dar cargo de admin.
+          </p>
+        )}
+        <ul className="mt-2 space-y-2">
+          {team.map((m) => (
+            <li key={m.profileId} className="rounded-xl bg-black/30 p-3">
+              <div className="flex items-center gap-3">
+                <AvatarMini avatarKey={m.avatar} size={40} />
+                <span className="min-w-0 flex-1">
+                  <span className="block leading-tight font-black break-words">
+                    <PlayerName name={m.name} badgeRole="admin" />
+                    <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black text-white">ADMIN</span>
+                  </span>
+                  <span className="block text-xs font-bold text-[var(--dim)]">
+                    Nv. {m.level} • cargo desde {dateLabel(m.roleGrantedAt)}
+                  </span>
+                  <span className="block text-xs font-bold text-[var(--dim)]">
+                    Último salário: {m.lastSalaryAt ? `${fmt(m.lastSalaryAmount ?? 0)} diamantes em ${dateLabel(m.lastSalaryAt)}` : "ainda não caiu"}
+                    {" • "}Próximo: {m.nextSalaryAt <= Date.now() ? "na próxima entrada dele" : dateLabel(m.nextSalaryAt)}
+                  </span>
+                </span>
+              </div>
+              <button
+                type="button"
+                className="gg-btn-ghost mt-2 w-full px-3 py-2 text-sm text-red-300"
+                disabled={setRole.isPending}
+                onClick={() => setRole.mutate({ profileId: m.profileId, role: "player", name: m.name })}
+              >
+                Tirar cargo de admin
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black">
+          <Users size={17} className="text-[var(--gold)]" aria-hidden /> Dar cargo de admin
+        </p>
+        <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          Quem ganha o cargo vê o painel limitado: jogadores, banir/desbanir, registro de ações e
+          liberar/fechar torneios. Dinheiro, preços, itens e cargos continuam só com você.
+        </p>
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className={`${inputCls} mt-2`}
+          placeholder="Buscar jogador pelo nome…"
+          aria-label="Buscar jogador para dar cargo"
+        />
+        <ul className="mt-2 space-y-1.5">
+          {candidates.slice(0, 30).map((p) => (
+            <li key={p.id} className="flex items-center gap-2.5 rounded-lg bg-black/30 px-3 py-2">
+              <AvatarMini avatarKey={p.avatar} size={34} />
+              <span className="min-w-0 flex-1">
+                <span className="block leading-tight font-black break-words"><PlayerName name={p.name} badgeRole={badgeRoleOfProfile(p)} /></span>
+                <span className="block text-xs font-bold text-[var(--dim)]">Nv. {p.level} • {fmt(p.wins)} vitórias</span>
+              </span>
+              <button
+                type="button"
+                className="gg-btn-gold shrink-0 px-3 py-2 text-xs"
+                disabled={setRole.isPending}
+                onClick={() => setRole.mutate({ profileId: p.id, role: "admin", name: p.name })}
+              >
+                Dar cargo de admin
+              </button>
+            </li>
+          ))}
+          {candidates.length === 0 && (
+            <li className="text-sm font-bold text-[var(--dim)]">Nenhum jogador encontrado com esse nome.</li>
+          )}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export function AdminScreen({
   back,
   toast,
@@ -3269,7 +3593,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "itens" | "recarga" | "passe" | "liga" | "natal" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "cargos" | "itens" | "recarga" | "passe" | "liga" | "natal" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -3282,9 +3606,13 @@ export function AdminScreen({
   // O acesso é verificado no servidor antes de carregar qualquer dado de Admin.
   const accessQ = useQuery({ queryKey: ["admin-access", currentProfileId], queryFn: () => api.checkAdminAccess({ profileId: currentProfileId }) });
   const isAdmin = accessQ.data?.isAdmin === true;
-  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ ...adminAuth(currentProfileId) }), enabled: isAdmin && unlocked });
+  // Cargo de admin (v2.77): dono entra com PIN; staff entra direto
+  // pelo cargo + sessão, no painel limitado de moderação.
+  const isOwner = accessQ.data?.isOwner === true;
+  const panelOpen = isAdmin && (unlocked || !isOwner);
+  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ ...adminAuth(currentProfileId) }), enabled: panelOpen });
   const catalogQ = useQuery({ queryKey: ["catalog"], queryFn: () => api.getCatalogSync({}) });
-  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(currentProfileId) }), enabled: isAdmin && unlocked });
+  const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(currentProfileId) }), enabled: panelOpen });
   const profiles = profilesQ.data?.profiles ?? [];
   const selected = profiles.find((p) => p.id === selectedId) ?? null;
   const totalCoins = profiles.reduce((s, p) => s + p.coins, 0);
@@ -3307,7 +3635,8 @@ export function AdminScreen({
   // Descrição curta de cada seção — o dono sabe o que cada aba faz sem
   // precisar abrir.
   const TAB_INFO: Record<typeof tab, { title: string; desc: string }> = {
-    jogadores: { title: "Jogadores", desc: "Moedas, diamantes, nível, estatísticas, inventário, reset e exclusão de cada jogador." },
+    jogadores: { title: "Jogadores", desc: isOwner ? "Moedas, diamantes, nível, estatísticas, inventário, reset e exclusão de cada jogador." : "Lista de jogadores para moderação: toque num jogador para banir ou desbanir." },
+    cargos: { title: "Cargos / Equipe", desc: "Dar e tirar o cargo de admin (painel limitado de moderação) e o salário mensal em diamantes da equipe." },
     itens: { title: "Loja e Itens", desc: "Crie, edite e remova itens do catálogo da loja — valem na hora no jogo." },
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
@@ -3338,7 +3667,7 @@ export function AdminScreen({
           <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
             {accessQ.isPending
               ? "Verificando acesso…"
-              : "Somente o dono pode abrir o Painel Admin."}
+              : "Somente o dono ou um admin da equipe pode abrir o Painel Admin."}
           </p>
         </div>
       </div>
@@ -3347,7 +3676,7 @@ export function AdminScreen({
 
   // PIN de segurança (Versão 2.47): o dono prova quem é com a sessão e
   // confirma com o PIN — o servidor valida os dois antes de abrir.
-  if (isAdmin && !unlocked) {
+  if (isAdmin && isOwner && !unlocked) {
     const verifyPin = async () => {
       if (!/^\d{4,8}$/.test(pinInput)) {
         setPinError("Digite o PIN de 4 a 8 dígitos.");
@@ -3356,7 +3685,7 @@ export function AdminScreen({
       setVerifyingPin(true);
       setPinError(null);
       try {
-        await api.adminVerifyPin({ ...adminAuth(currentProfileId, pinInput) });
+        await api.adminVerifyPin({ callerProfileId: currentProfileId, sessionToken: localStorage.getItem("gg-session") ?? "", pin: pinInput });
         setAdminPin(pinInput);
         setPinInput("");
         setUnlocked(true);
@@ -3412,28 +3741,54 @@ export function AdminScreen({
         <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
           <ChevronLeft size={22} />
         </button>
-        <h1 className="flex flex-1 items-center gap-2 text-xl font-black tracking-wide">
+        <h1 className="flex flex-1 flex-wrap items-center gap-2 text-xl font-black tracking-wide">
           <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-black ${isOwner ? "bg-[var(--gold)] text-black" : "bg-[var(--accent)] text-white"}`}>
+            {isOwner ? "DONO" : "ADMIN — MODERAÇÃO"}
+          </span>
         </h1>
       </div>
+      {!isOwner && (
+        <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          Seu cargo libera a moderação: jogadores, banir/desbanir, registro de ações e liberar/fechar
+          torneios. Dinheiro, preços, itens, economia e cargos são só do dono.
+        </p>
+      )}
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         <div className="gg-panel p-3">
           <p className="text-lg font-black">{profiles.length}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Jogadores</p>
         </div>
-        <div className="gg-panel p-3">
-          <p className="flex items-center justify-center gap-1 text-lg font-black text-[var(--gold)]">
-            <Coins size={16} aria-hidden /> {fmt(totalCoins)}
-          </p>
-          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Moedas no jogo</p>
-        </div>
-        <div className="gg-panel p-3">
-          <p className="flex items-center justify-center gap-1 text-lg font-black text-sky-200">
-            <Gem size={16} aria-hidden /> {fmt(totalGems)}
-          </p>
-          <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Gemas no jogo</p>
-        </div>
+        {isOwner ? (
+          <>
+            <div className="gg-panel p-3">
+              <p className="flex items-center justify-center gap-1 text-lg font-black text-[var(--gold)]">
+                <Coins size={16} aria-hidden /> {fmt(totalCoins)}
+              </p>
+              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Moedas no jogo</p>
+            </div>
+            <div className="gg-panel p-3">
+              <p className="flex items-center justify-center gap-1 text-lg font-black text-sky-200">
+                <Gem size={16} aria-hidden /> {fmt(totalGems)}
+              </p>
+              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Gemas no jogo</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="gg-panel p-3">
+              <p className="text-lg font-black">{profiles.filter((x) => x.role === "admin").length}</p>
+              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Admins na equipe</p>
+            </div>
+            <div className="gg-panel p-3">
+              <p className="text-lg font-black text-red-300">
+                {profiles.filter((x) => x.bannedPermanent > 0 || x.bannedUntil > Date.now()).length}
+              </p>
+              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Banidos agora</p>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="mt-2 grid grid-cols-3 gap-2 text-center">
@@ -3460,16 +3815,17 @@ export function AdminScreen({
 
       <div className="mt-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Seções do Painel Admin">
         {tabBtn("jogadores", "Jogadores", <Users size={16} aria-hidden />)}
-        {tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
-        {tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
-        {tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
-        {tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
-        {tabBtn("natal", "Natal", <TreePine size={16} aria-hidden />)}
-        {tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
+        {isOwner && tabBtn("cargos", "Cargos / Equipe", <Shield size={16} aria-hidden />)}
+        {isOwner && tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
+        {isOwner && tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
+        {isOwner && tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
+        {isOwner && tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
+        {isOwner && tabBtn("natal", "Natal", <TreePine size={16} aria-hidden />)}
+        {isOwner && tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
         {tabBtn("torneios", "Torneios", <Trophy size={16} aria-hidden />)}
-        {tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
+        {isOwner && tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
         {tabBtn("seguranca", "Segurança", <Shield size={16} aria-hidden />)}
-        {tabBtn("banco", "Banco de dados", <Database size={16} aria-hidden />)}
+        {isOwner && tabBtn("banco", "Banco de dados", <Database size={16} aria-hidden />)}
       </div>
 
       <div className="mt-3">
@@ -3494,29 +3850,39 @@ export function AdminScreen({
                   <AvatarMini avatarKey={p.avatar} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-black">
-                      {p.name}
+                      <PlayerName name={p.name} badgeRole={badgeRoleOfProfile(p)} />
                       {p.id === currentProfileId && <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black">VOCÊ</span>}
+                      {p.isOwner && <span className="ml-2 rounded bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black text-black">DONO</span>}
+                      {!p.isOwner && p.role === "admin" && <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black text-white">ADMIN</span>}
+                      {(p.bannedPermanent > 0 || p.bannedUntil > Date.now()) && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black text-white">BANIDO</span>}
                     </span>
                     <span className="block text-xs font-bold text-[var(--dim)]">Nv. {p.level} • {fmt(p.wins)} vitórias • {fmt(p.matches)} partidas</span>
                   </span>
-                  <span className="shrink-0 text-right">
-                    <span className="flex items-center justify-end gap-1 text-sm font-black text-[var(--gold)]">
-                      <Coins size={13} aria-hidden /> {fmt(p.coins)}
+                  {isOwner && (
+                    <span className="shrink-0 text-right">
+                      <span className="flex items-center justify-end gap-1 text-sm font-black text-[var(--gold)]">
+                        <Coins size={13} aria-hidden /> {fmt(p.coins)}
+                      </span>
+                      <span className="flex items-center justify-end gap-1 text-sm font-black text-sky-200">
+                        <Gem size={13} aria-hidden /> {fmt(p.gems)}
+                      </span>
                     </span>
-                    <span className="flex items-center justify-end gap-1 text-sm font-black text-sky-200">
-                      <Gem size={13} aria-hidden /> {fmt(p.gems)}
-                    </span>
-                  </span>
+                  )}
                 </button>
                 {selectedId === p.id && selected && (
-                  <ProfileEditor
-                    key={p.id}
-                    profile={selected}
-                    toast={toast}
-                    isCurrent={p.id === currentProfileId}
-                    onDeleted={() => setSelectedId(null)}
-                    callerId={currentProfileId}
-                  />
+                  <>
+                    {isOwner && (
+                      <ProfileEditor
+                        key={p.id}
+                        profile={selected}
+                        toast={toast}
+                        isCurrent={p.id === currentProfileId}
+                        onDeleted={() => setSelectedId(null)}
+                        callerId={currentProfileId}
+                      />
+                    )}
+                    <ModerationPanel profile={selected} toast={toast} callerId={currentProfileId} />
+                  </>
                 )}
               </li>
             ))}
@@ -3527,28 +3893,29 @@ export function AdminScreen({
         </div>
       )}
 
-      {tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
-      {tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
-      {tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
-      {tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
-      {tab === "natal" && <ChristmasEditor toast={toast} callerId={currentProfileId} />}
-      {tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
-      {tab === "torneios" && <TournamentsTab toast={toast} callerId={currentProfileId} />}
-      {tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "cargos" && <CargosTab toast={toast} callerId={currentProfileId} profiles={profiles} />}
+      {isOwner && tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
+      {isOwner && tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "natal" && <ChristmasEditor toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
+      {tab === "torneios" && <TournamentsTab toast={toast} callerId={currentProfileId} isOwner={isOwner} />}
+      {isOwner && tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}
       {tab === "seguranca" && (
         <>
-          <AntiXitTab callerId={currentProfileId} />
-          <PinChangeSection callerId={currentProfileId} toast={toast} />
+          <AntiXitTab callerId={currentProfileId} isOwner={isOwner} />
+          <AuditLogSection callerId={currentProfileId} profiles={profiles} />
+          {isOwner && <PinChangeSection callerId={currentProfileId} toast={toast} />}
         </>
       )}
-      {tab === "banco" && <BancoTab callerId={currentProfileId} />}
+      {isOwner && tab === "banco" && <BancoTab callerId={currentProfileId} />}
 
       <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
         <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
-        Tudo que você salvar aqui vale na hora: preços e itens novos aparecem na loja, status e habilidades
-        novos valem na próxima partida, moedas/diamantes entram direto na carteira do jogador e os preços
-        da Recarga R$ e do Passe de Elite passam a valer para os pedidos novos. Moedas e diamantes
-        continuam virtuais: sem saques — as apostas das partidas ao vivo são em fichas virtuais.
+        {isOwner
+          ? "Tudo que você salvar aqui vale na hora: preços e itens novos aparecem na loja, status e habilidades novos valem na próxima partida, moedas/diamantes entram direto na carteira do jogador e os preços da Recarga R$ e do Passe de Elite passam a valer para os pedidos novos. Moedas e diamantes continuam virtuais: sem saques — as apostas das partidas ao vivo são em fichas virtuais."
+          : "Toda ação sua aqui (banir, desbanir, liberar ou fechar torneio) entra no registro de ações e o dono pode ver. Use o cargo com responsabilidade."}
       </p>
     </div>
   );

@@ -7,7 +7,7 @@
 // progress rows. tournaments: demo tournament brackets the player entered.
 
 import { sql } from "drizzle-orm";
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const profiles = sqliteTable("profiles", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -71,6 +71,14 @@ export const profiles = sqliteTable("profiles", {
   // atividade autenticada no jogo. Online = atividade nos últimos
   // 2 minutos; só amigos veem esse status (getFriends).
   lastSeenAt: integer("last_seen_at").notNull().default(0),
+  // Cargo (v2.77, migração 0030/0017): 'player' comum ou 'admin'
+  // (staff com painel limitado). O dono NÃO mora aqui: ele continua
+  // sendo ADMIN_EMAIL/primeiro perfil (isOwnerProfile) e vale acima
+  // de qualquer cargo — ninguém vira dono por esta coluna.
+  role: text("role").notNull().default("player"),
+  // Quando o cargo foi dado (epoch-ms; 0 = sem cargo) — o salário
+  // mensal de admin só cai a partir do dia 1º do mês seguinte.
+  roleGrantedAt: integer("role_granted_at").notNull().default(0),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),
@@ -331,6 +339,23 @@ export const friends = sqliteTable("friends", {
 // curtir outra uma única vez. O índice único (liker, liked) é a
 // garantia no banco: curtir de novo (mesmo concorrente) não duplica.
 // Descurtir apaga a linha; curtir de novo recria. Nunca o próprio perfil.
+// Chat entre amigos (Versão 2.77): conversa 1 a 1 fora da partida.
+// Só quem é amigo (em qualquer direção da lista) pode ler/mandar —
+// a regra mora nas ações (getChatMessages/sendChatMessage), aqui é
+// só o armazenamento: remetente, destinatário, texto, quando foi
+// enviada e quando foi lida (0 = não lida, alimenta o selo).
+export const friendMessages = sqliteTable("friend_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  senderProfileId: integer("sender_profile_id").notNull(),
+  recipientProfileId: integer("recipient_profile_id").notNull(),
+  body: text("body").notNull(),
+  createdAt: integer("created_at").notNull().default(0),
+  readAt: integer("read_at").notNull().default(0),
+}, (t) => [
+  index("friend_messages_pair_idx").on(t.senderProfileId, t.recipientProfileId, t.id),
+  index("friend_messages_recipient_idx").on(t.recipientProfileId, t.readAt),
+]);
+
 export const likes = sqliteTable("likes", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   likerProfileId: integer("liker_profile_id").notNull(),

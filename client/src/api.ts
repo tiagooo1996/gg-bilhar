@@ -8,6 +8,7 @@
 
 import type { Actions } from "../../server/src/actions";
 import { createActionClient } from "@hatch/space-sdk/client";
+import { isSessionError, SESSION_EXPIRED_EVENT } from "./game/authErrors";
 
 const rawApi = createActionClient<typeof Actions>();
 
@@ -53,18 +54,33 @@ export function getStoredProfileId(): number | null {
   }
 }
 
+export { isSessionError, SESSION_EXPIRED_EVENT };
+
 /**
- * O erro é uma recusa de sessão (ausente / inválida / expirada)?
- * Usado pela UI para pedir novo login em vez de mostrar um erro
- * genérico quando o servidor passa a exigir o token.
+ * Saída limpa de sessão morta (v2.77): apaga token + perfil guardados
+ * e avisa o AppShell UMA vez para voltar à tela de Entrar com a
+ * mensagem certa. Sem isso o cliente repetia getState com o token
+ * morto (o React Query tentava 3x) e enchia o registro de segurança
+ * de `sessao_invalida_leitura` — foi o que aconteceu com o Roberto.
+ * Chamadas concorrentes depois da primeira limpeza não disparam de
+ * novo: o armazenamento já está vazio.
  */
-export function isSessionError(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error ?? "");
-  return (
-    /sess[aã]o (inv[aá]lida|expirada|ausente|n[aã]o encontrada|obrigat[oó]ria)/i.test(msg) ||
-    /fa[cç]a login novamente|entre novamente|login novamente/i.test(msg) ||
-    /session (invalid|expired|required|missing)/i.test(msg)
-  );
+export function clearExpiredSession(): boolean {
+  try {
+    const hadProfile = localStorage.getItem(PROFILE_STORAGE_KEY) !== null;
+    const hadToken = localStorage.getItem(SESSION_STORAGE_KEY) !== null;
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem(PROFILE_STORAGE_KEY);
+    if (!hadProfile && !hadToken) return false;
+  } catch {
+    return false;
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  } catch {
+    // sem window (teste) — a limpeza já aconteceu
+  }
+  return true;
 }
 
 type RawApi = typeof rawApi;
@@ -74,17 +90,36 @@ type RawApi = typeof rawApi;
  * original — nenhum call-site precisa mudar: `api.buyItem(...)`,
  * `api.recordMatch(...)` etc. passam a enviar `sessionToken` junto.
  */
+// Ações de entrada/saída não disparam a saída limpa: um erro nelas é
+// tratado na própria tela (senha errada, conexão etc.), sem expulsar
+// quem já está na tela de Entrar.
+const SESSION_CLEANUP_EXEMPT = new Set([
+  "loginProfile",
+  "createProfile",
+  "setProfilePassword",
+  "logout",
+  "logoutProfile",
+  "logoutAll",
+]);
+
 export const api: RawApi = new Proxy(rawApi, {
   get(target, prop, receiver) {
     const fn = Reflect.get(target, prop, receiver) as unknown;
     if (typeof prop !== "string" || typeof fn !== "function") return fn;
-    return (args: unknown) => {
+    return async (args: unknown) => {
       const token = getSessionToken();
       const enriched =
         token && args !== null && typeof args === "object" && !Array.isArray(args)
           ? { ...(args as Record<string, unknown>), sessionToken: token }
           : args;
-      return (fn as (a: unknown) => Promise<unknown>)(enriched);
+      try {
+        return await (fn as (a: unknown) => Promise<unknown>)(enriched);
+      } catch (error) {
+        if (!SESSION_CLEANUP_EXEMPT.has(prop) && isSessionError(error)) {
+          clearExpiredSession();
+        }
+        throw error;
+      }
     };
   },
 }) as RawApi;

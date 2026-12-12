@@ -45,6 +45,7 @@ export const securityEvents = active.securityEvents as typeof sqliteSchema.secur
 export const matchHistory = active.matchHistory as typeof sqliteSchema.matchHistory;
 export const friends = active.friends as typeof sqliteSchema.friends;
 export const likes = active.likes as typeof sqliteSchema.likes;
+export const friendMessages = active.friendMessages as typeof sqliteSchema.friendMessages;
 export const seasonStats = active.seasonStats as typeof sqliteSchema.seasonStats;
 export const seasonRewards = active.seasonRewards as typeof sqliteSchema.seasonRewards;
 export const tempItems = active.tempItems as typeof sqliteSchema.tempItems;
