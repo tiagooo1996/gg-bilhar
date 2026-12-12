@@ -2825,6 +2825,13 @@ async function photoUnlockStatus(
 // aparelho; no servidor só vive o hash SHA-256 dele, com validade de
 // 30 dias. As ações de Admin exigem o token do dono.
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// v2.78 (sessão do dono "expirando toda hora"): a validade desliza
+// com o uso — faltando menos de 15 dias, o uso renova para 30 dias.
+// Quem joga toda semana nunca é jogado para o login; só expira por
+// inatividade longa (30 dias sem abrir), banimento ou sair manual.
+// A sessão mora no banco (Postgres), então deploy/reinício do
+// Render não derruba ninguém.
+const SESSION_RENEW_THRESHOLD_MS = 15 * 24 * 60 * 60 * 1000;
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
@@ -2903,6 +2910,44 @@ async function verifySession(
   return true;
 }
 
+/**
+ * Renovação deslizante (v2.78): sessão válida em uso com menos de
+ * 15 dias restantes ganha 30 dias novos. Best-effort — falha aqui
+ * nunca derruba a chamada que já foi autorizada. Só escreve quando
+ * precisa renovar (sem escrita a cada poll).
+ */
+async function renewSessionIfNeeded(
+  ctx: Ctx,
+  profileId: number,
+  token: string | undefined,
+): Promise<void> {
+  if (!token) return;
+  try {
+    const db = ctx.db<typeof schema>();
+    const rows = await db
+      .select()
+      .from(schema.sessions)
+      .where(
+        and(
+          eq(schema.sessions.profileId, profileId),
+          eq(schema.sessions.tokenHash, hashSessionToken(token)),
+        ),
+      )
+      .limit(1);
+    const row = rows[0];
+    if (!row) return;
+    const now = Date.now();
+    if (row.expiresAt.getTime() <= now) return; // morta não ressuscita
+    if (row.expiresAt.getTime() - now >= SESSION_RENEW_THRESHOLD_MS) return;
+    await db
+      .update(schema.sessions)
+      .set({ expiresAt: new Date(now + SESSION_TTL_MS), lastUsedAt: new Date(now) })
+      .where(eq(schema.sessions.id, row.id));
+  } catch {
+    // renovação é best-effort
+  }
+}
+
 // ------------------------------------------------- segurança (v2.53) -----
 // Auditoria de segurança 2026-12-08 (C1, A5, M2, M3): sessão
 // obrigatória nas ações mutantes, rate limiting e tentativas de PIN.
@@ -2960,8 +3005,9 @@ const RATE_LIMITS = {
 // - perfil legado sem senha (pré-2.40): definir senha uma vez pelo
 //   fluxo de migração (setProfilePassword) — é a saída que impede a
 //   conta legítima de ficar travada sem sessão.
-// Em caso de sucesso, atualiza lastUsedAt (a sessão "respira" a cada
-// uso; a expiração continua sendo o TTL de 30 dias).
+// Em caso de sucesso, a sessão "respira": validade desliza com o uso
+// (v2.78 — faltando <15 dias, renova para 30; ver
+// renewSessionIfNeeded). Quem joga sempre não cai para o login.
 async function requireSession(
   ctx: Ctx,
   profileId: number,
@@ -2976,17 +3022,7 @@ async function requireSession(
   if (!(await verifySession(ctx, profileId, token))) {
     throw new Error("Sessão expirada. Entre de novo para continuar.");
   }
-  const db = ctx.db<typeof schema>();
-  await db
-    .update(schema.sessions)
-    .set({ lastUsedAt: new Date() })
-    .where(
-      and(
-        eq(schema.sessions.profileId, profileId),
-        eq(schema.sessions.tokenHash, hashSessionToken(token as string)),
-      ),
-    )
-    .catch(() => undefined);
+  await renewSessionIfNeeded(ctx, profileId, token);
 }
 
 // M2 — tentativas de PIN do Admin: 5 erros = bloqueio de 15 minutos
@@ -5596,6 +5632,9 @@ export const Actions = {
       // o dono lendo outro perfil não marca o outro como online.
       if (args.callerProfileId === undefined || args.callerProfileId === args.profileId) {
         await touchPresence(ctx, args.profileId);
+        // v2.78: abrir o jogo renova a validade da sessão (deslizante)
+        // — uso frequente nunca cai para o login.
+        await renewSessionIfNeeded(ctx, args.profileId, args.sessionToken);
       }
       return state;
     },

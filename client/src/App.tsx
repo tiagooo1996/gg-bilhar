@@ -4043,7 +4043,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.77</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.78</p>
         </Modal>
       )}
     </div>
@@ -9828,9 +9828,18 @@ function AppShell() {
 
   // Reserva da saída limpa: se o erro de sessão chegar pela query antes
   // do evento do wrapper, limpa do mesmo jeito (uma vez só).
+  // v2.78: só se o perfil guardado ainda é este — erro atrasado de um
+  // perfil anterior não derruba o login atual.
   useEffect(() => {
-    if (stateQ.error && isSessionError(stateQ.error)) clearExpiredSession();
-  }, [stateQ.error]);
+    if (
+      stateQ.error &&
+      isSessionError(stateQ.error) &&
+      profileId != null &&
+      localStorage.getItem("gg-profile") === String(profileId)
+    ) {
+      clearExpiredSession(localStorage.getItem("gg-session"));
+    }
+  }, [stateQ.error, profileId]);
 
   // Salário de admin (v2.77): quando o salário mensal cai (primeira
   // atividade a partir do dia 1º), o servidor manda o aviso uma vez
@@ -9922,7 +9931,11 @@ function AppShell() {
     localStorage.setItem("gg-profile", String(id));
     // Sessão de login (Versão 2.46): o token prova que este aparelho
     // entrou com a senha do dono — as ações de Admin exigem ele.
+    // v2.78: sem token novo, o token antigo (de outro perfil) nunca
+    // fica guardado junto do perfil novo — token de um + perfil de
+    // outro = "sessão expirada" na primeira chamada.
     if (sessionToken) localStorage.setItem("gg-session", sessionToken);
+    else localStorage.removeItem("gg-session");
     setSessionNotice(false);
     setProfileId(id);
     setScreen("lobby");

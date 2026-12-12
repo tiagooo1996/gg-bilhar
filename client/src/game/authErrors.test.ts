@@ -44,6 +44,14 @@ describe("erros de login/cadastro (v2.77)", () => {
     ).toContain("já está cadastrado");
   });
 
+  test("frase genérica 'entre novamente' não é erro de sessão (v2.78)", () => {
+    // Só a recusa de sessão de verdade derruba o login guardado;
+    // qualquer outro erro pedindo para tentar de novo, não.
+    expect(isSessionError(new Error("Algo deu errado, entre novamente."))).toBe(false);
+    expect(isSessionError(new Error("Faça login novamente para continuar."))).toBe(false);
+    expect(isSessionError(new Error("Sessão inválida."))).toBe(true);
+  });
+
   test("erro desconhecido não culpa a senha", () => {
     expect(authErrorMessage(new Error(""), "login")).not.toContain("senha incorretos");
     expect(authErrorMessage(null, "register")).not.toContain("senha incorretos");

@@ -30,12 +30,16 @@ function errorStatus(error: unknown): number | null {
   return null;
 }
 
-/** O erro é uma recusa de sessão (ausente/inválida/expirada)? */
+/** O erro é uma recusa de sessão (ausente/inválida/expirada)?
+ * v2.78: critério estreito de propósito — só a recusa de sessão de
+ * verdade do servidor ("Sessão expirada. Entre de novo para
+ * continuar."). Frases genéricas como "entre novamente" em qualquer
+ * outro erro NÃO podem derrubar o login (a saída limpa apaga o
+ * token guardado). */
 export function isSessionError(error: unknown): boolean {
   const msg = errorMessage(error);
   return (
     /sess[aã]o (inv[aá]lida|expirada|ausente|n[aã]o encontrada|obrigat[oó]ria)/i.test(msg) ||
-    /fa[cç]a login novamente|entre novamente|login novamente/i.test(msg) ||
     /session (invalid|expired|required|missing)/i.test(msg)
   );
 }

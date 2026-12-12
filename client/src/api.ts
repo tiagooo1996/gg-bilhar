@@ -65,8 +65,15 @@ export { isSessionError, SESSION_EXPIRED_EVENT };
  * Chamadas concorrentes depois da primeira limpeza não disparam de
  * novo: o armazenamento já está vazio.
  */
-export function clearExpiredSession(): boolean {
+export function clearExpiredSession(expectedToken?: string | null): boolean {
   try {
+    // v2.78: só limpa se o token guardado ainda é o MESMO que falhou.
+    // Uma chamada antiga em voo (token morto, de antes do login)
+    // respondendo depois de um login novo não pode apagar a sessão
+    // recém-criada — era um caminho para "acabei de logar e caí".
+    if (expectedToken !== undefined && getSessionToken() !== expectedToken) {
+      return false;
+    }
     const hadProfile = localStorage.getItem(PROFILE_STORAGE_KEY) !== null;
     const hadToken = localStorage.getItem(SESSION_STORAGE_KEY) !== null;
     localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -81,6 +88,36 @@ export function clearExpiredSession(): boolean {
     // sem window (teste) — a limpeza já aconteceu
   }
   return true;
+}
+
+/**
+ * O erro de sessão é sobre a sessão GUARDADA neste aparelho?
+ * (v2.78 — causa do "minha sessão fica só expirando" do dono: o
+ * editor de jogador do Admin chamava getState do ALVO com o token do
+ * dono; o servidor recusava a sessão do alvo e a saída limpa apagava
+ * a sessão válida do dono.)
+ *
+ * Só derruba o login local quando:
+ * - o token que a chamada usou ainda é o token guardado (ninguém
+ *   logou de novo no meio do caminho); e
+ * - a chamada era sobre o próprio perfil guardado (profileId ou
+ *   callerProfileId batem com gg-profile) — erro de sessão de OUTRO
+ *   perfil nunca expulsa quem está logado aqui.
+ */
+export function sessionErrorConcernsStoredSession(
+  args: unknown,
+  tokenUsed: string | null,
+): boolean {
+  if (getSessionToken() !== tokenUsed) return false;
+  const storedProfileId = getStoredProfileId();
+  if (storedProfileId === null) return true;
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return true;
+  const record = args as Record<string, unknown>;
+  const ids = [record.profileId, record.callerProfileId].filter(
+    (v): v is number => typeof v === "number",
+  );
+  if (ids.length === 0) return true;
+  return ids.includes(storedProfileId);
 }
 
 type RawApi = typeof rawApi;
@@ -100,7 +137,18 @@ const SESSION_CLEANUP_EXEMPT = new Set([
   "logout",
   "logoutProfile",
   "logoutAll",
+  "checkAdminAccess",
 ]);
+
+/**
+ * Erro de painel é erro de painel (v2.78): ação do Painel Admin
+ * nunca derruba a sessão do jogo — o erro aparece no painel e o
+ * jogador continua logado. Se o token estiver morto de verdade,
+ * a próxima ação normal do jogo (getState) faz a saída limpa.
+ */
+function isPanelAction(prop: string): boolean {
+  return prop.startsWith("admin") || SESSION_CLEANUP_EXEMPT.has(prop);
+}
 
 export const api: RawApi = new Proxy(rawApi, {
   get(target, prop, receiver) {
@@ -115,8 +163,12 @@ export const api: RawApi = new Proxy(rawApi, {
       try {
         return await (fn as (a: unknown) => Promise<unknown>)(enriched);
       } catch (error) {
-        if (!SESSION_CLEANUP_EXEMPT.has(prop) && isSessionError(error)) {
-          clearExpiredSession();
+        if (
+          !isPanelAction(prop) &&
+          isSessionError(error) &&
+          sessionErrorConcernsStoredSession(args, token)
+        ) {
+          clearExpiredSession(token);
         }
         throw error;
       }

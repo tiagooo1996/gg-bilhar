@@ -206,12 +206,19 @@ function ProfileEditor({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const stateQ = useQuery({
-    queryKey: ["state", profile.id],
+    // Chave própria: ["state", id] é o estado do jogador logado no
+    // AppShell — reusar aqui misturava o cache do alvo com o do dono.
+    queryKey: ["admin-state", profile.id],
     queryFn: () =>
       api.getState({
         profileId: profile.id,
-        // Versão 2.47 (A13): o cliente se identifica — ver App.tsx.
-        callerProfileId: profile.id,
+        // v2.78 (sessão do dono expirando): quem chama é o DONO
+        // (callerId), não o jogador editado. Antes ia
+        // callerProfileId = profile.id com o token do dono: o servidor
+        // conferia a sessão DO ALVO com o token do dono, recusava com
+        // "Sessão expirada" e a saída limpa apagava a sessão do dono
+        // — abrir um jogador no Admin derrubava o login dele.
+        callerProfileId: callerId,
         sessionToken: localStorage.getItem("gg-session") ?? undefined,
       }),
   });
@@ -220,6 +227,7 @@ function ProfileEditor({
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["admin-profiles"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-state", profile.id] });
     void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     void queryClient.invalidateQueries({ queryKey: ["profiles"] });
   };
