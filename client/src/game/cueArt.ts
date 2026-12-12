@@ -373,6 +373,25 @@ const DESIGNS: Record<CueDesign, DesignDef> = {
       { k: "ringbands", c: GOLD, a: 0.9, s: 0.12 },
     ],
   },
+  "christmas-art": {
+    // Evento de Natal (Versão 2.72): espiral verde sobre o vermelho
+    // Noel (e o inverso no cabo verde), flocos de neve brancos e
+    // estrelas douradas brilhando — Taco Noel e Rena do Noel.
+    finish: { metalness: 0.3, roughness: 0.3, emissiveIntensity: 0.85 },
+    glowDefault: "#f5c542",
+    shaft: [
+      { k: "spiral", c: "#22c55e", a: 0.85 },
+      { k: "snowflake", c: "white", a: 0.85, s: 0.45, g: true },
+      { k: "stars", c: GOLD, a: 0.8, g: true },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.1 },
+    ],
+    butt: [
+      { k: "spiral", c: "#ef4444", a: 0.85 },
+      { k: "snowflake", c: "white", a: 0.85, s: 0.5, g: true },
+      { k: "stars", c: GOLD, a: 0.85, g: true },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.12 },
+    ],
+  },
   "prism-art": {
     // Taco Prisma: cristal prismático que refrata a luz em ciano e
     // violeta — facetas com ondas violetas e estrelas, brilho violeta.

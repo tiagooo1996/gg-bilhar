@@ -172,3 +172,41 @@
 @media (prefers-reduced-motion: reduce) {
   .gg-ad-sweep { animation: none; }
 }
+
+/* Versão 2.72 — Evento de Natal GG: neve leve caindo na home e na
+   tela do evento (36 flocos, só transform/opacity — barato no
+   celular, sem canvas) e o pisca-pisca das luzinhas do logo.
+   Quem prefere menos movimento não vê nada disso. */
+.gg-snow {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 30;
+}
+.gg-snow-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
+  animation-name: gg-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes gg-snow-fall {
+  0% { transform: translate3d(0, -4vh, 0); }
+  100% { transform: translate3d(var(--gg-snow-drift, 0px), 104vh, 0); }
+}
+.gg-bulb {
+  animation: gg-bulb-twinkle 1.6s ease-in-out infinite alternate;
+}
+@keyframes gg-bulb-twinkle {
+  0% { opacity: 0.45; }
+  100% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gg-snow { display: none; }
+  .gg-bulb { animation: none; }
+}

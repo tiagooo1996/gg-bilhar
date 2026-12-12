@@ -17,6 +17,7 @@ import {
   Database,
   Gem,
   Gift,
+  TreePine,
   Medal,
   Package,
   Play,
@@ -1214,6 +1215,181 @@ function LeagueEditor({ toast, callerId }: { toast: (m: string) => void; callerI
         onClick={() => save.mutate()}
       >
         {save.isPending ? "Salvando…" : "Salvar Liga"}
+      </button>
+    </div>
+  );
+}
+
+type ChristmasConfigData = ApiResponse<typeof api, "adminGetSettings">["christmasConfig"];
+
+const CHRISTMAS_MISSION_LABELS_ADMIN = [
+  "Missão 1 — Jogar partidas",
+  "Missão 2 — Encaçapar bolas",
+  "Missão 3 — Vencer partidas online",
+  "Missão 4 — Vencer partidas (prêmio: Rena do Noel)",
+];
+
+/** epoch-ms -> "YYYY-MM-DDTHH:mm" em Brasília (UTC-3 fixo), para o
+ * campo datetime-local mostrar a hora que o dono espera. */
+function toBrasiliaInput(ms: number): string {
+  return new Date(ms - 3 * 60 * 60 * 1000).toISOString().slice(0, 16);
+}
+/** "YYYY-MM-DDTHH:mm" (Brasília) -> epoch-ms. */
+function fromBrasiliaInput(v: string): number | null {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]) + 3, Number(m[5]));
+}
+
+function ChristmasEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
+  const [draft, setDraft] = useState<ChristmasConfigData | null>(null);
+  const config = draft ?? settingsQ.data?.christmasConfig ?? null;
+
+  const save = useMutation({
+    mutationFn: async () => api.adminUpdateChristmasConfig({ ...adminAuth(callerId), config: config! }),
+    onSuccess: () => {
+      toast("Evento de Natal salvo — já está valendo no jogo.");
+      setDraft(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar o Evento de Natal."),
+  });
+
+  if (!config) {
+    return (
+      <div className="gg-panel p-4">
+        <p className="font-black">Editar o Evento de Natal GG</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando a configuração do evento…</p>
+      </div>
+    );
+  }
+
+  const setMission = (i: number, patch: Partial<ChristmasConfigData["missions"][number]>) =>
+    setDraft({ ...config, missions: config.missions.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+
+  return (
+    <div className="gg-panel p-4">
+      <p className="font-black">Editar o Evento de Natal GG</p>
+      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+        Com o evento ligado e dentro das datas, a tela inicial ganha neve, luzinhas e o banner do evento;
+        o presente diário e as missões pagam no servidor (sem resgate duplo) e os itens de Natal ficam à
+        venda na loja. Fora do evento o banner some e os itens saem da loja — quem comprou ou ganhou
+        continua usando. As datas são em horário de Brasília; o fim é o primeiro instante fora do evento
+        (ex.: fim 27/12 00:00 = evento até 26/12 23:59).
+      </p>
+
+      <label className="mt-4 flex items-center gap-2.5 font-black">
+        <input
+          type="checkbox"
+          className="h-5 w-5 accent-green-500"
+          checked={config.enabled}
+          onChange={(e) => setDraft({ ...config, enabled: e.target.checked })}
+        />
+        Evento ligado
+      </label>
+
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="block">
+          <span className={labelCls}>Início (Brasília)</span>
+          <input
+            type="datetime-local"
+            className={inputCls}
+            value={toBrasiliaInput(config.startsAt)}
+            onChange={(e) => {
+              const ms = fromBrasiliaInput(e.target.value);
+              if (ms !== null) setDraft({ ...config, startsAt: ms });
+            }}
+          />
+        </label>
+        <label className="block">
+          <span className={labelCls}>Fim — fora do evento a partir daqui (Brasília)</span>
+          <input
+            type="datetime-local"
+            className={inputCls}
+            value={toBrasiliaInput(config.endsAt)}
+            onChange={(e) => {
+              const ms = fromBrasiliaInput(e.target.value);
+              if (ms !== null) setDraft({ ...config, endsAt: ms });
+            }}
+          />
+        </label>
+      </div>
+
+      <p className="mt-4 font-black">Presente diário</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <NumField
+          label="Moedas por dia"
+          value={String(config.giftCoins)}
+          onChange={(v) => setDraft({ ...config, giftCoins: Math.max(0, intOf(v)) })}
+          min={0}
+        />
+        <NumField
+          label="Diamantes (dias especiais)"
+          value={String(config.giftGems)}
+          onChange={(v) => setDraft({ ...config, giftGems: Math.max(0, intOf(v)) })}
+          min={0}
+        />
+        <label className="block">
+          <span className={labelCls}>Dias do mês com diamantes</span>
+          <input
+            className={inputCls}
+            value={config.giftGemDays.join(", ")}
+            onChange={(e) =>
+              setDraft({
+                ...config,
+                giftGemDays: e.target.value
+                  .split(",")
+                  .map((x) => intOf(x.trim()))
+                  .filter((d) => d >= 1 && d <= 31),
+              })
+            }
+            placeholder="24, 25, 26"
+          />
+        </label>
+      </div>
+
+      <p className="mt-4 font-black">Missões do evento</p>
+      <div className="mt-2 space-y-3">
+        {config.missions.map((m, i) => (
+          <div key={i} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
+            <p className="font-black">{CHRISTMAS_MISSION_LABELS_ADMIN[i] ?? `Missão ${i + 1}`}</p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <NumField
+                label="Meta"
+                value={String(m.target)}
+                onChange={(v) => setMission(i, { target: Math.max(1, intOf(v)) })}
+                min={1}
+              />
+              <NumField
+                label="Prêmio — moedas"
+                value={String(m.rewardCoins)}
+                onChange={(v) => setMission(i, { rewardCoins: Math.max(0, intOf(v)) })}
+                min={0}
+              />
+              <NumField
+                label="Prêmio — diamantes"
+                value={String(m.rewardGems)}
+                onChange={(v) => setMission(i, { rewardGems: Math.max(0, intOf(v)) })}
+                min={0}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">
+        A missão 4 também entrega a skin exclusiva Rena do Noel. Os itens de Natal (preços e arte) são
+        editáveis na aba Loja e Itens, como os outros.
+      </p>
+      <button
+        type="button"
+        className="gg-btn-primary mt-4 w-full py-3"
+        disabled={save.isPending || !draft}
+        onClick={() => save.mutate()}
+      >
+        {save.isPending ? "Salvando…" : "Salvar Evento de Natal"}
       </button>
     </div>
   );
@@ -3081,7 +3257,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "itens" | "recarga" | "passe" | "liga" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "itens" | "recarga" | "passe" | "liga" | "natal" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -3124,6 +3300,7 @@ export function AdminScreen({
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
+    natal: { title: "Evento de Natal GG", desc: "Ligar/desligar o evento, datas, presente diário e as 4 missões de Natal." },
     economia: { title: "Economia do jogo", desc: "Moedas iniciais, recompensa diária, prêmio de vitória e gemas por nível." },
     torneios: { title: "Torneios", desc: "Crie torneios de evento, edite a premiação e libere as inscrições." },
     roleta: { title: "Roleta de Prêmios", desc: "Prêmios da roleta, chances de cada um e anúncios premiados." },
@@ -3275,6 +3452,7 @@ export function AdminScreen({
         {tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
         {tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
+        {tabBtn("natal", "Natal", <TreePine size={16} aria-hidden />)}
         {tabBtn("economia", "Economia", <Coins size={16} aria-hidden />)}
         {tabBtn("torneios", "Torneios", <Trophy size={16} aria-hidden />)}
         {tabBtn("roleta", "Roleta", <Gift size={16} aria-hidden />)}
@@ -3341,6 +3519,7 @@ export function AdminScreen({
       {tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
       {tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
+      {tab === "natal" && <ChristmasEditor toast={toast} callerId={currentProfileId} />}
       {tab === "economia" && <EconomyTab toast={toast} callerId={currentProfileId} />}
       {tab === "torneios" && <TournamentsTab toast={toast} callerId={currentProfileId} />}
       {tab === "roleta" && <RouletteTab toast={toast} callerId={currentProfileId} />}

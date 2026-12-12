@@ -55,6 +55,8 @@ export interface MatchConfig {
   opponentName: string;
   feltColor: string;
   railColor: string;
+  // Mesa Natalina (Versão 2.72): guirlanda + neve pintados no feltro
+  feltPattern?: "natal";
   // conjunto de bolas equipado (categoria "bolas", lote 2026-12-08):
   // mapa de cores 1–15 + cor do disco do número; sem ele, o clássico
   // (BALL_COLORS / disco branco) — partidas antigas não mudam nada
@@ -596,7 +598,7 @@ function ensureFeltLogo(): void {
   feltLogoImg = img;
 }
 
-export function makeFeltTexture(color: string): THREE.CanvasTexture {
+export function makeFeltTexture(color: string, pattern?: "natal"): THREE.CanvasTexture {
   ensureFeltLogo();
   const c = document.createElement("canvas");
   // v2.68 (fluidez): feltro em 1024×512 (era 2048×1024 = ~10 MB de GPU
@@ -638,6 +640,66 @@ export function makeFeltTexture(color: string): THREE.CanvasTexture {
   // washes out pale, while the reference cloth is a deep royal blue
   g.fillStyle = "rgba(5,9,38,0.40)";
   g.fillRect(0, 0, 1024, 512);
+    if (pattern === "natal") {
+      // Mesa Natalina (Versão 2.72): guirlanda com luzinhas em volta
+      // da área de jogo, neve salpicada e um anel de guirlanda em
+      // volta do logo — discreto, sem atrapalhar a leitura das bolas.
+      // Play area maps to x 51..973, y 51..461 in this texture.
+      const bulbColors = ["#ef4444", "#f5c542", "#22c55e", "#38bdf8"];
+      g.save();
+      // neve: pontinhos brancos suaves espalhados pelo feltro
+      g.fillStyle = "rgba(255,255,255,0.55)";
+      for (let i = 0; i < 130; i++) {
+        const x = 60 + ((i * 173) % 904);
+        const y = 60 + ((i * 97) % 392);
+        const r = 1 + ((i * 7) % 3) * 0.7;
+        g.beginPath();
+        g.arc(x, y, r, 0, Math.PI * 2);
+        g.fill();
+      }
+      // guirlanda: ramo verde grosso seguindo a borda da área de jogo
+      g.strokeStyle = "rgba(21,101,52,0.95)";
+      g.lineWidth = 13;
+      g.beginPath();
+      g.roundRect(66, 66, 892, 380, 26);
+      g.stroke();
+      g.strokeStyle = "rgba(34,197,94,0.55)";
+      g.lineWidth = 5;
+      g.beginPath();
+      g.roundRect(66, 66, 892, 380, 26);
+      g.stroke();
+      // luzinhas coloridas ao longo da guirlanda
+      const perim: [number, number][] = [];
+      for (let x = 84; x <= 940; x += 43) perim.push([x, 66], [x, 446]);
+      for (let y = 100; y <= 412; y += 43) perim.push([66, y], [958, y]);
+      perim.forEach(([x, y], i) => {
+        const c = bulbColors[i % bulbColors.length]!;
+        g.fillStyle = c;
+        g.shadowColor = c;
+        g.shadowBlur = 9;
+        g.beginPath();
+        g.arc(x, y, 4.6, 0, Math.PI * 2);
+        g.fill();
+      });
+      g.shadowBlur = 0;
+      // anel de guirlanda em volta do logo central
+      g.strokeStyle = "rgba(21,101,52,0.9)";
+      g.lineWidth = 10;
+      g.beginPath();
+      g.arc(512, 256, 118, 0, Math.PI * 2);
+      g.stroke();
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const c = bulbColors[i % bulbColors.length]!;
+        g.fillStyle = c;
+        g.shadowColor = c;
+        g.shadowBlur = 8;
+        g.beginPath();
+        g.arc(512 + Math.cos(a) * 118, 256 + Math.sin(a) * 118, 4.2, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    }
   // head string + head/foot spots (bed texture spans the full slate,
   // rails included: play area maps to x 51..973, y 51..461)
   g.fillStyle = "rgba(255,255,255,0.10)";
@@ -1352,7 +1414,7 @@ export class PoolGame {
     const bedH = PLAY_H + RAIL_W * 2;
 
     const feltMat = new THREE.MeshStandardMaterial({
-      map: makeFeltTexture(felt),
+      map: makeFeltTexture(felt, this.cfg.feltPattern),
       roughness: 0.96,
       metalness: 0,
     });
@@ -2345,6 +2407,90 @@ export class PoolGame {
         small.castShadow = true;
         this.cueMesh.add(small);
       }
+    }
+    if (this.cfg.cueShape === "reindeer") {
+      // Skin Rena do Noel (Versão 2.72, exclusiva das missões de
+      // Natal): cabeça de rena na ponta do cabo — chifres ramificados
+      // marrons, orelhas, focinho claro, nariz vermelho brilhando e
+      // um sino dourado. Os materiais brilhantes entram em cueMats
+      // para pulsar junto com a habilidade.
+      const antlerMat = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.55, metalness: 0.15 });
+      const furMat = new THREE.MeshStandardMaterial({ color: 0x9a6a3d, roughness: 0.6, metalness: 0.1 });
+      const muzzleMat = new THREE.MeshStandardMaterial({ color: 0xd9b98a, roughness: 0.6, metalness: 0.05 });
+      const noseMat = new THREE.MeshPhysicalMaterial({
+        color: 0xdc2626,
+        roughness: 0.18,
+        clearcoat: 0.9,
+        emissive: new THREE.Color(0xdc2626),
+        emissiveIntensity: 1.15,
+      });
+      this.cueMats.push({ mat: noseMat, base: noseMat.emissiveIntensity });
+      const bellMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf5c542,
+        roughness: 0.2,
+        metalness: 0.9,
+        clearcoat: 0.6,
+        emissive: new THREE.Color(0xf5c542),
+        emissiveIntensity: 0.35,
+      });
+      this.cueMats.push({ mat: bellMat, base: bellMat.emissiveIntensity });
+      // cabeça (focinho apontando para trás, -z)
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 14), furMat);
+      head.scale.set(0.92, 0.92, 1.25);
+      head.position.z = -1.79;
+      head.castShadow = true;
+      this.cueMesh.add(head);
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), muzzleMat);
+      muzzle.scale.set(0.9, 0.82, 1.15);
+      muzzle.position.set(0, -0.012, -1.855);
+      muzzle.castShadow = true;
+      this.cueMesh.add(muzzle);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), noseMat);
+      nose.position.set(0, -0.004, -1.895);
+      nose.castShadow = true;
+      this.cueMesh.add(nose);
+      // olhos
+      const eyeMat = new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.25, metalness: 0.3 });
+      for (const sx of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), eyeMat);
+        eye.position.set(sx * 0.032, 0.02, -1.825);
+        this.cueMesh.add(eye);
+        // orelha achatada
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 9), furMat);
+        ear.scale.set(1.25, 0.45, 0.7);
+        ear.position.set(sx * 0.062, 0.018, -1.755);
+        ear.rotation.z = sx * -0.5;
+        ear.castShadow = true;
+        this.cueMesh.add(ear);
+        // chifre: haste principal inclinada para fora/trás + 3 pontas
+        const antler = new THREE.Group();
+        antler.position.set(sx * 0.03, 0.042, -1.765);
+        const main = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.009, 0.17, 8), antlerMat);
+        main.position.y = 0.085;
+        main.castShadow = true;
+        antler.add(main);
+        const tine = (y: number, len: number, tilt: number, dir: number) => {
+          const t = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.006, len, 7), antlerMat);
+          t.position.set(dir * Math.sin(tilt) * len * 0.5, y + Math.cos(tilt) * len * 0.5, 0);
+          t.rotation.z = -dir * tilt;
+          t.castShadow = true;
+          antler.add(t);
+        };
+        tine(0.045, 0.07, 0.8, sx);
+        tine(0.1, 0.075, 0.65, sx);
+        tine(0.145, 0.06, 0.45, -sx);
+        antler.rotation.z = sx * -0.42;
+        antler.rotation.x = 0.28;
+        this.cueMesh.add(antler);
+      }
+      // sino dourado pendurado sob o focinho
+      const bell = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 11), bellMat);
+      bell.scale.set(1, 0.92, 1);
+      bell.position.set(0, -0.062, -1.815);
+      bell.castShadow = true;
+      this.cueMesh.add(bell);
+      const collar = seg(0.036, 0.038, 0.04, -1.728, bellMat);
+      this.cueMesh.add(collar);
     }
     if (this.elementalCue) {
       // Coleção Elemental: a butt-end emblem per element, built from the

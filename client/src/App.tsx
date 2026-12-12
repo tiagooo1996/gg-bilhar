@@ -51,10 +51,12 @@ ScrollText,
 Settings,
 Shield,
 ShoppingCart,
+Snowflake,
 Sparkles,
 Star,
 Swords,
 Target,
+TreePine,
 Trophy,
 User,
 UserMinus,
@@ -128,7 +130,7 @@ import { abilityDesc, abilityName, getLang, getLocale, itemBlurb, itemName, Lang
 const FIELDS = actionFields<typeof Actions>();
 
 type GameState = ApiResponse<typeof api, "getState">;
-type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga";
+type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga" | "natal";
 
 const fmt = (n: number) => n.toLocaleString(getLocale());
 // Compact form for tight spots (XP bars, wallet chips, pack cards):
@@ -193,6 +195,7 @@ export function AvatarBadge({
   frame = "transparent",
   photoUrl,
   crown = false,
+  christmas = false,
 }: {
   avatarKey: string;
   size?: number;
@@ -203,6 +206,9 @@ export function AvatarBadge({
   /** Moldura com coroa (ex.: Moldura Dourada da Coroa): uma coroinha
    * dourada sobre o anel, sem emoji — ícone Lucide. */
   crown?: boolean;
+  /** Moldura Natalina (Versão 2.72): guirlanda verde com bolinhas
+   * vermelhas e douradas em volta do anel. */
+  christmas?: boolean;
 }) {
   const a = avatarByKey(avatarKey);
   const Icon = a.icon;
@@ -258,6 +264,39 @@ export function AvatarBadge({
       >
         <Icon size={Math.round(size * 0.58)} strokeWidth={2.2} aria-hidden />
       </div>
+    );
+  }
+  if (christmas) {
+    // guirlanda: anel verde tracejado + 8 bolinhas (vermelho/ouro)
+    // sobre o anel do avatar — CSS puro, sem imagem e sem emoji
+    const dot = Math.max(4, Math.round(size * 0.11));
+    return (
+      <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
+        {badge}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute rounded-full"
+          style={{ inset: -2, border: "3px dashed #16a34a", filter: "drop-shadow(0 0 3px rgba(34,197,94,0.8))" }}
+        />
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => (
+          <span
+            key={deg}
+            aria-hidden
+            className="pointer-events-none absolute rounded-full"
+            style={{
+              width: dot,
+              height: dot,
+              left: "50%",
+              top: "50%",
+              marginLeft: -dot / 2,
+              marginTop: -dot / 2,
+              background: i % 2 === 0 ? "#ef4444" : "#f5c542",
+              boxShadow: `0 0 5px ${i % 2 === 0 ? "rgba(239,68,68,0.9)" : "rgba(245,197,66,0.9)"}`,
+              transform: `rotate(${deg}deg) translateY(${-(size / 2 + 1)}px)`,
+            }}
+          />
+        ))}
+      </span>
     );
   }
   if (!crown) return badge;
@@ -2889,6 +2928,7 @@ function buildMatchConfig(
     opponentName: opponent === "ai" ? tr(AI_NAMES[difficulty] ?? tr("IA")) : tr("Jogador 2"),
     feltColor: table.felt ?? "#1577d2",
     railColor: table.rail ?? "#3a2a1c",
+    feltPattern: table.feltPattern,
     ballColors: ballSetColors(profile.equippedBalls),
     ballDisc: ballSetDisc(profile.equippedBalls),
     ballGlow: ballSetGlow(profile.equippedBalls),
@@ -2994,6 +3034,85 @@ function DailyStreakModal({
 }
 
 // --------------------------------------------------------------------- lobby --
+// ------------------------------------------------- Evento de Natal GG --
+// Versão 2.72: neve leve caindo, fio de luzinhas sobre o logo e a
+// contagem regressiva do evento. Tudo CSS puro (sem canvas/WebGL):
+// 36 flocos animados por transform/opacity — barato no celular — e
+// desligado para quem prefere menos movimento (theme.css).
+
+const SNOW_FLAKES = Array.from({ length: 36 }, (_, i) => ({
+  left: (i * 37.7 + 4) % 100,
+  size: 2.5 + ((i * 13) % 4),
+  duration: 9 + ((i * 7) % 8),
+  delay: -((i * 11) % 14),
+  drift: ((i * 17) % 41) - 20,
+  opacity: 0.35 + ((i * 19) % 50) / 100,
+}));
+
+function Snowfall() {
+  return (
+    <div className="gg-snow" aria-hidden>
+      {SNOW_FLAKES.map((f, i) => (
+        <span
+          key={i}
+          className="gg-snow-flake"
+          style={
+            {
+              left: `${f.left}%`,
+              width: f.size,
+              height: f.size,
+              opacity: f.opacity,
+              animationDuration: `${f.duration}s`,
+              animationDelay: `${f.delay}s`,
+              "--gg-snow-drift": `${f.drift}px`,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Fio de luzinhas coloridas pendurado sobre o logo (SVG + CSS). */
+function GarlandLights() {
+  const colors = ["#ef4444", "#f5c542", "#22c55e", "#38bdf8"];
+  const bulbs = Array.from({ length: 13 }, (_, i) => {
+    const x = 14 + i * 26;
+    const y = 6 + Math.sin((i / 12) * Math.PI) * 15;
+    return { x, y, color: colors[i % colors.length]!, delay: `${(i % 4) * 0.35}s` };
+  });
+  return (
+    <svg viewBox="0 0 340 30" className="pointer-events-none -mb-1 w-[min(340px,86vw)]" aria-hidden>
+      <path d="M4 4 Q 170 34 336 4" fill="none" stroke="rgba(21,101,52,0.9)" strokeWidth="2.4" />
+      {bulbs.map((b, i) => (
+        <g key={i}>
+          <line x1={b.x} y1={b.y - 3} x2={b.x} y2={b.y + 2} stroke="rgba(21,101,52,0.9)" strokeWidth="1.6" />
+          <circle cx={b.x} cy={b.y + 6} r="4" fill={b.color} className="gg-bulb" style={{ animationDelay: b.delay, filter: `drop-shadow(0 0 4px ${b.color})` }} />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** Contagem regressiva do evento ancorada no relógio do servidor
+ * (o aparelho pode estar com a hora errada — a Liga já sofreu com
+ * isso): devolve "12d 4h" / "4h 20min" / "20min". */
+function useEventCountdown(endsAt: number, serverNow: number): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+  const offset = serverNow - Date.now();
+  const left = Math.max(0, endsAt - (now + offset));
+  const mins = Math.floor(left / 60000);
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  if (days > 0) return tr("{d}d {h}h", { d: days, h: hours });
+  if (hours > 0) return tr("{h}h {m}min", { h: hours, m: mins % 60 });
+  return tr("{m}min", { m: Math.max(1, mins) });
+}
+
 function Lobby({
   state,
   go,
@@ -3077,7 +3196,12 @@ function Lobby({
   const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, profile.xpNext)) * 100));
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
   const frameCrown = itemById(profile.equippedFrame).crown ?? false;
+  const frameChristmas = itemById(profile.equippedFrame).christmas ?? false;
   const pendingMissions = state.missions.filter((m) => m.progress >= m.target && !m.claimed).length;
+  // Evento de Natal GG (Versão 2.72): tema + banner só com o evento
+  // ativo no servidor; fora da janela a home volta ao normal sozinha.
+  const christmas = state.christmas;
+  const christmasCountdown = useEventCountdown(christmas.endsAt, christmas.serverNow);
 
   // Big rendered ball used by the play cards: glossy sphere, white number
   // disc, soft floor shadow — the same ball language as the match plates.
@@ -3128,7 +3252,8 @@ function Lobby({
   );
 
   return (
-    <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10" style={{ overflowX: "clip" }}>
+    <div className="relative mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10" style={{ overflowX: "clip" }}>
+      {christmas.active && <Snowfall />}
       {/* header: player identity on one row, the wallet on its own full
           row below — the old single row (avatar + name + two chips + two
           round buttons) was wider than a phone screen and pushed the
@@ -3137,11 +3262,12 @@ function Lobby({
         {/* the official GG Bilhar logo at the very top of the home
             screen (Versão 2.15): the owner's artwork — golden GG with
             crown, crossed cues and the 8 ball */}
-        <div className="mb-3 flex justify-center pt-3">
+        <div className="mb-3 flex flex-col items-center pt-3">
+          {christmas.active && <GarlandLights />}
           <Logo inline />
         </div>
         <div className="flex items-center gap-3">
-          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} crown={frameCrown} photoUrl={profile.photoUrl} />
+          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
           <p className="min-w-0 flex-1 truncate text-lg leading-tight font-black">{profile.name}</p>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
@@ -3261,6 +3387,46 @@ function Lobby({
           </span>
         </span>
       </button>
+
+      {/* Evento de Natal GG (Versão 2.72): banner do evento com a
+          contagem regressiva e o presente do dia; abre a tela do
+          evento. Some sozinho quando o evento acaba no servidor. */}
+      {christmas.active && (
+        <button
+          type="button"
+          className="relative mt-3 block w-full overflow-hidden rounded-2xl text-left"
+          style={{
+            background: "linear-gradient(96deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.9) 42%, rgba(20,83,45,0.92) 100%)",
+            border: "1px solid rgba(245,197,66,0.55)",
+            boxShadow: "0 10px 28px rgba(0,0,0,0.5), 0 0 22px rgba(220,38,38,0.28)",
+          }}
+          onClick={() => go("natal")}
+          aria-label={tr("Abrir o Evento de Natal GG")}
+        >
+          <span className="relative flex items-center gap-3 px-4 py-3.5">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full" style={{ background: "rgba(245,197,66,0.16)", border: "1px solid rgba(245,197,66,0.6)" }}>
+              <TreePine size={26} className="text-[#4ade80]" aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[17px] leading-tight font-black tracking-wide text-white" style={{ textShadow: "0 2px 8px rgba(0,0,0,0.7)" }}>
+                {tr("Evento de Natal GG")}
+              </span>
+              <span className="mt-0.5 block text-xs font-bold text-[#fde68a]">
+                {tr("Presente todo dia + missões e itens exclusivos")}
+              </span>
+              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-black text-white/85">
+                <span className="whitespace-nowrap">{tr("Acaba em {t}", { t: christmasCountdown })}</span>
+                {!christmas.giftClaimed && (
+                  <span className="rounded-md bg-[#f5c542] px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap text-[#5c3d05]">
+                    {tr("Presente de hoje disponível")}
+                  </span>
+                )}
+              </span>
+            </span>
+            <ChevronRight size={22} className="shrink-0 text-[#fde68a]" aria-hidden />
+          </span>
+        </button>
+      )}
 
       {/* Versão 2.64 — Sequência de Login Diária na tela inicial:
           chama + dias seguidos + próxima recompensa; abre o modal com
@@ -3671,7 +3837,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.71</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.72</p>
           </div>
         </Modal>
       )}
@@ -4458,8 +4624,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   // Fotos do jogo (Versão 2.59): travadas, sem preço — não pertencem a
   // nenhuma das duas partes (Moedas/Diamantes), então a aba Fotos
   // ignora o filtro de moeda e mostra as 3 sempre.
+  // Evento de Natal (Versão 2.72): fora da janela do evento os itens
+  // temáticos saem da loja — quem já comprou/ganhou continua vendo
+  // (e equipando) no inventário.
+  const christmasActive = state.christmas.active;
+  const visibleItem = (i: ShopItem) => !i.christmas || christmasActive || owned.has(i.id);
   const tabItems = getShopItems()
-    .filter((i) => i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
+    .filter((i) => visibleItem(i) && i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
     .sort((a, b) => RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] || a.price - b.price);
   const items = tabItems.filter((i) =>
     filter === "todas" ? true : filter === "meus" ? owned.has(i.id) : i.rarity === filter,
@@ -4474,8 +4645,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     { id: "efeitos", label: tr("Efeitos") },
     { id: "molduras", label: tr("Molduras") },
   ];
-  const coinsCount = getShopItems().filter((i) => i.currency !== "gems").length;
-  const gemsCount = getShopItems().filter((i) => i.currency === "gems").length;
+  const coinsCount = getShopItems().filter((i) => visibleItem(i) && i.currency !== "gems").length;
+  const gemsCount = getShopItems().filter((i) => visibleItem(i) && i.currency === "gems").length;
 
   const preview = (item: ShopItem) => {
     // ONLY the cues in the Tacos tab spin: they use the live rotating 3D
@@ -4581,7 +4752,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     }
     return (
       <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} photoUrl={profile.photoUrl} />
+        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
   };
@@ -4740,7 +4911,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </div>
           <p className="p-3 text-center text-sm font-black">
             {itemName(selected)}
-            {selected.eventOnly ? tr(" — apenas em eventos") : selected.rewardOnly ? tr(" — recompensa final de Assistir e Ganhar") : selected.locked ? tr(" — foto do jogo, não está à venda") : ""}
+            {selected.eventOnly ? tr(" — apenas em eventos") : selected.rewardOnly ? (selected.christmas ? tr(" — recompensa das missões de Natal") : tr(" — recompensa final de Assistir e Ganhar")) : selected.locked ? tr(" — foto do jogo, não está à venda") : ""}
           </p>
         </div>
       )}
@@ -4807,7 +4978,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               ) : selected.passOnly ? (
                 <span className="text-[var(--accent)]">{tr("Recompensa do Passe de Elite")}</span>
               ) : selected.rewardOnly ? (
-                <span className="text-[var(--gold)]">{tr("Recompensa de Assistir e Ganhar")}</span>
+                <span className="text-[var(--gold)]">{selected.christmas ? tr("Recompensa das missões de Natal") : tr("Recompensa de Assistir e Ganhar")}</span>
               ) : selected.locked ? (
                 <span className="text-[var(--gold)]">{tr("Foto do jogo — não está à venda")}</span>
               ) : (
@@ -4924,6 +5095,11 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 >
                   {rankOf(item)}
                 </span>
+                {item.christmas && (
+                  <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>
+                    <Snowflake size={11} aria-hidden />{tr("Natal")}
+                  </span>
+                )}
                 {item.id === "cue-gold" && profile.trialCueUntil > Date.now() && (
                   <span className="absolute right-2 bottom-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-black text-[var(--gold)]">
                     Teste ativo: {Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000))} min
@@ -4974,8 +5150,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                     <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goPass}>
                       <Crown size={15} />{tr("Ganhar no Passe de Elite")}</button>
                   ) : item.rewardOnly ? (
-                    <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goAds}>
-                      <Gift size={15} />{tr("Ganhar em Assistir e Ganhar")}</button>
+                    item.christmas ? (
+                      <span className="flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
+                        <TreePine size={15} />{tr("Ganhe nas missões de Natal")}</span>
+                    ) : (
+                      <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goAds}>
+                        <Gift size={15} />{tr("Ganhar em Assistir e Ganhar")}</button>
+                    )
                   ) : item.locked ? (
                     // Fotos do jogo (Versão 2.59/2.60): travadas — sem
                     // preço e sem botão de comprar. Com requisito
@@ -7912,6 +8093,228 @@ function leagueCountdown(endsAt: number): string {
   return `${d}d ${h}h`;
 }
 
+// ------------------------------------------------- Evento de Natal GG --
+// Versão 2.72: tela do evento — presente diário, as 4 missões com
+// progresso e resgate, e a vitrine dos itens de Natal da loja. Tudo
+// vem do servidor (state.christmas); resgate é autoritativo lá.
+
+const CHRISTMAS_MISSION_TEXT: Record<string, { title: string; desc: string }> = {
+  "natal-jogar": { title: "Aquecendo a mesa", desc: "Jogue partidas durante o evento" },
+  "natal-encaixapar": { title: "Chuva de bolas", desc: "Encaçape bolas durante o evento" },
+  "natal-online": { title: "Espírito competitivo", desc: "Vença partidas online durante o evento" },
+  "natal-vencer": { title: "Campeão do Natal", desc: "Vença partidas durante o evento" },
+};
+
+function ChristmasScreen({
+  state,
+  back,
+  toast,
+  go,
+}: {
+  state: GameState;
+  back: () => void;
+  toast: (m: string) => void;
+  go: (s: Screen) => void;
+}) {
+  const { profile } = state;
+  const queryClient = useQueryClient();
+  const christmas = state.christmas;
+  const countdown = useEventCountdown(christmas.endsAt, christmas.serverNow);
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
+
+  const gift = useMutation({
+    mutationFn: async () => api.claimChristmasGift({ profileId: profile.id }),
+    onSuccess: (r) => {
+      toast(
+        r.rewardGems > 0
+          ? tr("Presente de Natal: +{c} moedas e +{g} diamantes!", { c: fmt(r.rewardCoins), g: fmt(r.rewardGems) })
+          : tr("Presente de Natal: +{c} moedas!", { c: fmt(r.rewardCoins) }),
+      );
+      invalidate();
+    },
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
+  });
+  const claimMission = useMutation({
+    mutationFn: async (missionId: string) => api.claimChristmasMission({ profileId: profile.id, missionId }),
+    onSuccess: (r) => {
+      const parts: string[] = [];
+      if (r.rewardCoins > 0) parts.push(`+${fmt(r.rewardCoins)} ${tr("moedas")}`);
+      if (r.rewardGems > 0) parts.push(`+${fmt(r.rewardGems)} ${tr("diamantes")}`);
+      if (r.itemId) parts.push(itemName(itemById(r.itemId)));
+      toast(tr("Missão de Natal concluída: {prize}!", { prize: parts.join(" · ") }));
+      invalidate();
+    },
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
+  });
+
+  const christmasItems = getShopItems().filter((i) => i.christmas);
+
+  return (
+    <div className="relative mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10" style={{ overflowX: "clip" }}>
+      {christmas.active && <Snowfall />}
+      <ScreenHeader title={tr("Evento de Natal GG")} onBack={back} />
+
+      {/* topo do evento: árvore, contagem e o presente do dia */}
+      <div
+        className="relative mt-4 overflow-hidden rounded-2xl p-4 text-center"
+        style={{
+          background: "linear-gradient(160deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.85) 45%, rgba(20,83,45,0.92) 100%)",
+          border: "1px solid rgba(245,197,66,0.55)",
+          boxShadow: "0 12px 30px rgba(0,0,0,0.5)",
+        }}
+      >
+        <div className="flex justify-center">
+          <GarlandLights />
+        </div>
+        <TreePine size={52} className="mx-auto mt-1 text-[#4ade80]" aria-hidden />
+        <p className="mt-1 text-xl font-black tracking-wide text-white" style={{ textShadow: "0 2px 8px rgba(0,0,0,0.7)" }}>
+          {tr("Evento de Natal GG")}
+        </p>
+        <p className="mt-0.5 text-xs font-bold text-[#fde68a]">
+          {christmas.active
+            ? tr("Acaba em {t} — presente todo dia, missões e itens exclusivos", { t: countdown })
+            : tr("O evento acabou. Obrigado por jogar — até o próximo Natal!")}
+        </p>
+
+        {christmas.active && (
+          <div className="mx-auto mt-4 max-w-sm rounded-2xl p-4" style={{ background: "rgba(7,3,13,0.55)", border: "1px solid rgba(245,197,66,0.45)" }}>
+            <Gift size={34} className="mx-auto text-[#f5c542]" aria-hidden />
+            <p className="mt-1 text-sm font-black text-white">{tr("Presente de Natal de hoje")}</p>
+            <p className="mt-0.5 flex items-center justify-center gap-2 text-sm font-black text-[var(--gold)] tabular-nums">
+              <span className="flex items-center gap-1"><Coins size={15} aria-hidden /> +{fmt(christmas.giftCoins)}</span>
+              {christmas.giftGems > 0 && (
+                <span className="flex items-center gap-1 text-sky-200"><Gem size={15} aria-hidden /> +{fmt(christmas.giftGems)}</span>
+              )}
+            </p>
+            {christmas.giftClaimed ? (
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-sm font-black text-green-400">
+                <Check size={16} aria-hidden /> {tr("Presente de hoje já resgatado — volte amanhã!")}
+              </p>
+            ) : (
+              <button
+                type="button"
+                className="gg-btn-gold mt-3 w-full px-4 py-2.5 text-sm"
+                onClick={() => gift.mutate()}
+                disabled={gift.isPending}
+              >
+                {gift.isPending ? tr("Resgatando…") : tr("Resgatar presente")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* missões do evento */}
+      <h2 className="mt-5 flex items-center gap-2 text-base font-black">
+        <Target size={18} className="text-[#f5c542]" aria-hidden /> {tr("Missões de Natal")}
+      </h2>
+      <div className="mt-2 flex flex-col gap-2.5">
+        {christmas.missions.map((m) => {
+          const text = CHRISTMAS_MISSION_TEXT[m.missionId] ?? { title: m.missionId, desc: "" };
+          const done = m.progress >= m.target;
+          const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
+          return (
+            <div key={m.missionId} className="gg-panel p-3.5" style={done && !m.claimed ? { borderColor: "rgba(245,197,66,0.7)" } : undefined}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-black">{tr(text.title)}</p>
+                  <p className="text-xs font-semibold text-[var(--dim)]">
+                    {tr(text.desc)} — {fmt(Math.min(m.progress, m.target))}/{fmt(m.target)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-0.5 text-[13px] font-black tabular-nums">
+                  {m.rewardCoins > 0 && (
+                    <span className="flex items-center gap-1 text-[var(--gold)]"><Coins size={14} aria-hidden /> +{fmt(m.rewardCoins)}</span>
+                  )}
+                  {m.rewardGems > 0 && (
+                    <span className="flex items-center gap-1 text-sky-200"><Gem size={14} aria-hidden /> +{fmt(m.rewardGems)}</span>
+                  )}
+                  {m.itemId && (
+                    <span className="flex items-center gap-1 text-[#fca5a5]"><TreePine size={14} aria-hidden /> {itemName(itemById(m.itemId))}</span>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={pct} aria-label={tr(text.title)}>
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: `${pct}%`, background: "linear-gradient(90deg,#b91c1c,#f5c542,#16a34a)" }}
+                />
+              </div>
+              {m.claimed ? (
+                <p className="mt-2 flex items-center gap-1.5 text-sm font-black text-green-400">
+                  <Check size={16} aria-hidden /> {tr("Recompensa coletada")}
+                </p>
+              ) : done ? (
+                <button
+                  type="button"
+                  className="gg-btn-gold mt-2.5 w-full px-4 py-2 text-sm"
+                  onClick={() => claimMission.mutate(m.missionId)}
+                  disabled={claimMission.isPending || !christmas.active}
+                >
+                  {tr("Coletar recompensa")}
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* vitrine dos itens de Natal */}
+      <h2 className="mt-5 flex items-center gap-2 text-base font-black">
+        <Snowflake size={18} className="text-sky-200" aria-hidden /> {tr("Itens de Natal na loja")}
+      </h2>
+      <div className="mt-2 grid grid-cols-2 gap-2.5">
+        {christmasItems.map((item) => {
+          const has = state.ownedItems.includes(item.id);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="gg-panel overflow-hidden text-left"
+              onClick={() => go("shop")}
+              aria-label={tr("Ver {name} na loja", { name: itemName(item) })}
+            >
+              <span className="relative block">
+                {item.category === "bolas" ? (
+                  <span className="flex h-[110px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+                    <BallSetDots item={item} size={17} />
+                  </span>
+                ) : item.category === "molduras" ? (
+                  <span className="flex h-[110px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+                    <AvatarBadge avatarKey={profile.avatar} size={64} frame={item.frameCss ?? "transparent"} christmas photoUrl={profile.photoUrl} />
+                  </span>
+                ) : (
+                  <span className="block" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+                    <ItemPreviewLazy item={item} height={110} spin={item.category === "tacos"} />
+                  </span>
+                )}
+                <span className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>
+                  <Snowflake size={10} aria-hidden />{tr("Natal")}
+                </span>
+              </span>
+              <span className="block p-2.5">
+                <span className="block truncate text-sm font-black">{itemName(item)}</span>
+                <span className="mt-0.5 block text-xs font-black tabular-nums">
+                  {has ? (
+                    <span className="text-green-400">{tr("No seu inventário")}</span>
+                  ) : item.rewardOnly ? (
+                    <span className="text-[var(--gold)]">{tr("Prêmio das missões")}</span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-[var(--gold)]"><Coins size={13} aria-hidden /> {fmt(item.price)}</span>
+                  )}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-center text-xs font-semibold text-[var(--dim)]">
+        {tr("Os itens de Natal ficam à venda só durante o evento. Quem comprar ou ganhar continua usando depois.")}
+      </p>
+    </div>
+  );
+}
+
 function LeagueScreen({ state, back }: { state: GameState; back: () => void }) {
   const { profile } = state;
   const [, setTick] = useState(0);
@@ -9046,6 +9449,9 @@ function AppShell() {
       {screen === "profile" && <ProfileScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "ranking" && <RankingScreen state={state} back={() => setScreen("lobby")} go={setScreen} toast={toast} />}
       {screen === "liga" && <LeagueScreen state={state} back={() => setScreen("lobby")} />}
+      {screen === "natal" && (
+        <ChristmasScreen state={state} back={() => setScreen("lobby")} toast={toast} go={setScreen} />
+      )}
       {screen === "missions" && <MissionsScreen state={state} back={() => setScreen("lobby")} toast={toast} />}
       {screen === "achievements" && <AchievementsScreen state={state} back={() => setScreen("lobby")} />}
       {screen === "tournaments" && (

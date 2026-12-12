@@ -167,7 +167,28 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "foto-lenda-gg": { price: 0, slot: "avatar", locked: true, unlockOnlineWins: 10000 },
   "foto-moderador-gg": { price: 0, slot: "avatar", locked: true, staffOnly: true },
   "foto-dono-gg": { price: 0, slot: "avatar", locked: true, ownerOnly: true },
+  // Evento de Natal GG (Versão 2.72): itens temáticos compráveis só
+  // durante o evento (o servidor recusa a compra fora da janela —
+  // ver CHRISTMAS_ITEM_IDS em buyItem) e a skin exclusiva das
+  // missões de Natal (rewardOnly, nunca à venda). Quem comprou/ganhou
+  // continua podendo equipar depois que o evento acaba.
+  "cue-noel": { price: 6500, slot: "cue" },
+  "table-natal": { price: 5500, slot: "table" },
+  "balls-natal": { price: 3200, slot: "balls" },
+  "frame-natal": { price: 1800, slot: "frame" },
+  "fx-neve": { price: 1400, slot: "effect" },
+  "skin-rena-noel": { price: 0, slot: "cue", rewardOnly: true },
 };
+
+/** Itens compráveis do Evento de Natal: fora da janela do evento a
+ * compra é recusada no servidor (a skin exclusiva já é rewardOnly). */
+const CHRISTMAS_ITEM_IDS = new Set([
+  "cue-noel",
+  "table-natal",
+  "balls-natal",
+  "frame-natal",
+  "fx-neve",
+]);
 
 // ------------------------------------------------------------- recarga -----
 // Área de Recarga: fixed virtual exchange packs. Gems buy coin packs and
@@ -1286,7 +1307,7 @@ const shopItemSchema = z.object({
   cueShape: z
     .enum([
       "trident", "glove", "umbrella", "rocket", "racket", "celery", "saber", "pen", "dragon", "ice", "prism",
-      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond",
+      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond", "reindeer",
     ])
     .optional(),
   cueDesign: z
@@ -1294,7 +1315,7 @@ const shopItemSchema = z.object({
       "wood", "carbon-pro", "gold-engraved", "silver-engraved", "red-flames", "neon-circuit", "crystal", "legend", "elite",
       "trident-regal", "dragon-scales", "pen-gold", "saber-energy", "rocket-art", "glove-art", "umbrella-art", "racket-art", "celery-art",
       "lava", "ice-crystal", "lightning", "phantom-art", "dragonking-art", "phoenix-art", "divine-art", "venom-art", "dragon-stars", "bloodmoon-art", "arcane-art", "ocean-art", "diamond-art", "ice-eternal",
-      "aurora-art", "eclipse-art", "prism-art",
+      "aurora-art", "eclipse-art", "prism-art", "christmas-art",
     ])
     .optional(),
   felt: z.string().min(1).max(30).optional(),
@@ -1309,6 +1330,13 @@ const shopItemSchema = z.object({
   // no JSON) + cor do disco do número
   ballColors: z.record(z.string(), z.string().min(1).max(30)).optional(),
   ballDisc: z.string().min(1).max(30).optional(),
+  // conjunto com halo/rastro neon (Bolas Neon) — sem isto um override
+  // do Admin apagava o efeito ao salvar o item
+  ballGlow: z.boolean().optional(),
+  // Evento de Natal (Versão 2.72): selo "Natal" no card da loja,
+  // guirlanda na moldura e feltro natalino da Mesa Natalina
+  christmas: z.boolean().optional(),
+  feltPattern: z.enum(["natal"]).optional(),
   modelKey: z.enum(["saiyanicon", "gemframe"]).optional(),
 });
 
@@ -1698,6 +1726,224 @@ async function leagueView(ctx: Ctx, profile: ProfileRow): Promise<{
     bestDivision: Math.max(profile.leagueBestDivision ?? 0, settled.division),
     seasonEndsAt: leagueSeasonEndsAt(settled.seasonId),
     nextPoints: next ? next.points : null,
+  };
+}
+
+// ------------------------------------------------------- Evento de Natal --
+// Versão 2.72: evento de tempo limitado (12/12 a 26/12/2026, horário
+// de Brasília) com presente diário, 4 missões e itens temáticos na
+// loja. Tudo autoritativo no servidor e SEM migration nova:
+// - a configuração (ligar/desligar, datas, presente, missões) vive
+//   como JSON em game_settings ("christmasConfig"), editável no
+//   Admin, com o padrão embutido abaixo;
+// - o progresso das missões reaproveita mission_progress com
+//   periodKey "natal-2026";
+// - o resgate (presente do dia e cada missão) é travado por um
+//   marcador único em ad_claims (índice único profile+tier):
+//   insert-first — só o primeiro resgate paga, replay/concurrente
+//   bate no índice e é recusado. Nenhuma data vem do cliente: o dia
+//   do presente é calculado no servidor em America/Sao_Paulo
+//   (UTC-3 fixo, o Brasil não tem mais horário de verão).
+
+const christmasMissionSchema = z.object({
+  target: z.number().int().min(1).max(100000),
+  rewardCoins: z.number().int().min(0).max(1000000),
+  rewardGems: z.number().int().min(0).max(10000),
+  itemId: z.string().min(1).max(60).optional(),
+});
+const christmasConfigSchema = z.object({
+  enabled: z.boolean(),
+  // epoch-ms; endsAt é EXCLUSIVO (o primeiro instante fora do evento)
+  startsAt: z.number().int().min(0),
+  endsAt: z.number().int().min(0),
+  giftCoins: z.number().int().min(0).max(1000000),
+  giftGems: z.number().int().min(0).max(10000),
+  // dias do mês (Brasília) em que o presente também paga diamantes
+  giftGemDays: z.array(z.number().int().min(1).max(31)).max(31),
+  missions: z.array(christmasMissionSchema).length(4),
+});
+type ChristmasConfig = z.infer<typeof christmasConfigSchema>;
+
+/** Ids fixos das 4 missões (a ordem é a do config). */
+const CHRISTMAS_MISSION_IDS = [
+  "natal-jogar",
+  "natal-encaixapar",
+  "natal-online",
+  "natal-vencer",
+] as const;
+const CHRISTMAS_PERIOD = "natal-2026";
+
+const DEFAULT_CHRISTMAS_CONFIG: ChristmasConfig = {
+  enabled: true,
+  // 12/12/2026 00:00 em Brasília (UTC-3) até 26/12/2026 23:59
+  startsAt: Date.UTC(2026, 11, 12, 3, 0, 0),
+  endsAt: Date.UTC(2026, 11, 27, 3, 0, 0),
+  giftCoins: 400,
+  giftGems: 5,
+  giftGemDays: [24, 25, 26],
+  missions: [
+    { target: 5, rewardCoins: 600, rewardGems: 0 },
+    { target: 25, rewardCoins: 900, rewardGems: 0 },
+    { target: 3, rewardCoins: 0, rewardGems: 15 },
+    { target: 10, rewardCoins: 1000, rewardGems: 0, itemId: "skin-rena-noel" },
+  ],
+};
+
+async function getChristmasConfig(ctx: Ctx): Promise<ChristmasConfig> {
+  const raw = await getTextSetting(ctx, "christmasConfig");
+  if (!raw) return DEFAULT_CHRISTMAS_CONFIG;
+  try {
+    const parsed = christmasConfigSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // documento corrompido volta para o padrão em vez de quebrar o evento
+  }
+  return DEFAULT_CHRISTMAS_CONFIG;
+}
+
+export function christmasActiveAt(config: ChristmasConfig, nowMs: number): boolean {
+  return config.enabled && nowMs >= config.startsAt && nowMs < config.endsAt;
+}
+
+/** Data de hoje em Brasília (YYYY-MM-DD) e o dia do mês — o presente
+ * diário vira à meia-noite de Brasília, não em UTC. */
+export function christmasLocalDay(nowMs: number): { key: string; dayOfMonth: number } {
+  const key = new Date(nowMs - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { key, dayOfMonth: Number(key.slice(8, 10)) };
+}
+
+function christmasGiftReward(config: ChristmasConfig, nowMs: number): { coins: number; gems: number } {
+  const { dayOfMonth } = christmasLocalDay(nowMs);
+  return {
+    coins: config.giftCoins,
+    gems: config.giftGemDays.includes(dayOfMonth) ? config.giftGems : 0,
+  };
+}
+
+/** Marcador único de resgate (ad_claims): true só para o primeiro. */
+async function christmasClaimMarker(ctx: Ctx, profileId: number, tier: string): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  try {
+    await db.insert(schema.adClaims).values({ profileId, tier });
+    return true;
+  } catch {
+    return false; // índice único: já resgatado
+  }
+}
+
+async function christmasClaimed(ctx: Ctx, profileId: number, tier: string): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: schema.adClaims.id })
+    .from(schema.adClaims)
+    .where(and(eq(schema.adClaims.profileId, profileId), eq(schema.adClaims.tier, tier)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** Progresso de uma missão de Natal (mission_progress, período fixo). */
+async function bumpChristmasMission(
+  ctx: Ctx,
+  profileId: number,
+  missionId: string,
+  by: number,
+  target: number,
+) {
+  if (by <= 0) return;
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.missionProgress)
+    .where(
+      and(
+        eq(schema.missionProgress.profileId, profileId),
+        eq(schema.missionProgress.missionId, missionId),
+        eq(schema.missionProgress.periodKey, CHRISTMAS_PERIOD),
+      ),
+    )
+    .limit(1);
+  const existing = rows[0];
+  if (existing) {
+    await db
+      .update(schema.missionProgress)
+      .set({ progress: Math.min(target, existing.progress + by) })
+      .where(eq(schema.missionProgress.id, existing.id));
+  } else {
+    await db.insert(schema.missionProgress).values({
+      profileId,
+      missionId,
+      periodKey: CHRISTMAS_PERIOD,
+      progress: Math.min(target, by),
+      claimed: 0,
+    });
+  }
+}
+
+/** Alimenta as missões de Natal com uma partida aceita (só com o
+ * evento ativo; partida fora da janela não conta). */
+async function applyChristmasMatch(
+  ctx: Ctx,
+  profileId: number,
+  input: { won: boolean; ballsPotted: number; origin: string },
+) {
+  const config = await getChristmasConfig(ctx);
+  if (!christmasActiveAt(config, Date.now())) return;
+  const [jogar, encaixapar, online, vencer] = config.missions;
+  await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[0], 1, jogar!.target);
+  await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[1], input.ballsPotted, encaixapar!.target);
+  if (input.won && input.origin === "online") {
+    await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[2], 1, online!.target);
+  }
+  if (input.won) {
+    await bumpChristmasMission(ctx, profileId, CHRISTMAS_MISSION_IDS[3], 1, vencer!.target);
+  }
+}
+
+/** Visão do evento para o getState (banner da home + tela do evento). */
+async function christmasView(ctx: Ctx, profileId: number) {
+  const config = await getChristmasConfig(ctx);
+  const now = Date.now();
+  const active = christmasActiveAt(config, now);
+  const { key: todayLocal } = christmasLocalDay(now);
+  const gift = christmasGiftReward(config, now);
+  const giftClaimed = active
+    ? await christmasClaimed(ctx, profileId, `natal-presente:${todayLocal}`)
+    : false;
+  const db = ctx.db<typeof schema>();
+  const missions = [];
+  for (let i = 0; i < CHRISTMAS_MISSION_IDS.length; i++) {
+    const missionId = CHRISTMAS_MISSION_IDS[i]!;
+    const def = config.missions[i]!;
+    const rows = await db
+      .select()
+      .from(schema.missionProgress)
+      .where(
+        and(
+          eq(schema.missionProgress.profileId, profileId),
+          eq(schema.missionProgress.missionId, missionId),
+          eq(schema.missionProgress.periodKey, CHRISTMAS_PERIOD),
+        ),
+      )
+      .limit(1);
+    missions.push({
+      missionId,
+      progress: rows[0]?.progress ?? 0,
+      target: def.target,
+      rewardCoins: def.rewardCoins,
+      rewardGems: def.rewardGems,
+      itemId: def.itemId ?? null,
+      claimed: await christmasClaimed(ctx, profileId, `natal-missao:${missionId}`),
+    });
+  }
+  return {
+    active,
+    startsAt: config.startsAt,
+    endsAt: config.endsAt,
+    serverNow: now,
+    giftCoins: gift.coins,
+    giftGems: gift.gems,
+    giftClaimed,
+    missions,
   };
 }
 
@@ -2929,6 +3175,28 @@ const stateResponse = z.object({
     seasonEndsAt: z.number(),
     nextPoints: z.number().nullable(),
   }),
+  /** Evento de Natal GG (Versão 2.72): janela do evento, presente
+   * de hoje e as 4 missões com progresso/recompensa/resgate. */
+  christmas: z.object({
+    active: z.boolean(),
+    startsAt: z.number(),
+    endsAt: z.number(),
+    serverNow: z.number(),
+    giftCoins: z.number(),
+    giftGems: z.number(),
+    giftClaimed: z.boolean(),
+    missions: z.array(
+      z.object({
+        missionId: z.string(),
+        progress: z.number(),
+        target: z.number(),
+        rewardCoins: z.number(),
+        rewardGems: z.number(),
+        itemId: z.string().nullable(),
+        claimed: z.boolean(),
+      }),
+    ),
+  }),
 });
 
 async function buildState(ctx: Ctx, profileId: number) {
@@ -3037,6 +3305,8 @@ async function buildState(ctx: Ctx, profileId: number) {
     // e pontos para a próxima divisão (a leitura liquida a temporada
     // anterior e paga o prêmio, se ela já virou).
     league: await leagueView(ctx, profile),
+    // Versão 2.72: Evento de Natal (banner + presente + missões).
+    christmas: await christmasView(ctx, profileId),
     matchHistory: hist.map((r) => ({
       id: r.id,
       mode: r.mode,
@@ -3460,6 +3730,9 @@ async function applyMatchResult(
   await bumpMission(ctx, profile.id, "daily-play-1", 1);
   await bumpMission(ctx, profile.id, "daily-pot-5", input.ballsPotted);
   await bumpMission(ctx, profile.id, "weekly-pot-40", input.ballsPotted);
+  // Evento de Natal (Versão 2.72): a mesma partida aceita alimenta
+  // as missões do evento — só dentro da janela do evento.
+  await applyChristmasMatch(ctx, profile.id, input);
   if (input.won) {
     await bumpMission(ctx, profile.id, "daily-win-1", 1);
     await bumpMission(ctx, profile.id, "daily-win-3", 1);
@@ -5401,6 +5674,15 @@ export const Actions = {
       if (item.locked) {
         throw new Error("Esta foto não está à venda — é uma foto de perfil do jogo. Escolha-a de graça no perfil ou na loja, na parte de Fotos.");
       }
+      // Evento de Natal (Versão 2.72): os itens temáticos só são
+      // compráveis dentro da janela do evento — depois ele fecha e
+      // quem comprou continua equipando normalmente.
+      if (CHRISTMAS_ITEM_IDS.has(args.itemId)) {
+        const config = await getChristmasConfig(ctx);
+        if (!christmasActiveAt(config, Date.now())) {
+          throw new Error("Este item é do Evento de Natal e só está à venda durante o evento.");
+        }
+      }
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       const owned = await db
@@ -5843,6 +6125,129 @@ export const Actions = {
       });
       ctx.invalidateQueries();
       return { coins: newCoins, gems: profile.gems, reward: def.reward, rewardCurrency };
+    },
+  }),
+
+  // ------------------------------------------------- Evento de Natal ----
+  // Versão 2.72: presente diário e missões do evento. O resgate é
+  // insert-first num marcador único (ad_claims) — só o primeiro paga;
+  // fora da janela do evento nada paga (nem presente, nem missão).
+
+  claimChristmasGift: defineAction({
+    description:
+      "Evento de Natal GG: resgata o presente de hoje (moedas e, nos dias 24/25/26, diamantes). Um por dia em horário de Brasília, só durante o evento; o servidor decide o dia e o valor.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number(), rewardCoins: z.number(), rewardGems: z.number() }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getChristmasConfig(ctx);
+      const now = Date.now();
+      if (!christmasActiveAt(config, now)) {
+        throw new Error("O Evento de Natal não está ativo agora.");
+      }
+      const { key: todayLocal } = christmasLocalDay(now);
+      const reward = christmasGiftReward(config, now);
+      if (!(await christmasClaimMarker(ctx, profile.id, `natal-presente:${todayLocal}`))) {
+        throw new Error("Você já resgatou o presente de Natal de hoje. Volte amanhã!");
+      }
+      const coins = (await creditCoins(ctx, profile.id, reward.coins)) ?? profile.coins + reward.coins;
+      if (reward.coins > 0) {
+        await addLedger(ctx, profile.id, reward.coins, "Presente de Natal do dia", coins, {
+          currency: "coins",
+          idempotencyKey: `natal-presente:${profile.id}:${todayLocal}`,
+        });
+      }
+      let gems = profile.gems;
+      if (reward.gems > 0) {
+        gems = (await creditGems(ctx, profile.id, reward.gems)) ?? profile.gems + reward.gems;
+        await addLedger(ctx, profile.id, reward.gems, "Presente de Natal do dia", gems, {
+          currency: "gems",
+          idempotencyKey: `natal-presente-gemas:${profile.id}:${todayLocal}`,
+        });
+      }
+      ctx.invalidateQueries();
+      return { coins, gems, rewardCoins: reward.coins, rewardGems: reward.gems };
+    },
+  }),
+
+  claimChristmasMission: defineAction({
+    description:
+      "Evento de Natal GG: resgata a recompensa de uma missão do evento concluída (moedas, diamantes e/ou o item exclusivo). Uma vez por missão, só durante o evento.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      missionId: z.string().min(1).max(60),
+    }),
+    response: z.object({
+      coins: z.number(),
+      gems: z.number(),
+      rewardCoins: z.number(),
+      rewardGems: z.number(),
+      itemId: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getChristmasConfig(ctx);
+      if (!christmasActiveAt(config, Date.now())) {
+        throw new Error("O Evento de Natal não está ativo agora.");
+      }
+      const idx = (CHRISTMAS_MISSION_IDS as readonly string[]).indexOf(args.missionId);
+      if (idx < 0) throw new Error("Missão de Natal desconhecida.");
+      const def = config.missions[idx]!;
+      const rows = await db
+        .select()
+        .from(schema.missionProgress)
+        .where(
+          and(
+            eq(schema.missionProgress.profileId, profile.id),
+            eq(schema.missionProgress.missionId, args.missionId),
+            eq(schema.missionProgress.periodKey, CHRISTMAS_PERIOD),
+          ),
+        )
+        .limit(1);
+      if (!rows[0] || rows[0].progress < def.target) {
+        throw new Error("Missão de Natal ainda não concluída.");
+      }
+      if (!(await christmasClaimMarker(ctx, profile.id, `natal-missao:${args.missionId}`))) {
+        throw new Error("Recompensa de Natal já coletada.");
+      }
+      let coins = profile.coins;
+      let gems = profile.gems;
+      if (def.rewardCoins > 0) {
+        coins = (await creditCoins(ctx, profile.id, def.rewardCoins)) ?? profile.coins + def.rewardCoins;
+        await addLedger(ctx, profile.id, def.rewardCoins, `Missão de Natal: ${args.missionId}`, coins, {
+          currency: "coins",
+          idempotencyKey: `natal-missao:${profile.id}:${args.missionId}`,
+        });
+      }
+      if (def.rewardGems > 0) {
+        gems = (await creditGems(ctx, profile.id, def.rewardGems)) ?? profile.gems + def.rewardGems;
+        await addLedger(ctx, profile.id, def.rewardGems, `Missão de Natal: ${args.missionId}`, gems, {
+          currency: "gems",
+          idempotencyKey: `natal-missao-gemas:${profile.id}:${args.missionId}`,
+        });
+      }
+      if (def.itemId) {
+        try {
+          await db.insert(schema.inventory).values({ profileId: profile.id, itemId: def.itemId });
+        } catch {
+          // já possuía o item (ex.: concedido pelo Admin) — segue o jogo
+        }
+      }
+      ctx.invalidateQueries();
+      return {
+        coins,
+        gems,
+        rewardCoins: def.rewardCoins,
+        rewardGems: def.rewardGems,
+        itemId: def.itemId ?? null,
+      };
     },
   }),
 
@@ -7409,6 +7814,35 @@ export const Actions = {
       await setTextSetting(ctx, "leagueConfig", JSON.stringify(args.config));
       ctx.invalidateQueries();
       return { config: await getLeagueConfig(ctx) };
+    },
+  }),
+
+  adminUpdateChristmasConfig: defineAction({
+    description:
+      "Admin: saves the GG Christmas Event configuration — on/off, start/end instants, the daily gift (coins, gems and which days pay gems) and the 4 missions' targets and rewards. Applies immediately.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(), config: christmasConfigSchema }),
+    response: z.object({ config: christmasConfigSchema }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      if (args.config.endsAt <= args.config.startsAt) {
+        throw new Error("O fim do Evento de Natal precisa ser depois do início.");
+      }
+      for (const m of args.config.missions) {
+        if (m.itemId && !ITEM_PRICES[m.itemId]) {
+          throw new Error(`Item desconhecido nas missões de Natal: ${m.itemId}.`);
+        }
+      }
+      await setTextSetting(ctx, "christmasConfig", JSON.stringify(args.config));
+      await logAdminAction(
+        ctx,
+        args.callerProfileId,
+        "adminUpdateChristmasConfig",
+        null,
+        `Evento de Natal ${args.config.enabled ? "ligado" : "desligado"}: ${new Date(args.config.startsAt).toISOString()} até ${new Date(args.config.endsAt).toISOString()}`,
+      );
+      ctx.invalidateQueries();
+      return { config: await getChristmasConfig(ctx) };
     },
   }),
 
@@ -9230,6 +9664,8 @@ export const Actions = {
       // Liga GG (Versão 2.66): as 8 divisões com pontos, bônus % e
       // prêmio de fim de temporada — o dono edita tudo no Admin.
       leagueConfig: leagueConfigSchema,
+      // Evento de Natal GG (Versão 2.72): janela, presente e missões.
+      christmasConfig: christmasConfigSchema,
       // A4: avisa no Admin quando o ADMIN_EMAIL não está configurado
       // no ambiente (o dono vira o primeiro perfil criado — o Tiago
       // precisa setar a variável no Render).
@@ -9249,6 +9685,7 @@ export const Actions = {
         infinitePayRedirectUrl: ip.redirectUrl,
         passConfig: await getPassConfig(ctx),
         leagueConfig: await getLeagueConfig(ctx),
+        christmasConfig: await getChristmasConfig(ctx),
         ownerEmailConfigured: ADMIN_EMAIL.length > 0,
       };
     },

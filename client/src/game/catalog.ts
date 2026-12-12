@@ -117,7 +117,10 @@ export type CueShape =
   | "bloodmoon"
   | "arcane"
   | "ocean"
-  | "diamond";
+  | "diamond"
+  // Evento de Natal (Versão 2.72): chifres de rena + nariz vermelho
+  // na ponta do cabo da skin exclusiva das missões
+  | "reindeer";
 
 /** Procedural surface design painted onto the 3D cue's shaft and butt
  * (see cueArt.ts) so the in-match cue carries the SAME artwork as its
@@ -166,7 +169,9 @@ export type CueDesign =
   // Taco Prisma: cristal prismático que refrata a luz em ciano e violeta
   // (o Taco de Cristal fica com o "crystal" azul-elétrico — os dois
   // usavam o mesmo design e as mesmas cores, e eram idênticos na loja)
-  | "prism-art";
+  | "prism-art"
+  // Evento de Natal (Versão 2.72): vermelho/verde/ouro com flocos de neve
+  | "christmas-art";
 
 /** The 12 elemental skins share the generic glow-effect pipeline in the
  * engine (trail, strike burst, contact sparks and pocket explosion all in
@@ -250,6 +255,11 @@ export interface ShopItem {
   // conjunto neon (ex.: Bolas Neon): as bolas brilham com a própria cor
   // no preview da loja — sem isso o Neon parecia idêntico ao Clássico
   ballGlow?: boolean;
+  // Evento de Natal (Versão 2.72): selo "Natal" no card da loja e
+  // guirlanda desenhada na moldura; feltPattern pinta o feltro
+  // natalino (guirlanda + neve) da Mesa Natalina no engine/preview
+  christmas?: boolean;
+  feltPattern?: "natal";
   // Passe Dragon display models: the owner's medal / gem-frame GLBs,
   // shown as a real 3D still in the item preview (see models.ts)
   modelKey?: "saiyanicon" | "gemframe";
@@ -466,6 +476,20 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "avatar-dragon-sphere", name: "Esfera do Dragão — 7 Estrelas", category: "avatares", rarity: "epico", price: 0, passOnly: true, blurb: "A esfera do dragão de 7 estrelas como foto de perfil.", avatarKey: "dragon-sphere" },
   { id: "frame-dragon", name: "Moldura Dragon de Gemas", category: "molduras", rarity: "lendario", price: 0, passOnly: true, blurb: "Moldura de gemas azuis e ouro em volta do avatar.", frameCss: "#f5c542", modelKey: "gemframe" },
   { id: "medal-dragon", name: "Medalha Super Saiyajin", category: "molduras", rarity: "epico", price: 0, passOnly: true, blurb: "Medalha com o rosto Super Saiyajin e anel azul elétrico.", frameCss: "#38bdf8", modelKey: "saiyanicon" },
+  // ------------------------------------------------ Evento de Natal GG --
+  // Versão 2.72: itens temáticos compráveis só durante o evento
+  // (12/12 a 26/12/2026); a skin da rena é a recompensa exclusiva
+  // das missões de Natal e nunca está à venda.
+  { id: "cue-noel", name: "Taco Noel", category: "tacos", rarity: "epico", price: 6500, christmas: true, blurb: "Vermelho Noel e verde pinheiro com flocos de neve e detalhes em ouro.", cueColors: { shaft: "#dc2626", wrap: "#166534", tip: "#f5c542" }, cueGlow: "#f5c542", cueDesign: "christmas-art",
+    stats: { precisao: 90, forca: 84, efeito: 88, controle: 90 },
+    ability: { kind: "mira-neon", name: "Nevasca da Mira", desc: "Mostra a trajetória completa da tacada por 8 segundos, sob a neve.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#7dd3fc" } },
+  { id: "table-natal", name: "Mesa Natalina", category: "mesas", rarity: "epico", price: 5500, christmas: true, blurb: "Feltro verde pinheiro com guirlanda, luzinhas e neve em volta do logo GG.", felt: "#0b5d34", rail: "#7f1d1d", feltPattern: "natal" },
+  { id: "balls-natal", name: "Bolas Natal", category: "bolas", rarity: "epico", price: 3200, christmas: true, blurb: "Vermelho, verde, dourado e azul-gelo: lisas cheias e listradas brancas com faixa.", ballColors: { 1: "#f6c90e", 2: "#15803d", 3: "#dc2626", 4: "#0ea5e9", 5: "#f97316", 6: "#166534", 7: "#991b1b", 8: "#111114", 9: "#f6c90e", 10: "#15803d", 11: "#dc2626", 12: "#0ea5e9", 13: "#f97316", 14: "#166534", 15: "#991b1b" } },
+  { id: "frame-natal", name: "Moldura Natalina", category: "molduras", rarity: "epico", price: 1800, christmas: true, blurb: "Guirlanda verde com bolinhas vermelhas e douradas em volta do avatar.", frameCss: "#16a34a" },
+  { id: "fx-neve", name: "Rastro de Neve", category: "efeitos", rarity: "raro", price: 1400, christmas: true, blurb: "A bola branca deixa um rastro de neve brilhante.", fxColor: "#bae6fd" },
+  { id: "skin-rena-noel", name: "Rena do Noel", category: "peles", rarity: "epico", price: 0, rewardOnly: true, rank: "A", christmas: true, blurb: "Chifres de rena, nariz vermelho brilhante e sino dourado na ponta do cabo.", cueColors: { shaft: "#b45309", wrap: "#b91c1c", tip: "#dc2626" }, cueGlow: "#f87171", cueShape: "reindeer", cueDesign: "christmas-art",
+    stats: { precisao: 88, forca: 86, efeito: 92, controle: 89 },
+    ability: { kind: "efeito-perfeito", name: "Voo da Rena", desc: "Spin máximo na próxima tacada, sem desvio lateral — voo direto ao alvo.", uses: 2, cooldownSec: 15, color: "#f87171" } },
 ];
 
 // ------------------------------------------------------------- recarga -----

@@ -390,6 +390,48 @@ const EN: Record<string, string> = {
   // Liga GG (Versão 2.66)
   "Liga": "League",
   "Liga GG": "GG League",
+  // Evento de Natal GG (Versão 2.72)
+  "Evento de Natal GG": "GG Christmas Event",
+  "Abrir o Evento de Natal GG": "Open the GG Christmas Event",
+  "Presente todo dia + missões e itens exclusivos": "A gift every day + missions and exclusive items",
+  "Acaba em {t}": "Ends in {t}",
+  "Presente de hoje disponível": "Today's gift is ready",
+  "{d}d {h}h": "{d}d {h}h",
+  "{h}h {m}min": "{h}h {m}min",
+  "{m}min": "{m}min",
+  "Acaba em {t} — presente todo dia, missões e itens exclusivos": "Ends in {t} — a gift every day, missions and exclusive items",
+  "O evento acabou. Obrigado por jogar — até o próximo Natal!": "The event is over. Thanks for playing — see you next Christmas!",
+  "Presente de Natal de hoje": "Today's Christmas gift",
+  "Presente de hoje já resgatado — volte amanhã!": "Today's gift already claimed — come back tomorrow!",
+  "Resgatar presente": "Claim gift",
+  "Resgatando…": "Claiming…",
+  "Presente de Natal: +{c} moedas!": "Christmas gift: +{c} coins!",
+  "Presente de Natal: +{c} moedas e +{g} diamantes!": "Christmas gift: +{c} coins and +{g} diamonds!",
+  "Missões de Natal": "Christmas missions",
+  "Aquecendo a mesa": "Warming up the table",
+  "Jogue partidas durante o evento": "Play matches during the event",
+  "Chuva de bolas": "Rain of balls",
+  "Encaçape bolas durante o evento": "Pocket balls during the event",
+  "Espírito competitivo": "Competitive spirit",
+  "Vença partidas online durante o evento": "Win online matches during the event",
+  "Campeão do Natal": "Christmas champion",
+  "Vença partidas durante o evento": "Win matches during the event",
+  "Missão de Natal concluída: {prize}!": "Christmas mission complete: {prize}!",
+  "Itens de Natal na loja": "Christmas items in the shop",
+  "Ver {name} na loja": "See {name} in the shop",
+  "Natal": "Christmas",
+  "Prêmio das missões": "Mission prize",
+  "Os itens de Natal ficam à venda só durante o evento. Quem comprar ou ganhar continua usando depois.":
+    "Christmas items are only on sale during the event. If you buy or win one, you keep using it afterwards.",
+  " — recompensa das missões de Natal": " — Christmas missions reward",
+  "Recompensa das missões de Natal": "Christmas missions reward",
+  "Ganhe nas missões de Natal": "Win it in the Christmas missions",
+  // erros do servidor (chegam em PT, traduzidos aqui)
+  "O Evento de Natal não está ativo agora.": "The Christmas Event is not active right now.",
+  "Você já resgatou o presente de Natal de hoje. Volte amanhã!": "You already claimed today's Christmas gift. Come back tomorrow!",
+  "Missão de Natal ainda não concluída.": "Christmas mission not completed yet.",
+  "Recompensa de Natal já coletada.": "Christmas reward already collected.",
+  "Este item é do Evento de Natal e só está à venda durante o evento.": "This item is from the Christmas Event and is only on sale during the event.",
   "Ver Liga": "View League",
   "A liga acaba em:": "League ends in:",
   "SUA POSIÇÃO": "YOUR POSITION",
@@ -909,6 +951,13 @@ export function tr(pt: string, vars?: Record<string, string | number>): string {
 // jogador traduz, por id do item. Item sem entrada aqui (ex.: criado
 // pelo Admin) mostra o nome/descrição original em português.
 const ITEM_NAME_EN: Record<string, string> = {
+  // Evento de Natal GG (Versão 2.72)
+  "cue-noel": "Santa Cue",
+  "table-natal": "Christmas Table",
+  "balls-natal": "Christmas Balls",
+  "frame-natal": "Christmas Frame",
+  "fx-neve": "Snow Trail",
+  "skin-rena-noel": "Santa's Reindeer",
   "cue-classic": "Classic Wooden Cue",
   "cue-pro-black": "Professional Black Cue",
   "cue-neon": "Purple Neon Cue",
@@ -989,6 +1038,13 @@ const ITEM_NAME_EN: Record<string, string> = {
 };
 
 const ITEM_BLURB_EN: Record<string, string> = {
+  // Evento de Natal GG (Versão 2.72)
+  "cue-noel": "Santa red and pine green with snowflakes and gold details.",
+  "table-natal": "Pine-green felt with a garland, little lights and snow around the GG logo.",
+  "balls-natal": "Red, green, gold and ice blue: full solids and white stripes with a band.",
+  "frame-natal": "Green garland with red and gold baubles around the avatar.",
+  "fx-neve": "The cue ball leaves a sparkling snow trail.",
+  "skin-rena-noel": "Reindeer antlers, a glowing red nose and a gold bell at the end of the butt.",
   "cue-classic": "The everyday cue: light wood, firm grip.",
   "cue-pro-black": "Matte black finish with steel details.",
   "cue-neon": "Metallic black body with live purple neon circuits and a bright hexagonal grip.",
@@ -1069,6 +1125,8 @@ const ITEM_BLURB_EN: Record<string, string> = {
 };
 
 const ABILITY_NAME_EN: Record<string, string> = {
+  "Nevasca da Mira": "Blizzard Aim",
+  "Voo da Rena": "Reindeer Flight",
   "Mira Firme": "Steady Aim",
   "Foco de Prata": "Silver Focus",
   "Guarda Firme": "Steady Guard",
@@ -1106,6 +1164,8 @@ const ABILITY_NAME_EN: Record<string, string> = {
 };
 
 const ABILITY_DESC_EN: Record<string, string> = {
+  "Mostra a trajetória completa da tacada por 8 segundos, sob a neve.": "Shows the full shot trajectory for 8 seconds, under the snow.",
+  "Spin máximo na próxima tacada, sem desvio lateral — voo direto ao alvo.": "Maximum spin on the next shot, with no sideways drift — straight flight to the target.",
   "Próxima tacada com a linha de mira estendida além da primeira bola.": "Next shot with the aim line extended beyond the first ball.",
   "Próxima tacada com a linha de mira estendida além da primeira bola, fluindo como a maré.": "Next shot with the aim line extended beyond the first ball, flowing like the tide.",
   "As runas se alinham e a mira fica firme e estável na próxima tacada.": "The runes align and the aim stays firm and steady on the next shot.",

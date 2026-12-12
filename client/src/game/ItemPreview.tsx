@@ -191,6 +191,69 @@ function buildPreviewShape(shape: CueShape, glow?: string): THREE.Group {
       shardAt(-0.02, -0.035, 0.16, 0.25, -0.4);
       break;
     }
+    case "reindeer": {
+      // Rena do Noel (Versão 2.72): cabeça de rena na ponta do cabo —
+      // chifres ramificados, orelhas, focinho claro, nariz vermelho
+      // brilhando e sino dourado (mesmas peças da partida).
+      const antler = std("#8a5a33", { emissive: new THREE.Color("#000000"), roughness: 0.55 });
+      const fur = std("#9a6a3d", { emissive: new THREE.Color("#000000"), roughness: 0.6 });
+      const muzzleMat = std("#d9b98a", { emissive: new THREE.Color("#000000"), roughness: 0.6 });
+      const noseMat = std("#dc2626", { emissive: new THREE.Color("#dc2626"), emissiveIntensity: 1.15, roughness: 0.18 });
+      const bellMat = std("#f5c542", { emissive: new THREE.Color("#f5c542"), emissiveIntensity: 0.35, metalness: 0.9, roughness: 0.2 });
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 14), fur);
+      head.scale.set(0.92, 0.92, 1.25);
+      head.position.z = -1.79;
+      g.add(head);
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), muzzleMat);
+      muzzle.scale.set(0.9, 0.82, 1.15);
+      muzzle.position.set(0, -0.012, -1.855);
+      g.add(muzzle);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), noseMat);
+      nose.position.set(0, -0.004, -1.895);
+      g.add(nose);
+      const eyeMat = std("#14100c", { emissive: new THREE.Color("#000000"), roughness: 0.25 });
+      for (const sx of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), eyeMat);
+        eye.position.set(sx * 0.032, 0.02, -1.825);
+        g.add(eye);
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 9), fur);
+        ear.scale.set(1.25, 0.45, 0.7);
+        ear.position.set(sx * 0.062, 0.018, -1.755);
+        ear.rotation.z = sx * -0.5;
+        g.add(ear);
+        const antlerGrp = new THREE.Group();
+        antlerGrp.position.set(sx * 0.03, 0.042, -1.765);
+        const main = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.009, 0.17, 8), antler);
+        main.position.y = 0.085;
+        antlerGrp.add(main);
+        const tine = (y: number, len: number, tilt: number, dir: number) => {
+          const t = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.006, len, 7), antler);
+          t.position.set(dir * Math.sin(tilt) * len * 0.5, y + Math.cos(tilt) * len * 0.5, 0);
+          t.rotation.z = -dir * tilt;
+          antlerGrp.add(t);
+        };
+        tine(0.045, 0.07, 0.8, sx);
+        tine(0.1, 0.075, 0.65, sx);
+        tine(0.145, 0.06, 0.45, -sx);
+        antlerGrp.rotation.z = sx * -0.42;
+        antlerGrp.rotation.x = 0.28;
+        g.add(antlerGrp);
+      }
+      const bell = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 11), bellMat);
+      bell.scale.set(1, 0.92, 1);
+      bell.position.set(0, -0.062, -1.815);
+      g.add(bell);
+      // a cabeça é o destaque da skin: na prévia ela cresce e sobe um
+      // pouco para caber inteira no quadro (no tamanho da partida ela
+      // ficava cortada embaixo do card)
+      for (const child of g.children) {
+        child.position.x *= 1.5;
+        child.position.y *= 1.5;
+        child.position.z = -1.6 + (child.position.z + 1.79) * 1.5;
+        child.scale.multiplyScalar(1.5);
+      }
+      break;
+    }
     case "prism": {
       // o cristal facetado da ponta usa o brilho do próprio item: ciano
       // no Taco de Cristal, violeta no Taco Prisma — a cor era fixa em
@@ -634,7 +697,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     } else if (item.category === "mesas" && item.felt) {
       // same materials as the real table: woven felt with the GG watermark
       // and grained, lacquered wood rails
-      const feltMat = new THREE.MeshStandardMaterial({ map: makeFeltTexture(item.felt), roughness: 0.95 });
+      const feltMat = new THREE.MeshStandardMaterial({ map: makeFeltTexture(item.felt, item.feltPattern), roughness: 0.95 });
       const railMat = new THREE.MeshPhysicalMaterial({
         map: makeWoodTexture(item.rail ?? "#7a4a21"),
         roughness: 0.35,
