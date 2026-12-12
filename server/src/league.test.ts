@@ -1,6 +1,6 @@
 // GG Bilhar — testes da Liga GG (v2.66).
 //
-// Cobrem a escada de divisões por temporada de 7 dias:
+// Cobrem a escada de divisões por temporada de 30 dias (v2.67: era 7 dias):
 //  1. vitória online soma +10 pontos de liga (e a derrota tira 3,
 //     com mínimo 0) — via partida ao vivo de verdade, 9 Ball com
 //     saída de ouro (bola 9 na saída);
@@ -23,7 +23,7 @@ import { createClient } from "@libsql/client";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { eq } from "drizzle-orm";
-import { Actions, leagueSeasonIdOf } from "./actions";
+import { Actions, leagueSeasonEndsAt, leagueSeasonIdOf } from "./actions";
 import * as schema from "./schema";
 import { buildRack } from "./live";
 import type { Ctx } from "@hatch/space-sdk";
@@ -343,5 +343,69 @@ describe("Liga GG — dupla submissão não soma 2x (v2.66)", () => {
     const err = await callErr("submitLiveShot", shotArgs);
     expect(err.message).toMatch(/encerrada|finalizada|terminou|versão|version/i);
     expect((await getProfile(a)).leaguePoints).toBe(10);
+  });
+});
+
+describe("Liga GG — temporada de 30 dias (v2.67)", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  test("a temporada dura 30 dias e a atual termina em 2027-01-06 00:00 UTC", async () => {
+    // A temporada atual (-1) começou em 2026-12-07 com 7 dias e foi
+    // estendida para 30 dias: mesmo início, mesmo id, fim estendido.
+    expect(leagueSeasonIdOf(Date.UTC(2026, 11, 7))).toBe(-1);
+    expect(leagueSeasonIdOf(Date.UTC(2026, 11, 7, 0, 0, 0) - 1)).toBe(-2);
+    expect(leagueSeasonIdOf(Date.UTC(2027, 0, 5, 23, 59, 59))).toBe(-1);
+    expect(leagueSeasonIdOf(Date.UTC(2027, 0, 6))).toBe(0);
+    expect(leagueSeasonEndsAt(-1)).toBe(Date.UTC(2027, 0, 6));
+    expect(leagueSeasonEndsAt(0)).toBe(Date.UTC(2027, 1, 5));
+    // cada temporada dura exatamente 30 dias
+    for (const s of [-1, 0, 1, 2]) {
+      expect(leagueSeasonEndsAt(s) - leagueSeasonEndsAt(s - 1)).toBe(30 * DAY_MS);
+    }
+    // a temporada atual (a de agora) termina 30 dias depois de começar
+    const current = leagueSeasonIdOf(Date.now());
+    expect(leagueSeasonEndsAt(current) - leagueSeasonEndsAt(current - 1)).toBe(30 * DAY_MS);
+  });
+
+  test("a mudança não zera os pontos nem troca o id da temporada atual", async () => {
+    const id = await makeProfile();
+    const token = await login(id);
+    const current = leagueSeasonIdOf(Date.now());
+    // 25 pontos na temporada atual = Amador I
+    await setLeague(id, 25, current, 1);
+    const view = await getLeague(id, token);
+    expect(view.seasonPrize).toBeNull();
+    expect(view.points).toBe(25);
+    expect(view.division).toBe(1);
+    expect(view.seasonId).toBe(current);
+    expect(view.seasonEndsAt).toBe(leagueSeasonEndsAt(current));
+    const after = await getProfile(id);
+    expect(after.leaguePoints).toBe(25);
+    expect(after.leagueSeasonId).toBe(current);
+    expect(after.leagueBestDivision).toBe(1);
+    // o getState mostra a mesma visão
+    const state = (await call("getState", { profileId: id, callerProfileId: id, sessionToken: token })) as {
+      league: { points: number; division: number; seasonEndsAt: number };
+    };
+    expect(state.league.points).toBe(25);
+    expect(state.league.seasonEndsAt).toBe(leagueSeasonEndsAt(current));
+  });
+
+  test("a próxima temporada começa 30 dias depois do fim da atual", async () => {
+    const id = await makeProfile({ coins: 1000, gems: 0 });
+    const token = await login(id);
+    const current = leagueSeasonIdOf(Date.now());
+    // 55 pontos na temporada passada = Amador II (prêmio 600 + 5)
+    await setLeague(id, 55, current - 1, 1);
+    const view = await getLeague(id, token);
+    expect(view.seasonPrize).toEqual({ coins: 600, gems: 5, division: 2 });
+    expect(view.points).toBe(0);
+    expect(view.seasonId).toBe(current);
+    // a nova temporada termina 30 dias depois do fim da anterior
+    expect(view.seasonEndsAt - leagueSeasonEndsAt(current - 1)).toBe(30 * DAY_MS);
+    expect(view.seasonEndsAt).toBe(leagueSeasonEndsAt(current));
+    const after = await getProfile(id);
+    expect(after.coins).toBe(1600);
+    expect(after.gems).toBe(5);
   });
 });

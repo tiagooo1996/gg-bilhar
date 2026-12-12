@@ -3560,7 +3560,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.66</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.67</p>
           </div>
         </Modal>
       )}
@@ -7774,7 +7774,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
 }
 
 // ------------------------------------------------------------ Liga GG --
-// Versão 2.66: escada de divisões por temporada de 7 dias — uma lista
+// Versão 2.66: escada de divisões por temporada de 30 dias (v2.67: era 7 dias) — uma lista
 // vertical só, sem poluição visual: emblema, nome, pontos necessários,
 // bônus % e prêmio de fim de temporada. A divisão atual fica em
 // destaque (borda dourada + "SUA POSIÇÃO") e o topo mostra a contagem

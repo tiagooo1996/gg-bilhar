@@ -1167,7 +1167,7 @@ function LeagueEditor({ toast, callerId }: { toast: (m: string) => void; callerI
     <div className="gg-panel p-4">
       <p className="font-black">Editar a Liga GG — divisões, bônus e prêmios</p>
       <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-        Temporada de 7 dias: vitória online vale +10 pontos, derrota tira 3 (mínimo 0). O bônus % é pago
+        Temporada de 30 dias: vitória online vale +10 pontos, derrota tira 3 (mínimo 0). O bônus % é pago
         em moedas a mais na vitória online, e o prêmio é pago no fim da temporada conforme a divisão
         alcançada. A primeira divisão sempre começa em 0 pontos e os pontos precisam subir de divisão
         em divisão.

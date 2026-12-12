@@ -94,10 +94,11 @@ export const profiles = pgTable("profiles", {
   // dias seguidos o jogador coletou a recompensa diária. A data da
   // última coleta é last_daily; faltar um dia zera no próximo claim.
   loginStreak: integer("login_streak").notNull().default(0),
-  // Liga GG (v2.66, migração 0028/0015): pontos da liga na temporada
-  // atual, id da temporada atual (períodos de 7 dias desde
-  // 2026-12-14, segunda-feira, em UTC; 0 = nunca tocado) e o índice
-  // da melhor divisão já alcançada (0 = Iniciante).
+  // Liga GG (v2.66, migração 0028/0015; v2.67: temporadas de 30 dias):
+  // pontos da liga na temporada atual, id da temporada atual
+  // (períodos de 30 dias desde 2027-01-06, quarta-feira, em UTC;
+  // 0 = nunca tocado) e o índice da melhor divisão já alcançada
+  // (0 = Iniciante).
   leaguePoints: integer("league_points").notNull().default(0),
   leagueSeasonId: integer("league_season_id").notNull().default(0),
   leagueBestDivision: integer("league_best_division").notNull().default(0),

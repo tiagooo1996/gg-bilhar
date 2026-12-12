@@ -1431,7 +1431,7 @@ export function dailyStreakView(
 }
 
 // ---------------------------------------------------------------- Liga GG --
-// Versão 2.66: escada de divisões por temporada de 7 dias, no mesmo
+// Versão 2.66: escada de divisões por temporada de 30 dias, no mesmo
 // espírito da tela de liga que o dono mandou de referência (tênis),
 // mas limpa e nas cores do GG. Só partida ONLINE alimenta a liga —
 // vitória contra a IA (ou local) não soma, igual ao Rank Global.
@@ -1443,9 +1443,17 @@ export function dailyStreakView(
 // nunca por cron, e a trava é a atualização condicional por
 // temporada: só o primeiro chamador liquida e paga o prêmio.
 
-const LEAGUE_SEASON_MS = 7 * 24 * 60 * 60 * 1000;
-// Segunda-feira 2026-12-14 00:00 UTC: início da temporada 0.
-const LEAGUE_EPOCH_MS = Date.UTC(2026, 11, 14);
+// Versão 2.67: a temporada passou de 7 para 30 dias. O epoch NÃO é
+// o início da temporada 0 "redondo": ele é o fim da temporada -1,
+// que começou em 2026-12-07 com 7 dias e foi estendida para 30 dias
+// sem trocar o id nem zerar os pontos de ninguém — 2026-12-07 +
+// 30 dias = 2027-01-06. Por isso o fim da temporada atual é
+// 2027-01-06 00:00 UTC (terça-feira 2027-01-05 21:00 em Brasília) e
+// as próximas temporadas duram 30 dias cada.
+const LEAGUE_SEASON_MS = 30 * 24 * 60 * 60 * 1000;
+// Quarta-feira 2027-01-06 00:00 UTC: fim da temporada -1 (a atual)
+// e início da temporada 0.
+const LEAGUE_EPOCH_MS = Date.UTC(2027, 0, 6);
 const LEAGUE_WIN_POINTS = 10;
 const LEAGUE_LOSS_POINTS = 3;
 
@@ -1497,7 +1505,7 @@ async function getLeagueConfig(ctx: Ctx): Promise<LeagueConfig> {
   return DEFAULT_LEAGUE_CONFIG;
 }
 
-/** Id da temporada que contém o instante (períodos de 7 dias desde o epoch). */
+/** Id da temporada que contém o instante (períodos de 30 dias desde o epoch). */
 export function leagueSeasonIdOf(nowMs: number): number {
   return Math.floor((nowMs - LEAGUE_EPOCH_MS) / LEAGUE_SEASON_MS);
 }
