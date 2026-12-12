@@ -410,6 +410,56 @@ const DESIGNS: Record<CueDesign, DesignDef> = {
       { k: "gem", c: "glow", a: 0.8, s: 0.5, g: true },
     ],
   },
+  "broom-art": {
+    // Versão 2.74 (Taco Vassoura): veios de madeira no cabo, faixa
+    // vermelha e corda dourada onde as cerdas são amarradas.
+    finish: { metalness: 0.05, roughness: 0.52, emissiveIntensity: 0.35 },
+    glowDefault: "#fbbf24",
+    shaft: [
+      { k: "grain", c: "#7c4a21", a: 0.5 },
+      { k: "grain", c: "#e8c188", a: 0.35 },
+      { k: "ringbands", c: "#dc2626", a: 0.9, s: 0.12 },
+    ],
+    butt: [
+      { k: "grain", c: "#4a2c12", a: 0.55 },
+      { k: "rope", c: GOLD, a: 0.95 },
+      { k: "ringbands", c: "#dc2626", a: 0.9, s: 0.12 },
+    ],
+  },
+  "rocketship-art": {
+    // Versão 2.74 (Taco Foguete Espacial): corpo branco com painéis
+    // vermelhos e azuis, estrelas e anéis de metal — diferente da
+    // skin Foguete amarela.
+    finish: { metalness: 0.45, roughness: 0.26, emissiveIntensity: 0.65 },
+    glowDefault: "#38bdf8",
+    shaft: [
+      { k: "panels", c: "#dc2626", a: 0.9 },
+      { k: "panels", c: "#2563eb", a: 0.55 },
+      { k: "stars", c: "glow", a: 0.75, g: true },
+      { k: "ringbands", c: SILVER, a: 0.9, s: 0.1 },
+    ],
+    butt: [
+      { k: "panels", c: "#f8fafc", a: 0.85 },
+      { k: "stars", c: "white", a: 0.85, g: true },
+      { k: "ringbands", c: "#dc2626", a: 0.9, s: 0.12 },
+    ],
+  },
+  "katana-art": {
+    // Versão 2.74 (Taco Katana): ondas de aço prateado sobre azul
+    // profundo e cabo enrolado em vermelho com corda dourada.
+    finish: { metalness: 0.75, roughness: 0.24, emissiveIntensity: 0.55 },
+    glowDefault: "#e2e8f0",
+    shaft: [
+      { k: "waves", c: SILVER, a: 0.9 },
+      { k: "waves", c: "#38bdf8", a: 0.45, g: true },
+      { k: "gem", c: "#dc2626", a: 0.9, s: 0.5, g: true },
+    ],
+    butt: [
+      { k: "rope", c: "#dc2626", a: 0.95 },
+      { k: "rope", c: GOLD, a: 0.55 },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.1 },
+    ],
+  },
 };
 
 // ------------------------------------------------------------ colour utils --

@@ -120,7 +120,17 @@ export type CueShape =
   | "diamond"
   // Evento de Natal (Versão 2.72): chifres de rena + nariz vermelho
   // na ponta do cabo da skin exclusiva das missões
-  | "reindeer";
+  | "reindeer"
+  // Versão 2.74: três tacos personalizados pedidos pelo dono — a
+  // vassoura de verdade, o foguete espacial (diferente da skin
+  // Foguete amarela) e a katana com tsuba dourada
+  | "broom"
+  | "rocketship"
+  | "katana"
+  // Versão 2.74: o modelo EXATO que o dono mandou (alabarda black
+  // anime com asa de morcego e runas vermelhas, GLB dele) — asa para
+  // cima na partida e na loja, com fogo na lâmina (models.ts)
+  | "blackanime";
 
 /** Procedural surface design painted onto the 3D cue's shaft and butt
  * (see cueArt.ts) so the in-match cue carries the SAME artwork as its
@@ -171,7 +181,12 @@ export type CueDesign =
   // usavam o mesmo design e as mesmas cores, e eram idênticos na loja)
   | "prism-art"
   // Evento de Natal (Versão 2.72): vermelho/verde/ouro com flocos de neve
-  | "christmas-art";
+  | "christmas-art"
+  // Versão 2.74: madeira e palha da vassoura, painéis do foguete
+  // espacial e ondas de aço da katana
+  | "broom-art"
+  | "rocketship-art"
+  | "katana-art";
 
 /** The 12 elemental skins share the generic glow-effect pipeline in the
  * engine (trail, strike burst, contact sparks and pocket explosion all in
@@ -190,6 +205,9 @@ export const ELEMENTAL_SHAPES: CueShape[] = [
   // — the bespoke emblem branch in buildCue is never reached for it,
   // since buildCue diverts to the owner's GLB model first
   "skullbat",
+  // Versão 2.74: a alabarda black anime do dono rides o mesmo pipeline
+  // de brilho (faíscas e explosão na caçapa em laranja de fogo)
+  "blackanime",
   // Passe Dragon: the Gohan staff model cue rides the same pipeline —
   // its sparks and pocket bursts come out in electric Dragon blue
   "gohanstaff",
@@ -490,6 +508,27 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "skin-rena-noel", name: "Rena do Noel", category: "peles", rarity: "epico", price: 0, rewardOnly: true, rank: "A", christmas: true, blurb: "Chifres de rena, nariz vermelho brilhante e sino dourado na ponta do cabo.", cueColors: { shaft: "#b45309", wrap: "#b91c1c", tip: "#dc2626" }, cueGlow: "#f87171", cueShape: "reindeer", cueDesign: "christmas-art",
     stats: { precisao: 88, forca: 86, efeito: 92, controle: 89 },
     ability: { kind: "efeito-perfeito", name: "Voo da Rena", desc: "Spin máximo na próxima tacada, sem desvio lateral — voo direto ao alvo.", uses: 2, cooldownSec: 15, color: "#f87171" } },
+  // ------------------------------------------------ Versão 2.74 -------
+  // Três tacos personalizados pedidos pelo dono: a Vassoura (pedido
+  // dele), o Foguete Espacial e a Katana (escolhas do Sol). O Foguete
+  // Espacial é DIFERENTE da skin "Foguete" que já existia (amarela,
+  // categoria peles): este é branco/vermelho/azul, categoria tacos,
+  // com janelinha, aletas e chama — nome, arte e modelo próprios.
+  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Uma vassoura de verdade: cabo de madeira e cerdas de palha amarradas na ponta.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#f5c542" }, cueGlow: "#fbbf24", cueShape: "broom", cueDesign: "broom-art",
+    stats: { precisao: 84, forca: 88, efeito: 95, controle: 82 },
+    ability: { kind: "efeito-perfeito", name: "Varredura Mágica", desc: "Spin máximo na próxima tacada, sem desvio lateral — varre a mesa inteira.", uses: 2, cooldownSec: 15, color: "#fbbf24" } },
+  { id: "cue-foguete-espacial", name: "Taco Foguete Espacial", category: "tacos", rarity: "lendario", price: 1500, currency: "gems", blurb: "Foguete branco e vermelho com janelinha, aletas azuis e chama viva na cauda.", cueColors: { shaft: "#f8fafc", wrap: "#1d4ed8", tip: "#38bdf8" }, cueGlow: "#38bdf8", cueShape: "rocketship", cueDesign: "rocketship-art",
+    stats: { precisao: 82, forca: 98, efeito: 78, controle: 76 },
+    ability: { kind: "tacada-ouro", name: "Propulsão Máxima", desc: "+40% de força na próxima tacada, com a chama do foguete empurrando.", uses: 1, cooldownSec: 20, powerMult: 1.4, color: "#38bdf8" } },
+  { id: "cue-katana", name: "Taco Katana", category: "tacos", rarity: "lendario", price: 1800, currency: "gems", blurb: "Lâmina de aço brilhante com guarda dourada e cabo enrolado em vermelho.", cueColors: { shaft: "#1e293b", wrap: "#7f1d1d", tip: "#e2e8f0" }, cueGlow: "#e2e8f0", cueShape: "katana", cueDesign: "katana-art",
+    stats: { precisao: 97, forca: 88, efeito: 84, controle: 95 },
+    ability: { kind: "corte-luz", name: "Corte Preciso", desc: "Mostra a linha de desvio da bola branca por 9 segundos, num corte só.", uses: 2, cooldownSec: 18, durationSec: 9, color: "#e2e8f0" } },
+  // O quarto taco da v2.74: o modelo que o dono mandou (alabarda
+  // medieval black anime, asa de morcego para cima, runas vermelhas),
+  // com efeitos de fogo na lâmina. Preço definido por ele: 2.100 dima.
+  { id: "cue-black-anime", name: "Taco Black Anime", category: "tacos", rarity: "lendario", price: 2100, currency: "gems", blurb: "Alabarda negra com asa de morcego para cima, runas vermelhas e fogo na lâmina.", cueColors: { shaft: "#17121c", wrap: "#3b0a12", tip: "#ff3b30" }, cueGlow: "#ff5a00", cueShape: "blackanime", cueDesign: "red-flames",
+    stats: { precisao: 95, forca: 99, efeito: 90, controle: 92 },
+    ability: { kind: "tacada-ouro", name: "Fúria Flamejante", desc: "+40% de força na próxima tacada, com a asa em chamas empurrando.", uses: 2, cooldownSec: 20, powerMult: 1.4, color: "#ff5a00" } },
 ];
 
 // ------------------------------------------------------------- recarga -----

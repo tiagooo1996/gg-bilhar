@@ -507,6 +507,11 @@ const SHAPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "arcane", label: "Arcane — gema e anéis arcanos" },
   { value: "ocean", label: "Ocean Soul — gota e onda azuis" },
   { value: "diamond", label: "Diamond — cristal prismático grande" },
+  { value: "reindeer", label: "Rena do Noel — chifres, nariz vermelho e sino" },
+  { value: "broom", label: "Vassoura — cerdas de palha amarradas" },
+  { value: "rocketship", label: "Foguete Espacial — janelinha, aletas e chama" },
+  { value: "katana", label: "Katana — lâmina de aço e tsuba dourada" },
+  { value: "blackanime", label: "Black Anime — alabarda do dono, asa para cima e fogo" },
 ];
 
 const DESIGN_OPTIONS: Array<{ value: string; label: string }> = [
@@ -543,6 +548,13 @@ const DESIGN_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "ocean-art", label: "Ocean Soul — ondas prateadas" },
   { value: "diamond-art", label: "Diamond — cristal prismático" },
   { value: "ice-eternal", label: "Gelo Eterno — cristal de gelo claro" },
+  { value: "aurora-art", label: "Aurora Boreal — ondas verde-azuladas e violetas" },
+  { value: "eclipse-art", label: "Eclipse Dourado — preto e filigranas de ouro" },
+  { value: "prism-art", label: "Prisma — cristal violeta e ciano" },
+  { value: "christmas-art", label: "Natal — vermelho, verde, neve e ouro" },
+  { value: "broom-art", label: "Vassoura — madeira, corda e faixa vermelha" },
+  { value: "rocketship-art", label: "Foguete Espacial — branco, vermelho e azul" },
+  { value: "katana-art", label: "Katana — ondas de aço e cabo vermelho" },
 ];
 
 const CATEGORY_LABELS: Record<ShopItem["category"], string> = {

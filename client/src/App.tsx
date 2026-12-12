@@ -3739,107 +3739,144 @@ function Lobby({
 
       {showSettings && (
         <Modal title={tr("Configurações")} onClose={() => setShowSettings(false)}>
-          {/* Versão 2.63: fileiras compactas ícone + texto + controle,
-              sem texto quebrado; a recompensa diária virou fileira com
-              o valor num chip dourado (nunca quebra em 2 linhas); o
-              parágrafo longo da versão virou uma linha só; e a fileira
-              de idioma troca PT/EN e traduz o app inteiro na hora. */}
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              className="gg-btn-ghost flex w-full items-center justify-between gap-2 px-4 py-3"
-              onClick={() => {
-                const next = !soundOn;
-                setSoundOn(next);
-                localStorage.setItem("gg-muted", next ? "0" : "1");
-              }}
-              aria-pressed={soundOn}
-            >
-              <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
-                {soundOn ? <Volume2 size={18} className="shrink-0" /> : <VolumeX size={18} className="shrink-0" />}{tr("Som do jogo")}</span>
-              <span className="shrink-0 text-sm font-black text-[var(--accent)]">{soundOn ? tr("LIGADO") : tr("DESLIGADO")}</span>
-            </button>
-            <button
-              type="button"
-              className="gg-btn-ghost flex w-full items-center justify-between gap-2 px-4 py-3"
-              onClick={() => {
-                setShowSettings(false);
-                if (state.canClaimDaily) daily.mutate();
-                else toast(tr("Recompensa diária já coletada. Volte amanhã!"));
-              }}
-            >
-              <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
-                <CalendarCheck size={18} className="shrink-0" />{tr("Recompensa diária")}</span>
-              <span className="shrink-0 rounded-full border border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] px-2.5 py-1 text-xs font-black whitespace-nowrap text-[var(--gold)]">
-                +{fmt(state.dailyStreak.nextCoins)} {tr("moedas")}{state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}
-              </span>
-            </button>
-            <div className="gg-btn-ghost flex w-full items-center justify-between gap-2 px-4 py-3">
-              <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
-                <Languages size={18} className="shrink-0" />{tr("Idioma / Language")}</span>
-              <span className="flex shrink-0 gap-1.5" role="group" aria-label={tr("Idioma / Language")}>
-                {(["pt", "en"] as const).map((l) => (
-                  <button
-                    key={l}
-                    type="button"
-                    aria-pressed={lang === l}
-                    onClick={() => setLang(l)}
-                    className={`rounded-lg px-3 py-1.5 text-[13px] font-black whitespace-nowrap ${
-                      lang === l
-                        ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
-                        : "bg-black/40 text-[var(--dim)]"
-                    }`}
-                  >
-                    {l === "pt" ? "Português" : "English"}
-                  </button>
+          {/* Versão 2.74: Configurações redesenhadas a pedido do dono
+              ("arrume esse menu feio, deixa mais compacto e bonito").
+              Um cartão único com divisórias, linhas baixas com disco de
+              ícone, interruptor de verdade para o som e controles
+              segmentados em largura total para idioma e sensibilidade
+              — nada sobrepõe o rótulo (o "Idioma / Language" ficava
+              atrás dos botões) e tudo cabe sem rolar em 360px. Com o
+              evento de Natal ativo, uma fileira de luzinhas no topo. */}
+          <div className="overflow-hidden rounded-2xl border border-[rgba(168,85,247,0.4)] bg-[linear-gradient(160deg,rgba(88,28,175,0.30),rgba(13,6,32,0.92)_58%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
+            {christmas.active && (
+              <div className="flex items-center justify-between px-4 pt-2" aria-hidden>
+                {["#ef4444", "#f5c542", "#22c55e", "#38bdf8", "#ef4444", "#f5c542", "#22c55e", "#38bdf8", "#ef4444"].map((c, i) => (
+                  <span
+                    key={i}
+                    className="gg-bulb h-1.5 w-1.5 rounded-full"
+                    style={{ background: c, boxShadow: `0 0 6px ${c}`, animationDelay: `${(i % 4) * 0.35}s` }}
+                  />
                 ))}
-              </span>
+              </div>
+            )}
+            <div className="divide-y divide-[rgba(168,85,247,0.18)]">
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                onClick={() => {
+                  const next = !soundOn;
+                  setSoundOn(next);
+                  localStorage.setItem("gg-muted", next ? "0" : "1");
+                }}
+                aria-pressed={soundOn}
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(168,85,247,0.2)] text-[var(--accent)]">
+                  {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                </span>
+                <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Som do jogo")}</span>
+                <span className={`shrink-0 text-[11px] font-black tracking-wide ${soundOn ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>
+                  {soundOn ? tr("LIGADO") : tr("DESLIGADO")}
+                </span>
+                <span
+                  aria-hidden
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${soundOn ? "bg-[var(--accent)] shadow-[0_0_10px_rgba(168,85,247,0.55)]" : "bg-black/50"}`}
+                >
+                  <span
+                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${soundOn ? "left-[22px]" : "left-0.5"}`}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                onClick={() => {
+                  setShowSettings(false);
+                  if (state.canClaimDaily) daily.mutate();
+                  else toast(tr("Recompensa diária já coletada. Volte amanhã!"));
+                }}
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(245,197,66,0.16)] text-[var(--gold)]">
+                  <CalendarCheck size={16} />
+                </span>
+                <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Recompensa diária")}</span>
+                <span className="shrink-0 rounded-full border border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] px-2.5 py-1 text-xs font-black whitespace-nowrap text-[var(--gold)]">
+                  +{fmt(state.dailyStreak.nextCoins)} {tr("moedas")}{state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}
+                </span>
+              </button>
+              <div className="px-3.5 py-2.5">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(56,189,248,0.16)] text-[#38bdf8]">
+                    <Languages size={16} />
+                  </span>
+                  <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Idioma / Language")}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-black/40 p-1" role="group" aria-label={tr("Idioma / Language")}>
+                  {(["pt", "en"] as const).map((l) => (
+                    <button
+                      key={l}
+                      type="button"
+                      aria-pressed={lang === l}
+                      onClick={() => setLang(l)}
+                      className={`rounded-lg px-3 py-1.5 text-[13px] font-black whitespace-nowrap ${
+                        lang === l
+                          ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
+                          : "text-[var(--dim)]"
+                      }`}
+                    >
+                      {l === "pt" ? "Português" : "English"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="px-3.5 py-2.5">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(168,85,247,0.2)] text-[var(--accent)]">
+                    <Target size={16} />
+                  </span>
+                  <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Sensibilidade do taco")}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-black/40 p-1" role="group" aria-label={tr("Sensibilidade do taco")}>
+                  {(
+                    [
+                      { id: "baixa", label: tr("Baixa") },
+                      { id: "normal", label: tr("Normal") },
+                      { id: "alta", label: tr("Alta") },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={aimSens === opt.id}
+                      onClick={() => {
+                        setAimSens(opt.id);
+                        saveAimSensitivity(opt.id);
+                      }}
+                      className={`rounded-lg px-2 py-1.5 text-[13px] font-black whitespace-nowrap ${
+                        aimSens === opt.id
+                          ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
+                          : "text-[var(--dim)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("A mira fica mais pesada ou mais leve ao arrastar o dedo na mesa.")}</p>
+              </div>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                onClick={switchProfile}
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(56,189,248,0.16)] text-[#38bdf8]">
+                  <LogIn size={16} />
+                </span>
+                <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Trocar de perfil")}</span>
+                <span aria-hidden className="shrink-0 text-lg leading-none font-black text-[var(--dim)]">›</span>
+              </button>
             </div>
-            {/* Versão 2.65: sensibilidade do taco — a mesma do menu da
-                partida, salva no aparelho e aplicada na mira na hora.
-                "Normal" (padrão) já é ~30% mais pesada que o 1.0 antigo.
-                Empilhada (rótulo em cima, botões embaixo): na fileira
-                única o "Baixa" sobrepunha o "Sensibilidade" porque o
-                modal é mais estreito que a tela. */}
-            <div className="gg-btn-ghost w-full px-4 py-3">
-              <span className="flex items-center gap-2 text-[15px] font-bold">
-                <Target size={18} className="shrink-0" />{tr("Sensibilidade do taco")}</span>
-              <span className="mt-2.5 grid grid-cols-3 gap-1.5" role="group" aria-label={tr("Sensibilidade do taco")}>
-                {(
-                  [
-                    { id: "baixa", label: tr("Baixa") },
-                    { id: "normal", label: tr("Normal") },
-                    { id: "alta", label: tr("Alta") },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={aimSens === opt.id}
-                    onClick={() => {
-                      setAimSens(opt.id);
-                      saveAimSensitivity(opt.id);
-                    }}
-                    className={`rounded-lg px-3 py-1.5 text-[13px] font-black whitespace-nowrap ${
-                      aimSens === opt.id
-                        ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
-                        : "bg-black/40 text-[var(--dim)]"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </span>
-              <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("A mira fica mais pesada ou mais leve ao arrastar o dedo na mesa.")}</p>
-            </div>
-            <button
-              type="button"
-              className="gg-btn-ghost flex w-full items-center gap-2 px-4 py-3 text-[15px] font-bold"
-              onClick={switchProfile}
-            >
-              <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.73</p>
           </div>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.74</p>
         </Modal>
       )}
     </div>

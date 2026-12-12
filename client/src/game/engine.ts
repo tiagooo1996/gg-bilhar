@@ -41,6 +41,17 @@ const MODEL_CUE_FX = {
     crownZ: -1.44,
     fallback: { shaft: 0x0b1e3a, tip: 0xf5c542, glow: "#38bdf8" },
   },
+  // Versão 2.74: a alabarda black anime do dono — asa de morcego para
+  // CIMA (pedido dele), fogo de verdade na lâmina/asa e luz quente
+  // derramando na bola branca e no feltro
+  blackanime: {
+    scale: 0.74, // the halberd is 2.4 long → ≈1.78 on the table
+    tints: ["#ffffff", "#ffd23e", "#ff8c2a", "#ff5a00", "#ffb37a"],
+    light: 0xff5a00,
+    flameFrom: -0.78,
+    crownZ: -1.24,
+    fallback: { shaft: 0x17121c, tip: 0xff3b30, glow: "#ff5a00" },
+  },
 } as const;
 
 export type GameMode = "8ball" | "9ball";
@@ -446,7 +457,7 @@ function makeNeonHaloTexture(): THREE.CanvasTexture {
  * red edge), drawn once and reused by the Tridente Flamejante's cue flames
  * and its fire-particle pool. Additive blending makes the transparent edge
  * vanish, so the tongue reads as real fire over the dark cloth. */
-function makeFlameTexture(): THREE.CanvasTexture {
+export function makeFlameTexture(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 128;
   c.height = 128;
@@ -1297,7 +1308,9 @@ export class PoolGame {
    * silhouette): it is the skin whose shop art is wreathed in flames, so
    * it — and only it — gets the full fire treatment in a match. */
   private get fireCue(): boolean {
-    return this.cfg.cueShape === "trident";
+    // Versão 2.74: a alabarda black anime entra no tratamento de fogo
+    // (respiração das runas, rastro de fogo na tacada, pool de chamas)
+    return this.cfg.cueShape === "trident" || this.cfg.cueShape === "blackanime";
   }
 
   /** Coleção Elemental: the 12 elemental skins have no bespoke particle
@@ -1803,7 +1816,7 @@ export class PoolGame {
     // Venom's skull baseball bat and the Passe Dragon's Gohan staff —
     // ARE the cue, replacing the procedural build entirely (see
     // buildModelCue).
-    if (this.cfg.cueShape === "skullbat" || this.cfg.cueShape === "gohanstaff") {
+    if (this.cfg.cueShape === "skullbat" || this.cfg.cueShape === "gohanstaff" || this.cfg.cueShape === "blackanime") {
       this.buildModelCue(this.cfg.cueShape);
       return;
     }
@@ -2500,6 +2513,257 @@ export class PoolGame {
       const collar = seg(0.036, 0.038, 0.04, -1.728, bellMat);
       this.cueMesh.add(collar);
     }
+
+    if (this.cfg.cueShape === "broom") {
+      // Taco Vassoura (Versão 2.74, pedido do dono): uma vassoura de
+      // verdade na ponta do cabo — feixe de cerdas de palha em leque,
+      // amarrado com corda e faixa vermelha, com brilho dourado nas
+      // pontas. As cerdas são cilindros finos de 5 lados (baratos) em
+      // três anéis, para ler como palha de verdade na câmera da
+      // partida sem pesar no celular.
+      const strawMats = [0xd9a441, 0xc98f2e, 0xe8bc5a, 0xb97f2a].map(
+        (c) =>
+          new THREE.MeshStandardMaterial({
+            color: c,
+            roughness: 0.72,
+            emissive: new THREE.Color(0xfbbf24),
+            emissiveIntensity: 0.12,
+          }),
+      );
+      for (const m of strawMats) this.cueMats.push({ mat: m, base: m.emissiveIntensity });
+      const twineMat = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.8 });
+      const redBandMat = new THREE.MeshPhysicalMaterial({
+        color: 0xdc2626,
+        roughness: 0.38,
+        clearcoat: 0.6,
+        emissive: new THREE.Color(0xdc2626),
+        emissiveIntensity: 0.22,
+      });
+      this.cueMats.push({ mat: redBandMat, base: redBandMat.emissiveIntensity });
+      // núcleo de palha: cone achatado que dá volume ao feixe
+      const core = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.36, 14), strawMats[1]);
+      core.scale.set(1.35, 1, 0.62);
+      core.rotation.x = Math.PI / 2;
+      core.position.z = -1.90;
+      core.castShadow = true;
+      this.cueMesh.add(core);
+      // cerdas individuais em leque (três anéis, comprimentos variados
+      // com semente fixa para o desenho ser sempre o mesmo)
+      let seed = 7;
+      const rnd = () => {
+        seed = (seed * 16807) % 2147483647;
+        return seed / 2147483647;
+      };
+      const bristle = (angle: number, spread: number, len: number, mat: THREE.Material) => {
+        const grp = new THREE.Group();
+        grp.position.z = -1.74;
+        grp.rotation.z = angle;
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0044, len, 5), mat);
+        b.rotation.x = Math.PI / 2;
+        b.position.set(0, spread * 0.5, -len / 2);
+        b.rotation.x = Math.PI / 2 - Math.atan2(spread, len);
+        grp.add(b);
+        this.cueMesh.add(grp);
+      };
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2 + rnd() * 0.2;
+        bristle(a, 0.145 + rnd() * 0.06, 0.34 + rnd() * 0.07, strawMats[i % strawMats.length]!);
+      }
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + 0.19 + rnd() * 0.2;
+        bristle(a, 0.085 + rnd() * 0.04, 0.33 + rnd() * 0.06, strawMats[(i + 1) % strawMats.length]!);
+      }
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + rnd() * 0.3;
+        bristle(a, 0.035 + rnd() * 0.02, 0.31 + rnd() * 0.05, strawMats[(i + 2) % strawMats.length]!);
+      }
+      // amarração: corda enrolada + faixa vermelha + anel dourado
+      const binding = seg(0.04, 0.046, 0.075, -1.745, twineMat);
+      const redBand = seg(0.047, 0.047, 0.03, -1.79, redBandMat);
+      const goldRing = seg(0.044, 0.044, 0.016, -1.715, goldMat);
+      this.cueMesh.add(binding, redBand, goldRing);
+      for (let i = 0; i < 3; i++) {
+        const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.0455, 0.0045, 7, 22), twineMat);
+        wrap.position.z = -1.725 - i * 0.022;
+        this.cueMesh.add(wrap);
+      }
+    }
+    if (this.cfg.cueShape === "rocketship") {
+      // Taco Foguete Espacial (Versão 2.74): foguete branco/vermelho/
+      // azul na ponta do cabo, nariz apontando para a bola branca,
+      // janelinha de vidro com moldura dourada, aletas azuis, bocal
+      // metálico e chama viva atrás — diferente da skin Foguete
+      // amarela. A chama usa os sprites animados compartilhados.
+      const hullMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf8fafc,
+        roughness: 0.22,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.18,
+        emissive: new THREE.Color(0x38bdf8),
+        emissiveIntensity: 0.14,
+      });
+      this.cueMats.push({ mat: hullMat, base: hullMat.emissiveIntensity });
+      const redMat = new THREE.MeshPhysicalMaterial({
+        color: 0xdc2626,
+        roughness: 0.3,
+        clearcoat: 0.8,
+        emissive: new THREE.Color(0xdc2626),
+        emissiveIntensity: 0.2,
+      });
+      this.cueMats.push({ mat: redMat, base: redMat.emissiveIntensity });
+      const blueMat = new THREE.MeshPhysicalMaterial({
+        color: 0x2563eb,
+        roughness: 0.3,
+        clearcoat: 0.8,
+        emissive: new THREE.Color(0x38bdf8),
+        emissiveIntensity: 0.3,
+      });
+      this.cueMats.push({ mat: blueMat, base: blueMat.emissiveIntensity });
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa7b4, roughness: 0.28, metalness: 0.95 });
+      // corpo + nariz vermelho apontando para a frente (+z, para a bola)
+      const body = seg(0.068, 0.074, 0.30, -1.94, hullMat);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.15, 22), redMat);
+      nose.rotation.x = Math.PI / 2;
+      nose.position.z = -1.715;
+      nose.castShadow = true;
+      const stripe = seg(0.075, 0.075, 0.045, -1.83, redMat);
+      const stripe2 = seg(0.076, 0.076, 0.03, -2.05, blueMat);
+      this.cueMesh.add(body, nose, stripe, stripe2);
+      // janelinha: moldura dourada + vidro azul brilhando, dos dois lados
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0x7dd3fc,
+        roughness: 0.08,
+        metalness: 0.2,
+        clearcoat: 1,
+        emissive: new THREE.Color(0x38bdf8),
+        emissiveIntensity: 1.15,
+      });
+      this.cueMats.push({ mat: glassMat, base: glassMat.emissiveIntensity });
+      for (const sy of [1, -1]) {
+        const frame = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 22), goldMat);
+        frame.position.set(0, sy * 0.066, -1.90);
+        frame.rotation.x = Math.PI / 2;
+        const glass = new THREE.Mesh(new THREE.CircleGeometry(0.031, 22), glassMat);
+        glass.position.set(0, sy * 0.067, -1.90);
+        glass.rotation.x = sy > 0 ? -Math.PI / 2 : Math.PI / 2;
+        this.cueMesh.add(frame, glass);
+      }
+      // aletas azuis varridas para trás, com ponta vermelha
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const finGrp = new THREE.Group();
+        finGrp.rotation.z = a;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.13, 0.18), blueMat);
+        fin.position.set(0, 0.115, -2.03);
+        fin.rotation.x = 0.32;
+        fin.castShadow = true;
+        const finTip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.07), redMat);
+        finTip.position.set(0, 0.168, -2.08);
+        finTip.rotation.x = 0.32;
+        finGrp.add(fin, finTip);
+        this.cueMesh.add(finGrp);
+      }
+      // bocal metálico + chama viva atrás
+      const nozzle = seg(0.04, 0.058, 0.07, -2.115, steelMat);
+      this.cueMesh.add(nozzle);
+      const flameTex = makeFlameTexture();
+      for (let i = 0; i < 4; i++) {
+        const mat = new THREE.SpriteMaterial({
+          map: flameTex,
+          color: new THREE.Color(i === 0 ? "#ffffff" : i % 2 ? "#38bdf8" : "#ff8c2a"),
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const s = new THREE.Sprite(mat);
+        const off = (i - 1.5) * 0.018;
+        s.position.set(off, off * 0.6, -2.21 - Math.abs(i - 1.5) * 0.012);
+        const size = 0.11 - Math.abs(i - 1.5) * 0.018;
+        s.scale.set(size * 0.62, size, 1);
+        s.renderOrder = 9;
+        this.cueMesh.add(s);
+        this.flameSprites.push({ s, base: size, phase: Math.random() * Math.PI * 2, speed: 1.5 + Math.random() * 0.9 });
+      }
+    }
+    if (this.cfg.cueShape === "katana") {
+      // Taco Katana (Versão 2.74): lâmina de aço polido apontando para
+      // trás, com fio brilhante, sulco central (hi), guarda tsuba
+      // dourada redonda, cabo enrolado em vermelho e borla dourada.
+      const steelMat = new THREE.MeshPhysicalMaterial({
+        color: 0xe8eef4,
+        roughness: 0.12,
+        metalness: 0.95,
+        clearcoat: 0.7,
+        emissive: new THREE.Color(0xe2e8f0),
+        emissiveIntensity: 0.32,
+      });
+      this.cueMats.push({ mat: steelMat, base: steelMat.emissiveIntensity });
+      const edgeMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.08,
+        metalness: 0.9,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.85,
+      });
+      this.cueMats.push({ mat: edgeMat, base: edgeMat.emissiveIntensity });
+      const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.9 });
+      const wrapRedMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.62 });
+      // cabo enrolado (sobre a ponta do butt) + losangos dourados
+      const grip = seg(0.04, 0.043, 0.13, -1.705, wrapRedMat);
+      this.cueMesh.add(grip);
+      for (let i = 0; i < 4; i++) {
+        const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.011), goldMat);
+        dia.scale.set(1, 0.45, 1.4);
+        dia.position.set(0, 0.041, -1.67 - i * 0.028);
+        this.cueMesh.add(dia);
+      }
+      // tsuba: disco dourado com anel e quatro relevos
+      const tsuba = seg(0.088, 0.088, 0.016, -1.785, goldMat);
+      const tsubaRing = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.008, 8, 30), goldMat);
+      tsubaRing.position.z = -1.785;
+      tsubaRing.castShadow = true;
+      this.cueMesh.add(tsuba, tsubaRing);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const boss = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), goldMat);
+        boss.position.set(Math.cos(a) * 0.064, Math.sin(a) * 0.064, -1.796);
+        this.cueMesh.add(boss);
+      }
+      // lâmina: cone achatado (largo em x, fino em y) com leve curva
+      // simulada por dois trechos, fio brilhante e sulco central
+      const bladeGrp = new THREE.Group();
+      bladeGrp.position.z = -1.793;
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.043, 0.42, 4), steelMat);
+      blade.scale.set(1, 1, 0.16);
+      blade.rotation.x = -Math.PI / 2;
+      blade.rotation.y = Math.PI / 4;
+      blade.position.z = -0.21;
+      blade.castShadow = true;
+      bladeGrp.add(blade);
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.004, 0.38), edgeMat);
+      edge.position.set(0.034, 0, -0.20);
+      edge.rotation.y = 0.055;
+      bladeGrp.add(edge);
+      const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.003, 0.34), darkSteelMat);
+      fuller.position.set(-0.005, 0.0075, -0.19);
+      bladeGrp.add(fuller);
+      const fuller2 = fuller.clone();
+      fuller2.position.y = -0.0075;
+      bladeGrp.add(fuller2);
+      bladeGrp.rotation.x = 0.045;
+      this.cueMesh.add(bladeGrp);
+      // borla vermelha/dourada pendurada no cabo
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.07, 7), wrapRedMat);
+      cord.position.set(0.03, -0.055, -1.68);
+      cord.rotation.z = 0.35;
+      const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.07, 12), goldMat);
+      tassel.rotation.x = Math.PI;
+      tassel.position.set(0.043, -0.115, -1.68);
+      tassel.castShadow = true;
+      this.cueMesh.add(cord, tassel);
+    }
+
     if (this.elementalCue) {
       // Coleção Elemental: a butt-end emblem per element, built from the
       // same primitives as the shop preview, in the skin's own glow
@@ -2666,7 +2930,7 @@ export class PoolGame {
    * and lands on the cue group the moment it arrives; if the file ever
    * fails, a plain cue in the item's colours takes its place so the
    * player is never left cueless. */
-  private buildModelCue(kind: "skullbat" | "gohanstaff") {
+  private buildModelCue(kind: "skullbat" | "gohanstaff" | "blackanime") {
     const fx = MODEL_CUE_FX[kind];
     const tex = makeFlameTexture();
     const addFlame = (x: number, y: number, z: number, size: number, tint: string) => {
@@ -2702,6 +2966,23 @@ export class PoolGame {
     addFlame(-0.055, 0.06, fx.crownZ, 0.16, fx.tints[0]!);
     addFlame(0.055, 0.06, fx.crownZ, 0.16, fx.tints[1]!);
     addFlame(0, 0.095, fx.crownZ - 0.08, 0.19, fx.tints[2]!);
+    if (kind === "blackanime") {
+      // Fogo na ASA (pedido do dono: "efeitos de fogo nele, deixa bem
+      // bonito"): línguas de chama subindo pela borda de cima da asa
+      // de morcego — a asa aponta para +Y e ocupa z ≈ -1.0..-1.5, com
+      // o topo a ~0.26 acima do cabo — mais brasas em volta da caveira
+      // e do cabo enrolado. Sprites baratos do mesmo sistema; no nível
+      // de qualidade mais fraco metade some (ver o flicker).
+      const wing: Array<[number, number, number, number]> = [
+        // x, y, z, tamanho
+        [0, 0.24, -1.02, 0.17], [0, 0.28, -1.14, 0.2], [0, 0.27, -1.26, 0.19],
+        [0, 0.23, -1.38, 0.17], [0, 0.18, -1.48, 0.15],
+        [-0.045, 0.16, -1.08, 0.14], [0.045, 0.16, -1.2, 0.14],
+        [-0.045, 0.14, -1.34, 0.13], [0.045, 0.12, -1.44, 0.12],
+        [0, 0.1, -1.56, 0.14], [-0.04, 0.07, -1.66, 0.12], [0.04, 0.07, -1.74, 0.11],
+      ];
+      wing.forEach(([x, y, z, size], i) => addFlame(x, y, z, size, fx.tints[i % fx.tints.length]!));
+    }
     // signature-colour light spilling from the model onto the cue
     // ball and the cloth
     const glowLight = new THREE.PointLight(fx.light, 5, 1.9, 1.7);
@@ -5785,7 +6066,11 @@ export class PoolGame {
     // one stretches, squeezes and twists on its own phase and speed, so
     // the fire never repeats and never sits still like a sticker
     if (this.flameSprites.length > 0) {
+      let flameIdx = 0;
       for (const f of this.flameSprites) {
+        // qualidade adaptativa: no nível mais fraco metade das chamas
+        // some (o fogo continua, o custo cai) — fluidez vale mais
+        f.s.visible = !(this.qualityTier === 2 && flameIdx++ % 2 === 0);
         const w1 = Math.sin(now / 90 * f.speed + f.phase);
         const w2 = Math.sin(now / 53 * f.speed + f.phase * 1.7);
         f.s.scale.set(f.base * 0.66 * (1 + 0.16 * w2), f.base * (1 + 0.3 * w1 + 0.1 * w2), 1);

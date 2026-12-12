@@ -178,6 +178,12 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "frame-natal": { price: 1800, slot: "frame" },
   "fx-neve": { price: 1400, slot: "effect" },
   "skin-rena-noel": { price: 0, slot: "cue", rewardOnly: true },
+  // Versão 2.74: três tacos personalizados (Vassoura, Foguete
+  // Espacial e Katana) — editáveis no Admin como os outros itens.
+  "cue-vassoura": { price: 5500, slot: "cue" },
+  "cue-foguete-espacial": { price: 1500, slot: "cue", currency: "gems" },
+  "cue-katana": { price: 1800, slot: "cue", currency: "gems" },
+  "cue-black-anime": { price: 2100, slot: "cue", currency: "gems" },
 };
 
 /** Itens compráveis do Evento de Natal: fora da janela do evento a
@@ -1307,7 +1313,7 @@ const shopItemSchema = z.object({
   cueShape: z
     .enum([
       "trident", "glove", "umbrella", "rocket", "racket", "celery", "saber", "pen", "dragon", "ice", "prism",
-      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond", "reindeer",
+      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond", "reindeer", "broom", "rocketship", "katana", "blackanime",
     ])
     .optional(),
   cueDesign: z
@@ -1315,7 +1321,7 @@ const shopItemSchema = z.object({
       "wood", "carbon-pro", "gold-engraved", "silver-engraved", "red-flames", "neon-circuit", "crystal", "legend", "elite",
       "trident-regal", "dragon-scales", "pen-gold", "saber-energy", "rocket-art", "glove-art", "umbrella-art", "racket-art", "celery-art",
       "lava", "ice-crystal", "lightning", "phantom-art", "dragonking-art", "phoenix-art", "divine-art", "venom-art", "dragon-stars", "bloodmoon-art", "arcane-art", "ocean-art", "diamond-art", "ice-eternal",
-      "aurora-art", "eclipse-art", "prism-art", "christmas-art",
+      "aurora-art", "eclipse-art", "prism-art", "christmas-art", "broom-art", "rocketship-art", "katana-art",
     ])
     .optional(),
   felt: z.string().min(1).max(30).optional(),
