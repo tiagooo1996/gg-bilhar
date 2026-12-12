@@ -628,7 +628,7 @@ export function resolveLiveShot(
     state.pottedBy[seat].push(n);
   }
 
-  const potted = result.potted;
+  const potted = [...new Set(result.potted)]; // v2.70: sem duplicata na contagem da faixa
   const potted8 = potted.includes(8);
   const potted9 = potted.includes(9);
 

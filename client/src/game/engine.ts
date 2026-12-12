@@ -288,21 +288,27 @@ function ballGroup(n: number): Group | null {
   return null;
 }
 
-function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS, disc = "#f8f7f2"): THREE.CanvasTexture {
+function makeBallTexture(
+  n: number,
+  colors: Record<number, string> = BALL_COLORS,
+  disc = "#f8f7f2",
+  glow = false,
+): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  // v2.68 (fluidez): metade da resolução — a bola ocupa ~40 px na tela
-  // do celular; 512×256 por bola (×16) era memória e banda de GPU à toa.
-  c.width = 256;
-  c.height = 128;
+  // v2.70: volta a 512×256 só nas bolas. A 256×128 da v2.68 borrava o
+  // número e, somada ao disco branco gigante, deixava o conjunto neon
+  // pálido no celular. São 16 texturas pequenas e estáticas; o custo
+  // de fluidez continua controlado pelo pixel ratio/qualidade adaptativa.
+  c.width = 512;
+  c.height = 256;
   const g = c.getContext("2d")!;
-  g.scale(0.5, 0.5);
   if (n === 0) {
     g.fillStyle = "#f8f7f2";
     g.fillRect(0, 0, 512, 256);
     g.fillStyle = "rgba(220,38,38,0.85)";
     g.beginPath();
-    g.arc(128, 128, 9, 0, Math.PI * 2);
-    g.arc(384, 128, 9, 0, Math.PI * 2);
+    g.arc(128, 128, 12, 0, Math.PI * 2);
+    g.arc(384, 128, 12, 0, Math.PI * 2);
     g.fill();
   } else {
     const color = colors[n] ?? "#888";
@@ -311,17 +317,22 @@ function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS
     g.fillRect(0, 0, 512, 256);
     if (striped) {
       g.fillStyle = color;
-      g.fillRect(0, 60, 512, 136);
+      // faixa mais larga: a cor manda na bola; o branco vira só as
+      // calotas da listrada, não metade da superfície visível
+      g.fillRect(0, glow ? 34 : 44, 512, glow ? 188 : 168);
     }
-    // number discs on both sides — big and high-contrast so the number
-    // still reads at the top-down match camera on a phone screen
+    // Discos do número menores (v2.70): antes o disco branco ocupava
+    // quase toda a face e a bola lia como branca com um anelzinho.
     for (const cx of [128, 384]) {
       g.fillStyle = disc;
       g.beginPath();
-      g.arc(cx, 128, 57, 0, Math.PI * 2);
+      g.arc(cx, 128, 42, 0, Math.PI * 2);
       g.fill();
+      g.lineWidth = 5;
+      g.strokeStyle = "rgba(10,10,16,0.55)";
+      g.stroke();
       g.fillStyle = "#141419";
-      g.font = "bold 80px Arial, sans-serif";
+      g.font = "bold 58px Arial, sans-serif";
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.fillText(String(n), cx, 131);
@@ -329,7 +340,7 @@ function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -337,32 +348,69 @@ function makeBallTexture(n: number, colors: Record<number, string> = BALL_COLORS
  * game's top-down view: the ball's colour ring + number always face the
  * camera from above, so every ball is identifiable at a glance even
  * after it rolled and its printed number turned away. */
-function makeBallCapTexture(n: number, colors: Record<number, string> = BALL_COLORS, disc = "#f8f7f2"): THREE.CanvasTexture {
+function makeBallCapTexture(
+  n: number,
+  colors: Record<number, string> = BALL_COLORS,
+  disc = "#f8f7f2",
+  glow = false,
+): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 96;
-  c.height = 96;
+  c.width = 160;
+  c.height = 160;
   const g = c.getContext("2d")!;
-  g.scale(0.6, 0.6);
   const color = colors[n] ?? "#888";
-  // coloured outer ring in the ball's own colour
-  g.fillStyle = color;
-  g.beginPath();
-  g.arc(80, 80, 76, 0, Math.PI * 2);
+  const striped = n >= 9;
+  const circle = (r: number) => {
+    g.beginPath();
+    g.arc(80, 80, r, 0, Math.PI * 2);
+  };
+  // v2.70: a vista de cima é quase só este cap. Antes ele era um disco
+  // branco enorme com um anel colorido fino — a causa direta das
+  // "bolas apagadas". Agora a cor satura o cap inteiro (listradas
+  // mantêm a faixa/calotas) e o número fica num disco central menor.
+  circle(76);
+  g.fillStyle = striped && !glow ? disc : color;
   g.fill();
-  // number disc in the set's disc colour (branco no clássico/neon,
-  // dourado no conjunto dourado — número preto continua legível)
+  if (striped) {
+    g.save();
+    circle(76);
+    g.clip();
+    if (glow) {
+      // neon listrada: campo colorido vivo, com calotas brancas finas
+      // só nas bordas para ainda ler como listrada de cima
+      g.fillStyle = "#f8f7f2";
+      g.fillRect(0, 0, 160, 17);
+      g.fillRect(0, 143, 160, 17);
+    } else {
+      g.fillStyle = color;
+      g.fillRect(0, 34, 160, 92);
+    }
+    g.restore();
+  }
+  // anel externo na cor pura + contorno escuro fino para separar da mesa clara
+  circle(72);
+  g.lineWidth = 8;
+  g.strokeStyle = color;
+  g.stroke();
+  circle(76);
+  g.lineWidth = 3;
+  g.strokeStyle = "rgba(8,10,18,0.65)";
+  g.stroke();
+  // disco central do número: legível, mas sem apagar a bola
+  circle(40);
   g.fillStyle = disc;
-  g.beginPath();
-  g.arc(80, 80, 61, 0, Math.PI * 2);
   g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = "rgba(10,10,16,0.5)";
+  g.stroke();
   g.fillStyle = "#141419";
-  g.font = "bold 86px Arial, sans-serif";
+  g.font = "bold 52px Arial, sans-serif";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(String(n), 80, 84);
+  g.fillText(String(n), 80, 83);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -375,9 +423,12 @@ function makeNeonHaloTexture(): THREE.CanvasTexture {
   c.height = 128;
   const g = c.getContext("2d")!;
   const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
-  grad.addColorStop(0, "rgba(255,255,255,0.95)");
-  grad.addColorStop(0.28, "rgba(255,255,255,0.55)");
-  grad.addColorStop(0.62, "rgba(255,255,255,0.18)");
+  // v2.70: centro quase vazio (rosquinha). O gradiente antigo tinha o
+  // miolo branco/opaco bem sobre a bola e lavava a cor dela.
+  grad.addColorStop(0, "rgba(255,255,255,0.05)");
+  grad.addColorStop(0.34, "rgba(255,255,255,0.16)");
+  grad.addColorStop(0.58, "rgba(255,255,255,0.42)");
+  grad.addColorStop(0.82, "rgba(255,255,255,0.16)");
   grad.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
@@ -920,7 +971,7 @@ export class PoolGame {
   private burstLife = new Float32Array(300);
   private burstMax = new Float32Array(300);
   private burstHead = 0;
-  private rings: Array<{ mesh: THREE.Mesh; life: number; dur: number; maxR: number }> = [];
+  private rings: Array<{ mesh: THREE.Mesh; life: number; dur: number; maxR: number; peak: number }> = [];
   private flash!: THREE.PointLight;
   private trail: THREE.Points | null = null;
   private trailPos: Float32Array;
@@ -1623,15 +1674,18 @@ export class PoolGame {
       // v2.69: a 8 é preta — o neon dela é violeta, senão o halo some.
       const neonColor = n === 8 ? "#8b5cf6" : (ballColors[n] ?? "#ffffff");
       const mat = new THREE.MeshPhysicalMaterial({
-        map: makeBallTexture(n, ballColors, ballDisc),
-        roughness: 0.08,
+        map: makeBallTexture(n, ballColors, ballDisc, neon),
+        roughness: neon ? 0.16 : 0.1,
         metalness: 0,
-        clearcoat: 1,
-        clearcoatRoughness: 0.08,
+        clearcoat: neon ? 0.65 : 0.9,
+        clearcoatRoughness: 0.12,
+        // menos reflexo do ambiente sobre a cor: o clearcoat/env forte
+        // esbranquiçava as bolas na mesa azul clara (v2.70)
+        envMapIntensity: neon ? 0.45 : 0.75,
         // emissive barato: a bola "acende" na própria cor mesmo com o
         // halo/rastro desligados no nível de qualidade mais fraco
         emissive: new THREE.Color(neon && n >= 1 ? neonColor : "#000000"),
-        emissiveIntensity: neon && n >= 1 ? 0.55 : 0,
+        emissiveIntensity: neon && n >= 1 ? 0.3 : 0,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
@@ -1645,7 +1699,7 @@ export class PoolGame {
         cap = new THREE.Mesh(
           new THREE.CircleGeometry(BALL_R * 0.96, 28),
           new THREE.MeshBasicMaterial({
-            map: makeBallCapTexture(n, ballColors, ballDisc),
+            map: makeBallCapTexture(n, ballColors, ballDisc, neon),
             transparent: true,
             depthWrite: false,
           }),
@@ -1665,12 +1719,12 @@ export class PoolGame {
             map: haloTex,
             color: new THREE.Color(neonColor),
             transparent: true,
-            opacity: 0.5,
+            opacity: 0.34,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           }),
         );
-        halo.scale.setScalar(BALL_R * 6.2);
+        halo.scale.setScalar(BALL_R * 4.4);
         halo.renderOrder = 4;
         halo.visible = false;
         this.scene.add(halo);
@@ -2979,7 +3033,7 @@ export class PoolGame {
       mesh.renderOrder = 7;
       mesh.visible = false;
       this.scene.add(mesh);
-      this.rings.push({ mesh, life: 0, dur: 0.5, maxR: 0.3 });
+      this.rings.push({ mesh, life: 0, dur: 0.5, maxR: 0.3, peak: 0.85 });
     }
     // one reusable flash light for pocket pots
     this.flash = new THREE.PointLight(0xffd97a, 0, 2.6, 1.6);
@@ -3014,6 +3068,7 @@ export class PoolGame {
     count: number,
     speed: number,
     up = 1.5,
+    lifeMul = 1,
   ) {
     const col = new THREE.Color(colorHex);
     for (let k = 0; k < count; k++) {
@@ -3027,7 +3082,7 @@ export class PoolGame {
       this.burstVel[i * 3] = Math.cos(a) * r;
       this.burstVel[i * 3 + 1] = (0.45 + Math.random() * 0.95) * up * speed;
       this.burstVel[i * 3 + 2] = Math.sin(a) * r;
-      const life = 0.45 + Math.random() * 0.5;
+      const life = (0.45 + Math.random() * 0.5) * lifeMul;
       this.burstLife[i] = life;
       this.burstMax[i] = life;
       this.burstCol[i * 3] = col.r;
@@ -3036,11 +3091,12 @@ export class PoolGame {
     }
   }
 
-  private spawnRing(x: number, z: number, color: number, maxR: number) {
+  private spawnRing(x: number, z: number, color: number, maxR: number, dur = 0.5, peak = 0.85) {
     const r = this.rings.find((q) => q.life <= 0) ?? this.rings[0]!;
-    r.life = 0.5;
-    r.dur = 0.5;
+    r.life = dur;
+    r.dur = dur;
     r.maxR = maxR;
+    r.peak = peak;
     r.mesh.position.set(x, 0.01, z);
     (r.mesh.material as THREE.MeshBasicMaterial).color.set(color);
     r.mesh.visible = true;
@@ -3082,10 +3138,15 @@ export class PoolGame {
         continue;
       }
       r.life -= dt;
-      const t = 1 - Math.max(0, r.life) / r.dur;
-      const s = (0.12 + t * (r.maxR - 0.12)) / 0.5;
+      if (r.life <= 0) {
+        r.mesh.visible = false;
+        (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0;
+        continue;
+      }
+      const t = 1 - r.life / r.dur;
+      const s = (0.07 + t * (r.maxR - 0.07)) / 0.5;
       r.mesh.scale.set(s, s, s);
-      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - t);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = r.peak * (1 - t);
     }
     if (this.flash && this.flash.intensity > 0) {
       this.flash.intensity = Math.max(0, this.flash.intensity - dt * 190);
@@ -3101,11 +3162,11 @@ export class PoolGame {
     geo.setAttribute("position", new THREE.BufferAttribute(this.neonTrailPos, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(this.neonTrailCol, 3));
     const mat = new THREE.PointsMaterial({
-      size: 0.16,
+      size: 0.11,
       map: makeNeonHaloTexture(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.78,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -3145,11 +3206,11 @@ export class PoolGame {
       if (!on) continue;
       b.halo.position.copy(b.mesh.position);
       const sp = Math.hypot(b.vx, b.vz);
-      const pulse = 1 + Math.sin(now / 240 + b.n * 1.7) * 0.06;
-      const base = BALL_R * (tier === 1 ? 4.8 : 6.2) * pulse;
+      const pulse = 1 + Math.sin(now / 240 + b.n * 1.7) * 0.03;
+      const base = BALL_R * (tier === 1 ? 3.8 : 4.4) * pulse;
       b.halo.scale.setScalar(base * Math.max(0.05, b.mesh.scale.x));
       (b.halo.material as THREE.SpriteMaterial).opacity =
-        (tier === 1 ? 0.4 : 0.58) + Math.min(0.28, sp * 0.07);
+        (tier === 1 ? 0.26 : 0.34) + Math.min(0.12, sp * 0.035);
     }
     if (!this.neonTrail) return;
     if (tier >= 2) {
@@ -3175,8 +3236,8 @@ export class PoolGame {
           if (b.n < 1 || !b.active || b.falling > 0) continue;
           const sp = Math.hypot(b.vx, b.vz);
           if (sp < 0.2) continue;
-          const color = new THREE.Color(b.n === 8 ? "#8b5cf6" : (colors[b.n] ?? "#ffffff")).multiplyScalar(1.35);
-          const life = tier === 1 ? 0.42 : 0.62;
+          const color = new THREE.Color(b.n === 8 ? "#8b5cf6" : (colors[b.n] ?? "#ffffff")).multiplyScalar(1.12);
+          const life = tier === 1 ? 0.36 : 0.5;
           this.spawnNeonPoint(b.x, b.z, color, life);
           if (tier === 0 && sp > 2.4) {
             this.spawnNeonPoint(b.x - b.vx * 0.008, b.z - b.vz * 0.008, color, life * 0.9);
@@ -3947,7 +4008,12 @@ export class PoolGame {
     // (240×/s); os laços abaixo já ignoram bola inativa/caindo.
     const balls = this.balls;
     for (const b of balls) {
-      if (b.falling > 0) continue;
+      // v2.70 (caçapas piscando + "46 bolas"): bola já encaçapada fica
+      // inativa NO CENTRO da caçapa. Sem este guard ela era testada de
+      // novo a cada passo, "caía" outra vez a cada ~0,28 s, reacendia
+      // o efeito em todas as caçapas já usadas e acumulava duplicatas
+      // no registro da tacada. Bola inativa não entra na física.
+      if (!b.active || b.falling > 0) continue;
       b.x += b.vx * dt;
       b.z += b.vz * dt;
       const sp = Math.hypot(b.vx, b.vz);
@@ -4264,6 +4330,10 @@ export class PoolGame {
   }
 
   private onPotted(b: Ball) {
+    // v2.70: idempotente. Uma bola que já caiu (caindo ou inativa) não
+    // pode "cair" de novo — era isso que reacendia as outras caçapas
+    // e inflava a contagem da faixa ("46 bolas").
+    if (!b.active || b.falling > 0) return;
     b.falling = 0.28;
     b.vx = 0;
     b.vz = 0;
@@ -4280,13 +4350,18 @@ export class PoolGame {
         pk = p;
       }
     }
-    this.spawnBurst(pk.x, 0.06, pk.z, "#f5c542", 24, 0.55);
-    this.spawnBurst(pk.x, 0.06, pk.z, (this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff", 14, 0.42);
-    if (this.cfg.ballGlow && b.n >= 1 && this.qualityTier < 2) {
-      // v2.69: encaçapar com Bolas Neon acende a caçapa na cor da bola
-      const neonColor = b.n === 8 ? "#8b5cf6" : ((this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff");
-      this.spawnBurst(pk.x, 0.08, pk.z, neonColor, this.qualityTier === 1 ? 12 : 20, 0.62, 1.5);
-      this.spawnRing(pk.x, pk.z, new THREE.Color(neonColor).getHex(), 0.42);
+    const neonPot = this.cfg.ballGlow === true && b.n >= 1;
+    const neonColor = b.n === 8 ? "#8b5cf6" : ((this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff");
+    if (neonPot) {
+      // v2.70: UM brilho só, curto e discreto, só nesta caçapa — sem
+      // empilhar faísca dourada + cor da bola + neon + anel gigante.
+      if (this.qualityTier < 2) {
+        this.spawnBurst(pk.x, 0.07, pk.z, neonColor, this.qualityTier === 1 ? 7 : 10, 0.34, 1.05, 0.55);
+        this.spawnRing(pk.x, pk.z, new THREE.Color(neonColor).getHex(), 0.16, 0.38, 0.5);
+      }
+    } else {
+      this.spawnBurst(pk.x, 0.06, pk.z, "#f5c542", 12, 0.42, 1.5, 0.7);
+      this.spawnBurst(pk.x, 0.06, pk.z, (this.cfg.ballColors ?? BALL_COLORS)[b.n] ?? "#ffffff", 8, 0.32, 1.5, 0.7);
     }
     if (this.activeFireShot) {
       // Tridente Flamejante: the pocket ERUPTS in fire — a triple burst
@@ -4308,11 +4383,16 @@ export class PoolGame {
       this.flash.color.set(0xffd97a);
       this.flash.position.set(pk.x, 0.4, pk.z);
       this.flash.intensity = 30;
+    } else if (neonPot) {
+      // flash pontual e fraco só na caçapa da queda (v2.70)
+      this.flash.color.set(neonColor);
+      this.flash.position.set(pk.x, 0.32, pk.z);
+      this.flash.intensity = this.qualityTier < 2 ? 7 : 0;
     } else {
-      this.spawnRing(pk.x, pk.z, 0xf5c542, 0.34);
+      this.spawnRing(pk.x, pk.z, 0xf5c542, 0.19, 0.4, 0.55);
       this.flash.color.set(0xffd97a);
       this.flash.position.set(pk.x, 0.4, pk.z);
-      this.flash.intensity = 30;
+      this.flash.intensity = 12;
     }
     // fun skins celebrate the pot in their own language
     if (this.activeSkinShot === "glove") {
@@ -4348,6 +4428,7 @@ export class PoolGame {
       this.flash.intensity = 30;
     }
     if (
+      !neonPot &&
       (this.activeSkinShot === null || this.elementalCue) &&
       this.activeHumanShot &&
       !this.activeFireShot &&
@@ -4368,7 +4449,7 @@ export class PoolGame {
     }
     if (b.n === 0) {
       this.shotRec.cuePotted = true;
-    } else {
+    } else if (!this.shotRec.potted.includes(b.n)) {
       this.shotRec.potted.push(b.n);
     }
     // count it NOW: the plates and the score update the moment the ball
@@ -4809,7 +4890,7 @@ export class PoolGame {
       }
       return;
     }
-    const ownPotted = rec.potted.filter((n) => {
+    const ownPotted = [...new Set(rec.potted)].filter((n) => {
       if (n === 8) return false;
       if (!this.groups[shooter]) return true; // open table
       return ballGroup(n) === this.groups[shooter];

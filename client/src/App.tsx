@@ -2222,7 +2222,7 @@ function GameScreen({
                     : isLive
                       ? tr("Vez de {name}", { name: cfg.opponentName })
                       : tr("A IA está pensando…"))) +
-                  (!chatPhrase && hud.subMessage && hud.subMessage.length <= 18 ? ` · ${hud.subMessage}` : "")}
+                  (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 42 ? ` · ${hud.subMessage}` : "")}
             </p>
           </div>
         </div>
@@ -3671,7 +3671,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.69</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.70</p>
           </div>
         </Modal>
       )}

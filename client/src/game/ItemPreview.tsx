@@ -426,11 +426,11 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
           fontSize: fitSize * 0.5,
           color: "#141419",
           background: striped
-            ? `linear-gradient(180deg, #f8f7f2 20%, ${color} 20%, ${color} 80%, #f8f7f2 80%)`
+            ? `linear-gradient(180deg, #f8f7f2 12%, ${color} 12%, ${color} 88%, #f8f7f2 88%)`
             : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%), ${color}`,
           border: "1px solid rgba(0,0,0,0.5)",
           boxShadow: glow
-            ? `inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 0 14px ${color}, 0 0 6px ${color}, 0 0 22px ${color}66`
+            ? `inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 0 10px ${color}, 0 0 4px ${color}`
             : "inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 1px 3px rgba(0,0,0,0.5)",
         }}
         role="img"
@@ -438,7 +438,7 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
       >
         <span
           className="flex items-center justify-center rounded-full"
-          style={{ width: fitSize * 0.62, height: fitSize * 0.62, background: disc, lineHeight: 1 }}
+          style={{ width: fitSize * 0.54, height: fitSize * 0.54, background: disc, lineHeight: 1 }}
         >
           {n}
         </span>

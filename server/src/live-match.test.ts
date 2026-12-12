@@ -237,6 +237,29 @@ describe("falta da branca (v2.65)", () => {
     expect(next.turnSeat).toBe(0);
     expect(next.ballInHandSeat).toBeNull();
   });
+
+  test("v2.70: duplicata na lista de encaçapadas não infla a faixa", () => {
+    const prev = initialLiveState("8ball", 0, Date.now());
+    const balls = buildRack("8ball").map((b) => {
+      if (b.n === 1 || b.n === 2) return { ...b, active: false };
+      if (b.n === 0) return { ...b, x: -0.5, z: 0.1 };
+      return { ...b };
+    });
+    const next = resolveLiveShot(
+      prev,
+      0,
+      {
+        potted: [1, 1, 2, 2, 1, 2],
+        cuePotted: false,
+        firstHit: 1,
+        anyHit: true,
+        railAfterHit: true,
+        balls,
+      },
+      "8ball",
+    );
+    expect(next.message).toBe("Mandou bem! 2 bolas — joga de novo");
+  });
 });
 
 describe("fila pública sem confirmação + falta da branca no fluxo (v2.65)", () => {
