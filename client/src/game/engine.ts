@@ -292,7 +292,6 @@ function makeBallTexture(
   n: number,
   colors: Record<number, string> = BALL_COLORS,
   disc = "#f8f7f2",
-  glow = false,
 ): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   // v2.70: volta a 512×256 só nas bolas. A 256×128 da v2.68 borrava o
@@ -317,9 +316,11 @@ function makeBallTexture(
     g.fillRect(0, 0, 512, 256);
     if (striped) {
       g.fillStyle = color;
-      // faixa mais larga: a cor manda na bola; o branco vira só as
-      // calotas da listrada, não metade da superfície visível
-      g.fillRect(0, glow ? 34 : 44, 512, glow ? 188 : 168);
+      // v2.71: faixa clássica no meio e calotas brancas grandes.
+      // A faixa larga da v2.70 fazia 9–15 parecerem lisas de cima,
+      // sobretudo no conjunto neon; agora o branco manda nas pontas
+      // e a cor fica como uma faixa inequívoca no centro.
+      g.fillRect(0, 76, 512, 104);
     }
     // Discos do número menores (v2.70): antes o disco branco ocupava
     // quase toda a face e a bola lia como branca com um anelzinho.
@@ -352,7 +353,6 @@ function makeBallCapTexture(
   n: number,
   colors: Record<number, string> = BALL_COLORS,
   disc = "#f8f7f2",
-  glow = false,
 ): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 160;
@@ -364,40 +364,35 @@ function makeBallCapTexture(
     g.beginPath();
     g.arc(80, 80, r, 0, Math.PI * 2);
   };
-  // v2.70: a vista de cima é quase só este cap. Antes ele era um disco
-  // branco enorme com um anel colorido fino — a causa direta das
-  // "bolas apagadas". Agora a cor satura o cap inteiro (listradas
-  // mantêm a faixa/calotas) e o número fica num disco central menor.
+  // v2.71: a vista de cima é quase só este cap, por isso ele precisa
+  // separar os grupos de relance: lisa = disco totalmente colorido;
+  // listrada = base branca com faixa colorida só no meio. Vale também
+  // para o neon — halo/rastro dão o brilho sem pintar a bola inteira.
+  // Nas Douradas, a base branca + faixa preta separa das lisas douradas.
   circle(76);
-  g.fillStyle = striped && !glow ? disc : color;
+  g.fillStyle = striped ? "#f8f7f2" : color;
   g.fill();
   if (striped) {
     g.save();
     circle(76);
     g.clip();
-    if (glow) {
-      // neon listrada: campo colorido vivo, com calotas brancas finas
-      // só nas bordas para ainda ler como listrada de cima
-      g.fillStyle = "#f8f7f2";
-      g.fillRect(0, 0, 160, 17);
-      g.fillRect(0, 143, 160, 17);
-    } else {
-      g.fillStyle = color;
-      g.fillRect(0, 34, 160, 92);
-    }
+    g.fillStyle = color;
+    g.fillRect(0, 48, 160, 64);
     g.restore();
+  } else {
+    // anel externo na cor pura só nas lisas; nas listradas ele
+    // fecharia o desenho e voltaria a parecer uma bola cheia.
+    circle(72);
+    g.lineWidth = 8;
+    g.strokeStyle = color;
+    g.stroke();
   }
-  // anel externo na cor pura + contorno escuro fino para separar da mesa clara
-  circle(72);
-  g.lineWidth = 8;
-  g.strokeStyle = color;
-  g.stroke();
   circle(76);
   g.lineWidth = 3;
   g.strokeStyle = "rgba(8,10,18,0.65)";
   g.stroke();
   // disco central do número: legível, mas sem apagar a bola
-  circle(40);
+  circle(37);
   g.fillStyle = disc;
   g.fill();
   g.lineWidth = 3;
@@ -1674,7 +1669,7 @@ export class PoolGame {
       // v2.69: a 8 é preta — o neon dela é violeta, senão o halo some.
       const neonColor = n === 8 ? "#8b5cf6" : (ballColors[n] ?? "#ffffff");
       const mat = new THREE.MeshPhysicalMaterial({
-        map: makeBallTexture(n, ballColors, ballDisc, neon),
+        map: makeBallTexture(n, ballColors, ballDisc),
         roughness: neon ? 0.16 : 0.1,
         metalness: 0,
         clearcoat: neon ? 0.65 : 0.9,
@@ -1699,7 +1694,7 @@ export class PoolGame {
         cap = new THREE.Mesh(
           new THREE.CircleGeometry(BALL_R * 0.96, 28),
           new THREE.MeshBasicMaterial({
-            map: makeBallCapTexture(n, ballColors, ballDisc, neon),
+            map: makeBallCapTexture(n, ballColors, ballDisc),
             transparent: true,
             depthWrite: false,
           }),

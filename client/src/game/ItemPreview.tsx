@@ -426,7 +426,7 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
           fontSize: fitSize * 0.5,
           color: "#141419",
           background: striped
-            ? `linear-gradient(180deg, #f8f7f2 12%, ${color} 12%, ${color} 88%, #f8f7f2 88%)`
+            ? `linear-gradient(180deg, #f8f7f2 29%, ${color} 29%, ${color} 71%, #f8f7f2 71%)`
             : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%), ${color}`,
           border: "1px solid rgba(0,0,0,0.5)",
           boxShadow: glow
