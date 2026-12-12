@@ -30,19 +30,14 @@ import batUrl from "../assets/skull-bat.glb";
 import staffUrl from "../assets/gohan-staff.glb";
 import iconUrl from "../assets/saiyan-icon.glb";
 import frameUrl from "../assets/gem-frame.glb";
-import blackAnimeUrl from "../assets/black-anime.glb";
 
-export type ModelKey = "skullbat" | "gohanstaff" | "saiyanicon" | "gemframe" | "blackanime";
+export type ModelKey = "skullbat" | "gohanstaff" | "saiyanicon" | "gemframe";
 
 const MODELS: Record<ModelKey, { url: string; emissive?: string; intensity?: number }> = {
   skullbat: { url: batUrl, emissive: "#39ff14", intensity: 0.55 },
   gohanstaff: { url: staffUrl, emissive: "#38bdf8", intensity: 0.5 },
   saiyanicon: { url: iconUrl },
   gemframe: { url: frameUrl },
-  // Versão 2.74: a alabarda black anime que o dono mandou — asa para
-  // cima (o modelo foi reorientado no build: ponta na origem, cabo
-  // para -Z, asa para +Y), runas vermelhas brilhando pelo albedo
-  blackanime: { url: blackAnimeUrl, emissive: "#ff3b1f", intensity: 0.55 },
 };
 
 const caches = new Map<ModelKey, Promise<THREE.Group | null>>();

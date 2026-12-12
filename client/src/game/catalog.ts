@@ -523,10 +523,10 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "cue-katana", name: "Taco Katana", category: "tacos", rarity: "lendario", price: 1800, currency: "gems", blurb: "Lâmina de aço brilhante com guarda dourada e cabo enrolado em vermelho.", cueColors: { shaft: "#1e293b", wrap: "#7f1d1d", tip: "#e2e8f0" }, cueGlow: "#e2e8f0", cueShape: "katana", cueDesign: "katana-art",
     stats: { precisao: 97, forca: 88, efeito: 84, controle: 95 },
     ability: { kind: "corte-luz", name: "Corte Preciso", desc: "Mostra a linha de desvio da bola branca por 9 segundos, num corte só.", uses: 2, cooldownSec: 18, durationSec: 9, color: "#e2e8f0" } },
-  // O quarto taco da v2.74: o modelo que o dono mandou (alabarda
-  // medieval black anime, asa de morcego para cima, runas vermelhas),
-  // com efeitos de fogo na lâmina. Preço definido por ele: 2.100 dima.
-  { id: "cue-black-anime", name: "Taco Black Anime", category: "tacos", rarity: "lendario", price: 2100, currency: "gems", blurb: "Alabarda negra com asa de morcego para cima, runas vermelhas e fogo na lâmina.", cueColors: { shaft: "#17121c", wrap: "#3b0a12", tip: "#ff3b30" }, cueGlow: "#ff5a00", cueShape: "blackanime", cueDesign: "red-flames",
+  // O quarto taco da v2.74, refeito na v2.75 com a textura que o
+  // dono mandou (arte dele: runas vermelhas, asa de morcego para
+  // cima, trevos) e fogo discreto. Preço definido por ele: 2.100 dima.
+  { id: "cue-black-anime", name: "Taco Black Anime", category: "tacos", rarity: "lendario", price: 2100, currency: "gems", blurb: "Taco negro com runas vermelhas, asa de morcego para cima e trevos dourados.", cueColors: { shaft: "#17121c", wrap: "#3b0a12", tip: "#ff3b30" }, cueGlow: "#ff5a00", cueShape: "blackanime", cueDesign: "red-flames",
     stats: { precisao: 95, forca: 99, efeito: 90, controle: 92 },
     ability: { kind: "tacada-ouro", name: "Fúria Flamejante", desc: "+40% de força na próxima tacada, com a asa em chamas empurrando.", uses: 2, cooldownSec: 20, powerMult: 1.4, color: "#ff5a00" } },
 ];

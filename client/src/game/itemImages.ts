@@ -10,6 +10,9 @@ import tacoRoxoNeon from "../assets/taco-roxo-neon.webp";
 import tacoCristal from "../assets/taco-cristal.webp";
 import tacoPrata from "../assets/taco-prata.webp";
 import tacoVermelho from "../assets/taco-vermelho.webp";
+// Taco Black Anime (Versão 2.75): a arte que o dono mandou, usada
+// como textura do taco (blackAnimeCue.ts) e arte do item.
+import tacoBlackAnime from "../assets/taco-black-anime.webp";
 import mesaPretaPremium from "../assets/mesa-preta-premium.webp";
 import skinSabre from "../assets/skin-sabre.webp";
 import skinCaneta from "../assets/skin-caneta.webp";
@@ -88,6 +91,7 @@ export const ITEM_IMAGES: Record<string, string> = {
   "cue-crystal": tacoCristal,
   "cue-silver": tacoPrata,
   "cue-red": tacoVermelho,
+  "cue-black-anime": tacoBlackAnime,
   "table-black": mesaPretaPremium,
   "skin-sabre-pixel": skinSabre,
   "skin-caneta-dourada": skinCaneta,

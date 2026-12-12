@@ -14,6 +14,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { BALL_COLORS, ELEMENTAL_SHAPES, type CueAbility, type CueDesign, type CueShape, type CueStats } from "./catalog";
 import { cueSurface } from "./cueArt";
 import { loadModel } from "./models";
+import { buildBlackAnimeCue } from "./blackAnimeCue";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
@@ -40,17 +41,6 @@ const MODEL_CUE_FX = {
     flameFrom: -0.92,
     crownZ: -1.44,
     fallback: { shaft: 0x0b1e3a, tip: 0xf5c542, glow: "#38bdf8" },
-  },
-  // Versão 2.74: a alabarda black anime do dono — asa de morcego para
-  // CIMA (pedido dele), fogo de verdade na lâmina/asa e luz quente
-  // derramando na bola branca e no feltro
-  blackanime: {
-    scale: 0.74, // the halberd is 2.4 long → ≈1.78 on the table
-    tints: ["#ffffff", "#ffd23e", "#ff8c2a", "#ff5a00", "#ffb37a"],
-    light: 0xff5a00,
-    flameFrom: -0.78,
-    crownZ: -1.24,
-    fallback: { shaft: 0x17121c, tip: 0xff3b30, glow: "#ff5a00" },
   },
 } as const;
 
@@ -1308,9 +1298,11 @@ export class PoolGame {
    * silhouette): it is the skin whose shop art is wreathed in flames, so
    * it — and only it — gets the full fire treatment in a match. */
   private get fireCue(): boolean {
-    // Versão 2.74: a alabarda black anime entra no tratamento de fogo
-    // (respiração das runas, rastro de fogo na tacada, pool de chamas)
-    return this.cfg.cueShape === "trident" || this.cfg.cueShape === "blackanime";
+    // Versão 2.75: o Black Anime SAI do tratamento de fogo pesado —
+    // pedido do dono: pouco fogo, discreto, sem atrapalhar a visão
+    // do taco, das bolas e da mira. Ele fica só com as chaminhas
+    // contidas do construtor (blackAnimeCue.ts).
+    return this.cfg.cueShape === "trident";
   }
 
   /** Coleção Elemental: the 12 elemental skins have no bespoke particle
@@ -1816,7 +1808,11 @@ export class PoolGame {
     // Venom's skull baseball bat and the Passe Dragon's Gohan staff —
     // ARE the cue, replacing the procedural build entirely (see
     // buildModelCue).
-    if (this.cfg.cueShape === "skullbat" || this.cfg.cueShape === "gohanstaff" || this.cfg.cueShape === "blackanime") {
+    if (this.cfg.cueShape === "blackanime") {
+      this.buildBlackAnime();
+      return;
+    }
+    if (this.cfg.cueShape === "skullbat" || this.cfg.cueShape === "gohanstaff") {
       this.buildModelCue(this.cfg.cueShape);
       return;
     }
@@ -2913,6 +2909,26 @@ export class PoolGame {
     this.scene.add(this.cuePivot);
   }
 
+  /** Taco Black Anime (Versão 2.75): refeito com a textura que o
+   * dono mandou (blackAnimeCue.ts) — a arte dele aplicada no taco,
+   * núcleo 3D discreto por baixo, asa para o lado de cima visível na
+   * câmera da partida e fogo contido, sem nuvem cobrindo o taco. */
+  private buildBlackAnime() {
+    const built = buildBlackAnimeCue(makeFlameTexture());
+    this.cueMesh.add(built.group);
+    this.cueMats = built.mats;
+    this.flameSprites.push(...built.flames);
+    // luz quente fraca, só um toque — sem ofuscar a mesa
+    const warm = new THREE.PointLight(0xff5a00, 1.1, 1.1, 1.8);
+    warm.position.set(0.15, 0.12, -1.2);
+    this.cueMesh.add(warm);
+    const tilt = new THREE.Group();
+    tilt.rotation.x = 0.13;
+    tilt.add(this.cueMesh);
+    this.cuePivot.add(tilt);
+    this.scene.add(this.cuePivot);
+  }
+
   /** Model cues (Versão 2.29/2.30): the cue IS one of the owner's real
    * 3D models — the Venom's skull baseball bat or the Passe Dragon's
    * Gohan staff, from the GLB files he rendered and sent
@@ -2930,7 +2946,7 @@ export class PoolGame {
    * and lands on the cue group the moment it arrives; if the file ever
    * fails, a plain cue in the item's colours takes its place so the
    * player is never left cueless. */
-  private buildModelCue(kind: "skullbat" | "gohanstaff" | "blackanime") {
+  private buildModelCue(kind: "skullbat" | "gohanstaff") {
     const fx = MODEL_CUE_FX[kind];
     const tex = makeFlameTexture();
     const addFlame = (x: number, y: number, z: number, size: number, tint: string) => {
@@ -2966,23 +2982,6 @@ export class PoolGame {
     addFlame(-0.055, 0.06, fx.crownZ, 0.16, fx.tints[0]!);
     addFlame(0.055, 0.06, fx.crownZ, 0.16, fx.tints[1]!);
     addFlame(0, 0.095, fx.crownZ - 0.08, 0.19, fx.tints[2]!);
-    if (kind === "blackanime") {
-      // Fogo na ASA (pedido do dono: "efeitos de fogo nele, deixa bem
-      // bonito"): línguas de chama subindo pela borda de cima da asa
-      // de morcego — a asa aponta para +Y e ocupa z ≈ -1.0..-1.5, com
-      // o topo a ~0.26 acima do cabo — mais brasas em volta da caveira
-      // e do cabo enrolado. Sprites baratos do mesmo sistema; no nível
-      // de qualidade mais fraco metade some (ver o flicker).
-      const wing: Array<[number, number, number, number]> = [
-        // x, y, z, tamanho
-        [0, 0.24, -1.02, 0.17], [0, 0.28, -1.14, 0.2], [0, 0.27, -1.26, 0.19],
-        [0, 0.23, -1.38, 0.17], [0, 0.18, -1.48, 0.15],
-        [-0.045, 0.16, -1.08, 0.14], [0.045, 0.16, -1.2, 0.14],
-        [-0.045, 0.14, -1.34, 0.13], [0.045, 0.12, -1.44, 0.12],
-        [0, 0.1, -1.56, 0.14], [-0.04, 0.07, -1.66, 0.12], [0.04, 0.07, -1.74, 0.11],
-      ];
-      wing.forEach(([x, y, z, size], i) => addFlame(x, y, z, size, fx.tints[i % fx.tints.length]!));
-    }
     // signature-colour light spilling from the model onto the cue
     // ball and the cloth
     const glowLight = new THREE.PointLight(fx.light, 5, 1.9, 1.7);
@@ -6075,7 +6074,7 @@ export class PoolGame {
         const w2 = Math.sin(now / 53 * f.speed + f.phase * 1.7);
         f.s.scale.set(f.base * 0.66 * (1 + 0.16 * w2), f.base * (1 + 0.3 * w1 + 0.1 * w2), 1);
         const mat = f.s.material as THREE.SpriteMaterial;
-        mat.opacity = 0.78 + 0.22 * (0.5 + 0.5 * w1);
+        mat.opacity = ((mat.userData.baseOpacity as number | undefined) ?? 0.92) * (0.82 + 0.18 * (0.5 + 0.5 * w1));
         mat.rotation = 0.16 * Math.sin(now / 140 * f.speed + f.phase);
       }
     }

@@ -511,7 +511,7 @@ const SHAPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "broom", label: "Vassoura — cerdas de palha amarradas" },
   { value: "rocketship", label: "Foguete Espacial — janelinha, aletas e chama" },
   { value: "katana", label: "Katana — lâmina de aço e tsuba dourada" },
-  { value: "blackanime", label: "Black Anime — alabarda do dono, asa para cima e fogo" },
+  { value: "blackanime", label: "Black Anime — textura do dono, asa para cima e fogo discreto" },
 ];
 
 const DESIGN_OPTIONS: Array<{ value: string; label: string }> = [

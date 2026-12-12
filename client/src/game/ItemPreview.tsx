@@ -6,6 +6,7 @@ import * as THREE from "three";
 import type { CueShape, ShopItem } from "./catalog";
 import { cueSurface } from "./cueArt";
 import { loadModel } from "./models";
+import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { makeFeltTexture, makeFlameTexture, makeWoodTexture } from "./engine";
 import { tr } from "../i18n";
 
@@ -776,7 +777,31 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         }
         return g;
       };
-      if (item.cueShape === "skullbat" || item.cueShape === "gohanstaff" || item.cueShape === "blackanime") {
+      if (item.cueShape === "blackanime") {
+        // Versão 2.75: o Black Anime usa a TEXTURA que o dono mandou
+        // (blackAnimeCue.ts) — o mesmo taco da partida, na diagonal da
+        // arte dele (ponta no alto à direita, asa para cima, trevo da
+        // ponteira embaixo), girando como todo taco da aba Tacos.
+        // Fogo discreto, só um toque na asa e na ponteira.
+        const built = buildBlackAnimeCue(makeFlameTexture());
+        const holder = new THREE.Group();
+        const wingDir = new THREE.Vector3(-0.83, 0.55, 0).normalize();
+        const tipDir = new THREE.Vector3(0.55, 0.83, 0).normalize();
+        const normal = new THREE.Vector3().crossVectors(tipDir, wingDir).normalize();
+        // normal deve apontar para a câmera (+Z); se inverter, espelha
+        if (normal.z < 0) normal.negate();
+        const basis = new THREE.Matrix4().makeBasis(wingDir, normal, tipDir);
+        holder.quaternion.setFromRotationMatrix(basis);
+        holder.scale.setScalar(2.5);
+        // centro do taco (z local -0,92) no centro do card
+        holder.position.copy(tipDir.clone().multiplyScalar(0.92 * 2.5));
+        holder.add(built.group);
+        group.add(holder);
+        previewFlames.push(...built.flames);
+        const warm = new THREE.PointLight(0xff5a00, 1.6, 5, 1.8);
+        warm.position.set(0, 0.6, 1.4);
+        group.add(warm);
+      } else if (item.cueShape === "skullbat" || item.cueShape === "gohanstaff") {
         // Model cues (Versão 2.29/2.30): the preview shows the owner's
         // REAL 3D model, the same skull baseball bat / Gohan staff that
         // enters the match, standing upright with the emblem facing the
@@ -796,41 +821,8 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         group.add(fallback);
         const holder = new THREE.Group();
         holder.rotation.x = Math.PI / 2; // butt up, emblem toward the camera
-        // Black Anime (v2.74): butt/asa para CIMA na loja também, como
-        // o dono pediu — a asa de morcego fica no topo do card, de
-        // frente para a câmera, girando com o taco (aba Tacos gira)
-        holder.scale.setScalar(item.cueShape === "skullbat" ? 1.8 : item.cueShape === "blackanime" ? 1.62 : 1.46);
         holder.position.y = -1.95;
         group.add(holder);
-        if (item.cueShape === "blackanime") {
-          // fogo na asa também na prévia da loja: os mesmos sprites de
-          // chama da partida, no quadro local do modelo (asa para +Y,
-          // z ≈ -1.35..-2.0 no modelo de 2.4), tremulando no loop
-          const tex = makeFlameTexture();
-          const tints = ["#ffffff", "#ffd23e", "#ff8c2a", "#ff5a00", "#ffb37a"];
-          const wing: Array<[number, number, number, number]> = [
-            [0, 0.32, -1.38, 0.24], [0, 0.38, -1.54, 0.28], [0, 0.36, -1.7, 0.27],
-            [0, 0.31, -1.86, 0.24], [0, 0.24, -2.0, 0.21],
-            [-0.06, 0.22, -1.46, 0.19], [0.06, 0.22, -1.62, 0.19],
-            [-0.06, 0.19, -1.8, 0.18], [0.06, 0.16, -1.94, 0.17],
-          ];
-          wing.forEach(([x, y, z, size], i) => {
-            const mat = new THREE.SpriteMaterial({
-              map: tex, color: new THREE.Color(tints[i % tints.length]!),
-              transparent: true, opacity: 0.92, depthWrite: false,
-              blending: THREE.AdditiveBlending,
-            });
-            const spr = new THREE.Sprite(mat);
-            spr.position.set(x, y, z);
-            spr.scale.set(size * 0.66, size, 1);
-            spr.renderOrder = 9;
-            holder.add(spr);
-            previewFlames.push({ s: spr, base: size, phase: Math.random() * Math.PI * 2, speed: 1.1 + Math.random() * 0.8 });
-          });
-          const warm = new THREE.PointLight(0xff5a00, 6, 6, 1.8);
-          warm.position.set(0, 1.2, 1.2);
-          group.add(warm);
-        }
         void loadModel(item.cueShape).then((root) => {
           if (disposed || !root) return;
           group.remove(fallback);
@@ -852,7 +844,8 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         group.scale.setScalar(0.60);
         group.position.y = 0.30;
       }
-      group.rotation.z = 0.35;
+      group.rotation.z = item.cueShape === "blackanime" ? 0 : 0.35;
+      if (item.cueShape === "blackanime") group.scale.setScalar(0.82);
       camera.position.set(0, 0.1, 4.9);
     } else if (item.modelKey) {
       // Passe Dragon display models: the owner's medal and gem-frame
@@ -946,7 +939,8 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const w1 = Math.sin(t / 90 * f.speed + f.phase);
         const w2 = Math.sin(t / 53 * f.speed + f.phase * 1.7);
         f.s.scale.set(f.base * 0.66 * (1 + 0.16 * w2), f.base * (1 + 0.3 * w1 + 0.1 * w2), 1);
-        (f.s.material as THREE.SpriteMaterial).opacity = 0.78 + 0.22 * (0.5 + 0.5 * w1);
+        const fm = f.s.material as THREE.SpriteMaterial;
+        fm.opacity = ((fm.userData.baseOpacity as number | undefined) ?? 0.92) * (0.82 + 0.18 * (0.5 + 0.5 * w1));
       }
       renderer.render(scene, camera);
     };

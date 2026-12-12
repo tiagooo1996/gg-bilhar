@@ -1053,7 +1053,7 @@ const ITEM_BLURB_EN: Record<string, string> = {
   "cue-vassoura": "A real broom: wooden handle and straw bristles tied at the end.",
   "cue-foguete-espacial": "White and red rocket with a little window, blue fins and a live flame at the tail.",
   "cue-katana": "Shining steel blade with a golden guard and a red-wrapped handle.",
-  "cue-black-anime": "Black halberd with its bat wing up, red runes and fire on the blade.",
+  "cue-black-anime": "Black cue with red runes, a bat wing pointing up and golden clovers.",
   "cue-classic": "The everyday cue: light wood, firm grip.",
   "cue-pro-black": "Matte black finish with steel details.",
   "cue-neon": "Metallic black body with live purple neon circuits and a bright hexagonal grip.",
