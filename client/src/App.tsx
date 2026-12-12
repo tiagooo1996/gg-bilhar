@@ -325,7 +325,8 @@ function BallDot({ n, size = 18, colors = BALL_COLORS, disc = "#f8f7f2" }: { n: 
         width: size,
         height: size,
         fontSize: size * 0.56,
-        color: "#141419",
+        letterSpacing: n >= 10 ? "-0.06em" : undefined,
+        color: "#0a0a10",
         background: striped
           ? `linear-gradient(180deg, #f8f7f2 20%, ${color} 20%, ${color} 80%, #f8f7f2 80%)`
           : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%), ${color}`,
@@ -337,7 +338,7 @@ function BallDot({ n, size = 18, colors = BALL_COLORS, disc = "#f8f7f2" }: { n: 
     >
       <span
         className="flex items-center justify-center rounded-full"
-        style={{ width: size * 0.64, height: size * 0.64, background: disc, lineHeight: 1 }}
+        style={{ width: size * 0.7, height: size * 0.7, background: disc, lineHeight: 1, border: "1px solid rgba(10,10,16,0.45)" }}
       >
         {n}
       </span>
@@ -3837,7 +3838,7 @@ function Lobby({
               onClick={switchProfile}
             >
               <LogIn size={18} className="shrink-0" />{tr("Trocar de perfil")}</button>
-            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.72</p>
+            <p className="pt-1 text-center text-xs font-bold text-[var(--dim)]">GG Bilhar v2.73</p>
           </div>
         </Modal>
       )}

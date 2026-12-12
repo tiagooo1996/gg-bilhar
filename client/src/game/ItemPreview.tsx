@@ -486,8 +486,10 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
         style={{
           width: fitSize,
           height: fitSize,
-          fontSize: fitSize * 0.5,
-          color: "#141419",
+          // v2.73: número maior também na prévia da loja
+          fontSize: fitSize * 0.52,
+          letterSpacing: n >= 10 ? "-0.06em" : undefined,
+          color: "#0a0a10",
           background: striped
             ? `linear-gradient(180deg, #f8f7f2 29%, ${color} 29%, ${color} 71%, #f8f7f2 71%)`
             : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%), ${color}`,
@@ -501,7 +503,7 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
       >
         <span
           className="flex items-center justify-center rounded-full"
-          style={{ width: fitSize * 0.54, height: fitSize * 0.54, background: disc, lineHeight: 1 }}
+          style={{ width: fitSize * 0.68, height: fitSize * 0.68, background: disc, lineHeight: 1, border: "1px solid rgba(10,10,16,0.45)" }}
         >
           {n}
         </span>

@@ -324,21 +324,23 @@ function makeBallTexture(
       // e a cor fica como uma faixa inequívoca no centro.
       g.fillRect(0, 76, 512, 104);
     }
-    // Discos do número menores (v2.70): antes o disco branco ocupava
-    // quase toda a face e a bola lia como branca com um anelzinho.
+    // v2.73: número bem maior (pedido do dono — no celular o número
+    // estava minúsculo). Disco de 42→54 e fonte 900 bem mais alta,
+    // sem voltar ao disco gigante da v2.69 que apagava a cor da bola:
+    // ainda sobra cor/faixa em volta para separar lisas de listradas.
     for (const cx of [128, 384]) {
       g.fillStyle = disc;
       g.beginPath();
-      g.arc(cx, 128, 42, 0, Math.PI * 2);
+      g.arc(cx, 128, 54, 0, Math.PI * 2);
       g.fill();
-      g.lineWidth = 5;
-      g.strokeStyle = "rgba(10,10,16,0.55)";
+      g.lineWidth = 6;
+      g.strokeStyle = "rgba(10,10,16,0.6)";
       g.stroke();
-      g.fillStyle = "#141419";
-      g.font = "bold 58px Arial, sans-serif";
+      g.fillStyle = "#0a0a10";
+      g.font = `900 ${n >= 10 ? 66 : 80}px Arial, sans-serif`;
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.fillText(String(n), cx, 131);
+      g.fillText(String(n), cx, 132);
     }
   }
   const tex = new THREE.CanvasTexture(c);
@@ -357,54 +359,60 @@ function makeBallCapTexture(
   disc = "#f8f7f2",
 ): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 160;
-  c.height = 160;
+  // v2.73: canvas 256 (era 160) para o número grande não borrar.
+  c.width = 256;
+  c.height = 256;
   const g = c.getContext("2d")!;
   const color = colors[n] ?? "#888";
   const striped = n >= 9;
   const circle = (r: number) => {
     g.beginPath();
-    g.arc(80, 80, r, 0, Math.PI * 2);
+    g.arc(128, 128, r, 0, Math.PI * 2);
   };
   // v2.71: a vista de cima é quase só este cap, por isso ele precisa
   // separar os grupos de relance: lisa = disco totalmente colorido;
   // listrada = base branca com faixa colorida só no meio. Vale também
   // para o neon — halo/rastro dão o brilho sem pintar a bola inteira.
   // Nas Douradas, a base branca + faixa preta separa das lisas douradas.
-  circle(76);
+  circle(122);
   g.fillStyle = striped ? "#f8f7f2" : color;
   g.fill();
   if (striped) {
     g.save();
-    circle(76);
+    circle(122);
     g.clip();
     g.fillStyle = color;
-    g.fillRect(0, 48, 160, 64);
+    g.fillRect(0, 77, 256, 102);
     g.restore();
   } else {
     // anel externo na cor pura só nas lisas; nas listradas ele
     // fecharia o desenho e voltaria a parecer uma bola cheia.
-    circle(72);
-    g.lineWidth = 8;
+    circle(115);
+    g.lineWidth = 13;
     g.strokeStyle = color;
     g.stroke();
   }
-  circle(76);
-  g.lineWidth = 3;
+  circle(122);
+  g.lineWidth = 5;
   g.strokeStyle = "rgba(8,10,18,0.65)";
   g.stroke();
-  // disco central do número: legível, mas sem apagar a bola
-  circle(37);
+  // v2.73: disco do número bem maior — 61% do diâmetro da bola (era
+  // 49%) — e fonte 900 com ~40% (dois dígitos) a ~48% (um dígito) do
+  // diâmetro. No celular a bola tem ~30px: o número passa de ~10px
+  // para ~13–15px de altura, legível de relance sem zoom. Ainda sobra
+  // um anel colorido grosso nas lisas e branco+faixa nas listradas,
+  // então a separação de grupos da v2.71 continua óbvia.
+  circle(74);
   g.fillStyle = disc;
   g.fill();
-  g.lineWidth = 3;
-  g.strokeStyle = "rgba(10,10,16,0.5)";
+  g.lineWidth = 5;
+  g.strokeStyle = "rgba(10,10,16,0.6)";
   g.stroke();
-  g.fillStyle = "#141419";
-  g.font = "bold 52px Arial, sans-serif";
+  g.fillStyle = "#0a0a10";
+  g.font = `900 ${n >= 10 ? 102 : 124}px Arial, sans-serif`;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(String(n), 80, 83);
+  g.fillText(String(n), 128, 133);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
