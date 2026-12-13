@@ -117,6 +117,10 @@ export const profiles = pgTable("profiles", {
   vipDailyDay: text("vip_daily_day").notNull().default(""),
   starterPackClaimed: integer("starter_pack_claimed").notNull().default(0),
   chestCount: integer("chest_count").notNull().default(0),
+  // Frases rápidas equipadas (v2.93, migração 0032/0019): JSON com até
+  // 5 ids de frase; vazio = as grátis padrão. As compradas moram no
+  // inventário como itemId "frase-<id>".
+  quickPhrases: text("quick_phrases").notNull().default(""),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),

@@ -35,7 +35,7 @@ describe("v2.92 Moldura VIP com arte própria", () => {
     expect(app).toContain('<FrameArt kind="vip" size={40} />');
   });
 
-  test("rodapé v2.92", () => {
-    expect(app).toContain("GG Bilhar v2.92</p>");
+  test("rodapé v2.93", () => {
+    expect(app).toContain("GG Bilhar v2.93</p>");
   });
 });

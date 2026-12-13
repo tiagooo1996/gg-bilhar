@@ -34,6 +34,7 @@ import {
   Wallet,
   X,
   Zap,
+  MessageCircle,
 } from "lucide-react";
 import { api, type ApiResponse } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -1370,6 +1371,156 @@ function PremiumEditor({ toast, callerId }: { toast: (m: string) => void; caller
           Entregar baús
         </button>
       </div>
+    </div>
+  );
+}
+
+
+// ------------------------------------------------------ Frases rápidas --
+// Versão 2.93: o dono edita o catálogo de frases do chat rápido —
+// texto, preço, moeda/diamante, raridade, grátis ou paga, ativa ou
+// desativada, frase nova e remoção. Vale na hora na loja e na partida.
+type QuickPhrasesConfigData = ApiResponse<typeof api, "adminGetSettings">["quickPhrasesConfig"];
+type QuickPhraseData = QuickPhrasesConfigData["phrases"][number];
+
+function PhrasesEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
+  const [draft, setDraft] = useState<QuickPhrasesConfigData | null>(null);
+  const config = draft ?? settingsQ.data?.quickPhrasesConfig ?? null;
+
+  const save = useMutation({
+    mutationFn: async () => api.adminUpdateQuickPhrases({ ...adminAuth(callerId), config: config! }),
+    onSuccess: () => {
+      toast("Frases salvas — já estão valendo na loja e na partida.");
+      setDraft(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["quick-phrases"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar as frases."),
+  });
+
+  if (!config) {
+    return (
+      <div className="gg-panel p-4">
+        <p className="font-black">Frases rápidas — chat da partida</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando o catálogo de frases…</p>
+      </div>
+    );
+  }
+  const setPhrase = (i: number, patch: Partial<QuickPhraseData>) =>
+    setDraft({ phrases: config.phrases.map((ph, j) => (j === i ? { ...ph, ...patch } : ph)) });
+  const removePhrase = (i: number) =>
+    setDraft({ phrases: config.phrases.filter((_, j) => j !== i) });
+  const addPhrase = () =>
+    setDraft({
+      phrases: [
+        ...config.phrases,
+        {
+          id: `frase-${Date.now().toString(36)}`,
+          text: "Nova frase!",
+          price: 1000,
+          currency: "coins",
+          free: false,
+          active: true,
+          rarity: "raro",
+        },
+      ],
+    });
+  const freeActive = config.phrases.filter((ph) => ph.free && ph.active).length;
+
+  return (
+    <div className="gg-panel p-4">
+      <p className="font-black">Frases rápidas — chat da partida</p>
+      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+        As frases grátis todo mundo tem; as pagas vendem na Loja → Frases em moedas ou diamantes e cada
+        jogador equipa no máximo 5. Desativar tira a frase da loja e do menu (quem comprou continua dono).
+        Remover apaga do catálogo para sempre. Deixe pelo menos uma grátis ativa.
+      </p>
+      <p className="mt-2 text-xs font-black text-[var(--gold)]">
+        {config.phrases.length} frases no catálogo • {freeActive} grátis ativa(s)
+      </p>
+
+      <div className="mt-3 space-y-2">
+        {config.phrases.map((ph, i) => (
+          <div key={ph.id} className="rounded-xl border border-[var(--border)] bg-black/30 p-3" style={!ph.active ? { opacity: 0.55 } : undefined}>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[rgba(168,85,247,0.55)] bg-[rgba(30,16,56,0.92)] px-3 py-1 text-sm font-black break-words text-white">
+                {ph.text || "…"}
+              </span>
+              <span className="ml-auto shrink-0 text-[10px] font-bold text-[var(--dim)]">{ph.id}</span>
+            </div>
+            <label className="mt-2 block">
+              <span className={labelCls}>Texto da frase</span>
+              <input
+                className={inputCls}
+                value={ph.text}
+                maxLength={40}
+                onChange={(e) => setPhrase(i, { text: e.target.value })}
+                aria-label={`Texto da frase ${ph.id}`}
+              />
+            </label>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <NumField label="Preço" value={String(ph.price)} onChange={(v) => setPhrase(i, { price: Math.max(0, intOf(v)) })} min={0} />
+              <label className="block">
+                <span className={labelCls}>Moeda</span>
+                <select
+                  className={inputCls}
+                  value={ph.currency}
+                  onChange={(e) => setPhrase(i, { currency: e.target.value as QuickPhraseData["currency"] })}
+                  aria-label={`Moeda da frase ${ph.id}`}
+                >
+                  <option value="coins">Moedas</option>
+                  <option value="gems">Diamantes</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className={labelCls}>Raridade</span>
+                <select
+                  className={inputCls}
+                  value={ph.rarity}
+                  onChange={(e) => setPhrase(i, { rarity: e.target.value as QuickPhraseData["rarity"] })}
+                  aria-label={`Raridade da frase ${ph.id}`}
+                >
+                  <option value="comum">Comum</option>
+                  <option value="raro">Raro</option>
+                  <option value="epico">Épico</option>
+                  <option value="lendario">Lendário</option>
+                </select>
+              </label>
+              <div className="flex items-end gap-3 pb-2">
+                <label className="flex items-center gap-1.5 text-xs font-black">
+                  <input type="checkbox" checked={ph.free} onChange={(e) => setPhrase(i, { free: e.target.checked })} />
+                  Grátis
+                </label>
+                <label className="flex items-center gap-1.5 text-xs font-black">
+                  <input type="checkbox" checked={ph.active} onChange={(e) => setPhrase(i, { active: e.target.checked })} />
+                  Ativa
+                </label>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="mt-2 text-xs font-black text-red-300 underline"
+              onClick={() => removePhrase(i)}
+            >
+              Remover esta frase do catálogo
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <button type="button" className="gg-btn-ghost mt-3 w-full py-2.5 text-sm" onClick={addPhrase}>
+        + Adicionar frase nova
+      </button>
+      <button
+        type="button"
+        className="gg-btn-primary mt-2 w-full py-3"
+        disabled={save.isPending || !draft}
+        onClick={() => save.mutate()}
+      >
+        {save.isPending ? "Salvando…" : "Salvar frases"}
+      </button>
     </div>
   );
 }
@@ -3927,7 +4078,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -4011,6 +4162,7 @@ export function AdminScreen({
     itens: { title: "Loja e Itens", desc: "Crie, edite e remova itens do catálogo da loja — valem na hora no jogo." },
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
     premium: { title: "Loja Premium", desc: "VIP GG, Pacote Iniciante e Baú GG — preços, benefícios, chances do baú e entrega de baús." },
+    frases: { title: "Frases rápidas", desc: "Frases do chat da partida vendáveis na loja — texto, preço, moeda, raridade e ativar/desativar." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
     evento: { title: "Central de Eventos", desc: "Trocar o evento ativo, criar eventos novos (Ano Novo, Carnaval, Páscoa) e editar nome, datas, presente diário e missões." },
@@ -4209,6 +4361,7 @@ export function AdminScreen({
         {isOwner && tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
         {isOwner && tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
         {isOwner && tabBtn("premium", "Premium", <Crown size={16} aria-hidden />)}
+        {isOwner && tabBtn("frases", "Frases", <MessageCircle size={16} aria-hidden />)}
         {isOwner && tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
         {isOwner && tabBtn("evento", "Evento", <Gift size={16} aria-hidden />)}
@@ -4318,6 +4471,7 @@ export function AdminScreen({
       {isOwner && tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
       {isOwner && tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "premium" && <PremiumEditor toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "frases" && <PhrasesEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "evento" && <EventCenterEditor toast={toast} callerId={currentProfileId} />}

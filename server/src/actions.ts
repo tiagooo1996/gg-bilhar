@@ -1028,6 +1028,126 @@ async function premiumState(ctx: Ctx, profile: ProfileRow) {
   };
 }
 
+// ------------------------------------------------- Frases rápidas --
+// Versão 2.93: as frases do chat rápido da partida viram item de loja.
+// As 5 clássicas continuam grátis para todo mundo; as novas são
+// compráveis com moedas ou diamantes, entram no inventário
+// (itemId "frase-<id>") e cada jogador equipa NO MÁXIMO 5 para usar
+// na partida. Texto, preço, moeda, raridade e ativar/desativar são
+// editáveis pelo dono no Admin (game_settings "quickPhrasesConfig");
+// os padrões abaixo valem até ele salvar. Enviar frase na partida
+// valida no servidor que ela está equipada (anti-xit).
+
+const QUICK_PHRASE_MAX_EQUIPPED = 5;
+const quickPhraseSchema = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,39}$/),
+  text: z.string().trim().min(1).max(40),
+  price: z.number().int().min(0).max(1000000),
+  currency: z.enum(["coins", "gems"]),
+  free: z.boolean(),
+  active: z.boolean(),
+  rarity: z.enum(["comum", "raro", "epico", "lendario"]),
+});
+const quickPhrasesConfigSchema = z.object({
+  phrases: z.array(quickPhraseSchema).min(1).max(60),
+});
+type QuickPhrasesConfig = z.infer<typeof quickPhrasesConfigSchema>;
+
+const DEFAULT_QUICK_PHRASES: QuickPhrasesConfig = {
+  phrases: [
+    // as 5 clássicas — grátis para todo mundo, equipadas por padrão
+    { id: "boa-sorte", text: "Boa sorte!", price: 0, currency: "coins", free: true, active: true, rarity: "comum" },
+    { id: "boa-jogada", text: "Boa jogada!", price: 0, currency: "coins", free: true, active: true, rarity: "comum" },
+    { id: "valeu", text: "Valeu!", price: 0, currency: "coins", free: true, active: true, rarity: "comum" },
+    { id: "ops", text: "Ops!", price: 0, currency: "coins", free: true, active: true, rarity: "comum" },
+    { id: "boa-partida", text: "Boa partida!", price: 0, currency: "coins", free: true, active: true, rarity: "comum" },
+    // compráveis em moedas — zoeira saudável de sinuca
+    { id: "me-respeita", text: "Me Respeita!", price: 1500, currency: "coins", free: false, active: true, rarity: "raro" },
+    { id: "muito-facil", text: "Muito Fácil!", price: 1500, currency: "coins", free: false, active: true, rarity: "raro" },
+    { id: "quase", text: "Quase!", price: 500, currency: "coins", free: false, active: true, rarity: "comum" },
+    { id: "boa-tentativa", text: "Boa tentativa!", price: 500, currency: "coins", free: false, active: true, rarity: "comum" },
+    { id: "vai-com-calma", text: "Vai com calma!", price: 800, currency: "coins", free: false, active: true, rarity: "comum" },
+    { id: "essa-doeu", text: "Essa doeu!", price: 800, currency: "coins", free: false, active: true, rarity: "comum" },
+    { id: "sorte-de-principiante", text: "Sorte de principiante!", price: 2000, currency: "coins", free: false, active: true, rarity: "raro" },
+    { id: "treina-mais", text: "Treina mais um pouco!", price: 2500, currency: "coins", free: false, active: true, rarity: "raro" },
+    { id: "a-mesa-e-minha", text: "A mesa é minha!", price: 3000, currency: "coins", free: false, active: true, rarity: "epico" },
+    { id: "sem-choro", text: "Sem choro!", price: 3000, currency: "coins", free: false, active: true, rarity: "epico" },
+    // compráveis em diamantes — as de status
+    { id: "rei-da-mesa", text: "Rei da Mesa!", price: 60, currency: "gems", free: false, active: true, rarity: "epico" },
+    { id: "lenda-viva", text: "Lenda Viva!", price: 120, currency: "gems", free: false, active: true, rarity: "lendario" },
+    { id: "taco-de-ouro", text: "Meu taco é de ouro!", price: 90, currency: "gems", free: false, active: true, rarity: "epico" },
+    { id: "gg", text: "GG!", price: 150, currency: "gems", free: false, active: true, rarity: "lendario" },
+  ],
+};
+
+async function getQuickPhrasesConfig(ctx: Ctx): Promise<QuickPhrasesConfig> {
+  const raw = await getTextSetting(ctx, "quickPhrasesConfig");
+  if (!raw) return DEFAULT_QUICK_PHRASES;
+  try {
+    const parsed = quickPhrasesConfigSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) return parsed.data;
+  } catch { /* JSON corrompido cai no padrão */ }
+  return DEFAULT_QUICK_PHRASES;
+}
+
+const phraseItemId = (phraseId: string) => `frase-${phraseId}`;
+
+/** Frases compradas do perfil (ids sem o prefixo do inventário). */
+async function ownedPhraseIds(ctx: Ctx, profileId: number): Promise<string[]> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ itemId: schema.inventory.itemId })
+    .from(schema.inventory)
+    .where(eq(schema.inventory.profileId, profileId));
+  return rows
+    .map((r) => r.itemId)
+    .filter((id) => id.startsWith("frase-"))
+    .map((id) => id.slice("frase-".length));
+}
+
+/** As frases equipadas do perfil, já filtradas: só as que existem,
+ * estão ativas e são grátis ou compradas. Coluna vazia (conta antiga
+ * ou nunca mexeu) = as grátis ativas, até o limite de 5. */
+function equippedPhraseIds(
+  profile: { quickPhrases?: string | null },
+  config: QuickPhrasesConfig,
+  ownedIds: string[],
+): string[] {
+  const byId = new Map(config.phrases.map((ph) => [ph.id, ph]));
+  const usable = (id: string) => {
+    const ph = byId.get(id);
+    return !!ph && ph.active && (ph.free || ownedIds.includes(id));
+  };
+  let saved: string[] = [];
+  try {
+    const parsed = JSON.parse(profile.quickPhrases ?? "[]") as unknown;
+    if (Array.isArray(parsed)) saved = parsed.filter((x): x is string => typeof x === "string");
+  } catch { /* JSON corrompido cai no padrão */ }
+  const equipped = [...new Set(saved)].filter(usable).slice(0, QUICK_PHRASE_MAX_EQUIPPED);
+  if (equipped.length > 0) return equipped;
+  return config.phrases.filter((ph) => ph.free && ph.active).slice(0, QUICK_PHRASE_MAX_EQUIPPED).map((ph) => ph.id);
+}
+
+const quickPhrasesStateSchema = z.object({
+  phrases: z.array(quickPhraseSchema),
+  ownedIds: z.array(z.string()),
+  equippedIds: z.array(z.string()),
+  maxEquipped: z.number(),
+});
+
+async function quickPhrasesState(ctx: Ctx, profile: ProfileRow) {
+  const config = await getQuickPhrasesConfig(ctx);
+  const ownedIds = await ownedPhraseIds(ctx, profile.id);
+  return {
+    // jogador só vê frase ativa; desativada some da loja e do menu
+    // (quem já comprou continua dono — se o dono reativar, volta)
+    phrases: config.phrases.filter((ph) => ph.active),
+    ownedIds,
+    equippedIds: equippedPhraseIds(profile, config, ownedIds),
+    maxEquipped: QUICK_PHRASE_MAX_EQUIPPED,
+  };
+}
+
 /** Credits a paid order exactly once: the atomic claim flips
  * aguardando_pagamento → pago and only the winning call credits
  * (diamantes/moedas on the profile + ledger line, or the Elite Pass).
@@ -4736,6 +4856,18 @@ const liveSessionViewSchema = z.object({
     .nullable(),
   // taco equipado do adversário (id do item — o cliente resolve as
   // cores/arte no catálogo dele) para o taco fantasma ter as cores dele
+  // Frase rápida enviada na partida (v2.93): a última frase de
+  // qualquer um dos dois, com o seat de quem mandou. O servidor só
+  // aceita frase equipada (sendLivePhrase); o cliente mostra na
+  // faixa de aviso quando o `at` muda.
+  phrase: z
+    .object({
+      seat: z.number(),
+      phraseId: z.string(),
+      text: z.string(),
+      at: z.number(),
+    })
+    .nullable(),
   opponentCueId: z.string().nullable(),
   // v2.69: conjunto de bolas DA PARTIDA (um só para os dois celulares).
   // Se qualquer jogador equipou as Bolas Neon, os dois veem o efeito
@@ -4969,6 +5101,14 @@ function liveAimMap(ctx: Ctx): Map<number, LiveAimEntry> {
   const db = ctx.db() as object;
   let m = liveAimByDb.get(db);
   if (!m) { m = new Map(); liveAimByDb.set(db, m); }
+  return m;
+}
+type LivePhrase = { seat: LiveSeat; phraseId: string; text: string; at: number };
+const livePhraseByDb = new WeakMap<object, Map<number, LivePhrase>>();
+function livePhraseMap(ctx: Ctx): Map<number, LivePhrase> {
+  const db = ctx.db() as object;
+  let m = livePhraseByDb.get(db);
+  if (!m) { m = new Map(); livePhraseByDb.set(db, m); }
   return m;
 }
 function setLiveAimMemory(ctx: Ctx, sessionId: number, aim: LiveAim | null): void {
@@ -5578,7 +5718,7 @@ async function liveSessionView(
   if (viewCache.size > 500) {
     for (const [k, v] of viewCache) if (Date.now() - v.at >= 20_000) viewCache.delete(k);
   }
-  return buildLiveSessionView(row, state, callerId, mySeat, oppSeat, opponent, opponentCueId, matchBallsId);
+  return buildLiveSessionView(row, state, callerId, mySeat, oppSeat, opponent, opponentCueId, matchBallsId, livePhraseMap(ctx).get(row.id) ?? null);
 }
 
 function buildLiveSessionView(
@@ -5590,6 +5730,7 @@ function buildLiveSessionView(
   opponent: Awaited<ReturnType<typeof publicPerson>>,
   opponentCueId: string | null,
   matchBallsId: string,
+  phrase: LivePhrase | null,
 ): LiveSessionView {
   const now = Date.now();
   return {
@@ -5621,6 +5762,7 @@ function buildLiveSessionView(
     shotCount: state.shotCount,
     aim: state.aim ?? null,
     shotInFlight: state.shotInFlight ?? null,
+    phrase,
     opponentCueId,
     matchBallsId,
     wager: state.wager
@@ -9613,6 +9755,172 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------------- Frases rápidas --
+  // Versão 2.93: frases do chat rápido vendáveis na loja, no máximo
+  // 5 equipadas por jogador, tudo editável pelo dono no Admin.
+
+  getQuickPhrases: defineAction({
+    description:
+      "Frases rápidas (v2.93): catálogo ativo de frases (grátis e compráveis em moedas/diamantes), as compradas pelo perfil e as até 5 equipadas para usar na partida.",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: quickPhrasesStateSchema,
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      return quickPhrasesState(ctx, profile);
+    },
+  }),
+
+  buyQuickPhrase: defineAction({
+    description:
+      "Frases rápidas (v2.93): buys one quick-chat phrase with virtual coins or diamonds (price/currency from the admin-edited catalog). Atomic debit before delivery; buying twice is refused and never double-charged.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      phraseId: z.string().min(2).max(40),
+    }),
+    response: z.object({ coins: z.number(), gems: z.number(), ownedIds: z.array(z.string()) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getQuickPhrasesConfig(ctx);
+      const phrase = config.phrases.find((ph) => ph.id === args.phraseId);
+      if (!phrase || !phrase.active) throw new Error("Essa frase não está à venda.");
+      if (phrase.free) throw new Error("Essa frase já é grátis para todo mundo.");
+      if (await ownsItem(ctx, profile.id, phraseItemId(phrase.id))) {
+        throw new Error("Você já possui esta frase.");
+      }
+      let coins = profile.coins;
+      let gems = profile.gems;
+      if (phrase.price > 0) {
+        if (phrase.currency === "gems") {
+          const after = await debitGems(ctx, profile.id, phrase.price);
+          if (after === null) throw new Error("Diamantes insuficientes para esta frase.");
+          gems = after;
+        } else {
+          const after = await debitCoins(ctx, profile.id, phrase.price);
+          if (after === null) throw new Error("Moedas insuficientes para esta frase.");
+          coins = after;
+        }
+      }
+      try {
+        await db.insert(schema.inventory).values({ profileId: profile.id, itemId: phraseItemId(phrase.id) });
+      } catch {
+        // compra em paralelo entregou primeiro: estorna o débito
+        if (phrase.price > 0) {
+          if (phrase.currency === "gems") gems = (await creditGems(ctx, profile.id, phrase.price)) ?? gems + phrase.price;
+          else coins = (await creditCoins(ctx, profile.id, phrase.price)) ?? coins + phrase.price;
+        }
+        throw new Error("Você já possui esta frase.");
+      }
+      if (phrase.price > 0) {
+        await addLedger(ctx, profile.id, -phrase.price, `Frase rápida: ${phrase.text}`, phrase.currency === "gems" ? gems : coins, {
+          currency: phrase.currency,
+        });
+      }
+      ctx.invalidateQueries();
+      return { coins, gems, ownedIds: await ownedPhraseIds(ctx, profile.id) };
+    },
+  }),
+
+  setEquippedPhrases: defineAction({
+    description:
+      "Frases rápidas (v2.93): sets the player's equipped quick-chat phrases — at most 5, each one free or owned and active. The server is the authority; a 6th phrase or an unowned one is refused.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      phraseIds: z.array(z.string().min(2).max(40)).min(1).max(QUICK_PHRASE_MAX_EQUIPPED),
+    }),
+    response: z.object({ equippedIds: z.array(z.string()) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const ids = [...new Set(args.phraseIds)];
+      if (ids.length !== args.phraseIds.length) throw new Error("Frase repetida na seleção.");
+      const config = await getQuickPhrasesConfig(ctx);
+      const ownedIds = await ownedPhraseIds(ctx, profile.id);
+      for (const id of ids) {
+        const phrase = config.phrases.find((ph) => ph.id === id);
+        if (!phrase || !phrase.active) throw new Error("Essa frase não está disponível.");
+        if (!phrase.free && !ownedIds.includes(id)) {
+          throw new Error("Você ainda não comprou esta frase.");
+        }
+      }
+      await db
+        .update(schema.profiles)
+        .set({ quickPhrases: JSON.stringify(ids) })
+        .where(eq(schema.profiles.id, profile.id));
+      ctx.invalidateQueries();
+      return { equippedIds: ids };
+    },
+  }),
+
+  sendLivePhrase: defineAction({
+    description:
+      "Frases rápidas (v2.93): sends one equipped quick-chat phrase to the opponent in the live match. The server validates the phrase is equipped (free or bought) — sending a phrase you do not own is refused. Ephemeral in memory like the live aim; rate-limited per player.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      sessionId: z.number().int().positive(),
+      phraseId: z.string().min(2).max(40),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      phrase: z.object({ seat: z.number(), phraseId: z.string(), text: z.string(), at: z.number() }),
+    }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      await enforceBan(ctx, profile);
+      const row = await loadLiveSession(ctx, args.sessionId);
+      const seat = assertLivePlayer(row, profile.id);
+      if (row.status !== "playing" && row.status !== "waiting") {
+        throw new Error("A partida já terminou.");
+      }
+      const config = await getQuickPhrasesConfig(ctx);
+      const ownedIds = await ownedPhraseIds(ctx, profile.id);
+      const equipped = equippedPhraseIds(profile, config, ownedIds);
+      const phrase = config.phrases.find((ph) => ph.id === args.phraseId);
+      if (!phrase || !equipped.includes(args.phraseId)) {
+        throw new Error("Essa frase não está equipada na sua conta.");
+      }
+      const now = Date.now();
+      const prev = livePhraseMap(ctx).get(row.id);
+      if (prev && prev.seat === seat && now - prev.at < 1500) {
+        throw new Error("Espere um pouco para mandar outra frase.");
+      }
+      const sent: LivePhrase = { seat, phraseId: phrase.id, text: phrase.text, at: now };
+      livePhraseMap(ctx).set(row.id, sent);
+      notifyLiveSession(ctx, row.id, "state");
+      return { ok: true as const, phrase: sent };
+    },
+  }),
+
+  adminUpdateQuickPhrases: defineAction({
+    description:
+      "Admin (dono): salva o catálogo de frases rápidas — texto, preço, moeda/diamante, raridade, grátis ou paga, ativa ou desativada, frases novas e removidas. Vale na hora na loja e na partida.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      config: quickPhrasesConfigSchema,
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const ids = args.config.phrases.map((ph) => ph.id);
+      if (new Set(ids).size !== ids.length) throw new Error("Duas frases com o mesmo id — cada frase precisa de um id único.");
+      if (!args.config.phrases.some((ph) => ph.free && ph.active)) {
+        throw new Error("Deixe pelo menos uma frase grátis ativa, para quem nunca comprou ter o que mandar.");
+      }
+      await setTextSetting(ctx, "quickPhrasesConfig", JSON.stringify(args.config));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   checkAdminAccess: defineAction({
     description:
       "Returns whether the calling profile is the game owner (allowed to open the Painel Admin). Used by the lobby to show the Admin button and by the Admin screen to refuse non-owners before loading any admin data.",
@@ -10554,6 +10862,7 @@ export const Actions = {
         const started = Date.now();
         const aimSnapshot = JSON.stringify(state.aim ?? null);
         const shotSnapshot = JSON.stringify(state.shotInFlight ?? null);
+        const phraseSnapshot = JSON.stringify(livePhraseMap(ctx).get(cur.id) ?? null);
         while (Date.now() - started < waitMs) {
           // acorda na hora quando mira/tacada/versão mudam (evento em
           // memória); a conferência no banco a cada 1 s é só a rede
@@ -10573,7 +10882,8 @@ export const Actions = {
             fresh.version !== cur.version ||
             fresh.status !== cur.status ||
             JSON.stringify(freshState.aim ?? null) !== aimSnapshot ||
-            JSON.stringify(freshState.shotInFlight ?? null) !== shotSnapshot
+            JSON.stringify(freshState.shotInFlight ?? null) !== shotSnapshot ||
+            JSON.stringify(livePhraseMap(ctx).get(cur.id) ?? null) !== phraseSnapshot
           ) {
             cur = fresh;
             state = freshState;
@@ -11753,6 +12063,8 @@ export const Actions = {
       leagueConfig: leagueConfigSchema,
       // Loja Premium (Versão 2.91): VIP, Pacote Iniciante e Baú GG.
       premiumConfig: premiumConfigSchema,
+      // Frases rápidas (Versão 2.93): catálogo editável da loja.
+      quickPhrasesConfig: quickPhrasesConfigSchema,
       // Evento de Natal GG (Versão 2.72): janela, presente e missões.
       christmasConfig: christmasConfigSchema,
       // A4: avisa no Admin quando o ADMIN_EMAIL não está configurado
@@ -11775,6 +12087,7 @@ export const Actions = {
         passConfig: await getPassConfig(ctx),
         leagueConfig: await getLeagueConfig(ctx),
         premiumConfig: await getPremiumConfig(ctx),
+        quickPhrasesConfig: await getQuickPhrasesConfig(ctx),
         christmasConfig: await getChristmasConfig(ctx),
         ownerEmailConfigured: ADMIN_EMAIL.length > 0,
       };

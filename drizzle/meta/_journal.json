@@ -218,6 +218,13 @@
       "when": 1797300000000,
       "tag": "0031_loja_premium",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797400000000,
+      "tag": "0032_frases_rapidas",
+      "breakpoints": true
     }
   ]
 }

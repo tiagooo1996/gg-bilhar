@@ -89,6 +89,7 @@ EXCHANGE_PACKS,
 MISSIONS,
 PASS_TIERS,
 RANK_COLORS,
+RANK_FOR_RARITY,
 RARITY_COLORS,
 RARITY_LABELS,
 applyCatalogSync,
@@ -906,7 +907,12 @@ function PowerBar({
     if (!disabled) onShoot();
   };
   return (
-    <div className="flex flex-col items-center gap-1">
+    // v2.93: a barra ocupa o espaço que SOBRA na coluna (flex-1 com
+    // min-h-0) em vez de uma altura fixa — os 240px fixos
+    // transbordavam para cima do controle de efeito no celular do
+    // dono (tela mais baixa/fonte maior), enquanto no do primo, mais
+    // alto, cabia. `height` vira o teto, nunca o piso.
+    <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1">
       {!bare && <span className="text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("Força")}</span>}
       <div
         ref={ref}
@@ -936,9 +942,9 @@ function PowerBar({
         }}
         onPointerUp={release}
         onPointerCancel={release}
-        className="relative w-10 touch-none overflow-hidden rounded-2xl border"
+        className="relative min-h-[110px] w-10 flex-1 touch-none overflow-hidden rounded-2xl border"
         style={{
-          height,
+          maxHeight: height,
           background: "linear-gradient(180deg,#0e2242,#060f22)",
           borderColor: "#2b4a7a",
           boxShadow: "inset 0 2px 10px rgba(0,0,0,0.75), 0 4px 14px rgba(0,0,0,0.45)",
@@ -972,8 +978,8 @@ function PowerBar({
         <div
           className="absolute left-1/2 flex w-[9px] -translate-x-1/2 flex-col overflow-hidden rounded-full"
           style={{
-            top: 8 + value * (height * 0.2),
-            height: height - 70,
+            top: `calc(8px + ${value * 20}%)`,
+            height: "calc(100% - 70px)",
             border: "1px solid rgba(0,0,0,0.55)",
             boxShadow: "0 2px 6px rgba(0,0,0,0.6)",
           }}
@@ -984,7 +990,7 @@ function PowerBar({
           <div style={{ flex: 1, background: "linear-gradient(90deg,#b57f36,#f2d18c 45%,#c98f3f)" }} />
           <div
             style={{
-              height: 52,
+              height: "min(52px, 42%)",
               background:
                 "repeating-linear-gradient(180deg,#3a2415 0 6px,#54371d 6px 12px)",
             }}
@@ -1020,7 +1026,7 @@ function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y
     onChange({ x: dx, y: -dy });
   };
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className="flex shrink-0 flex-col items-center gap-1">
       <div
         ref={ref}
         role="slider"
@@ -1295,6 +1301,37 @@ function GameScreen({
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPhrase, setChatPhrase] = useState<string | null>(null);
   const chatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Frases rápidas equipadas (v2.93): as até 5 escolhidas na loja
+  // (Loja → Frases). Nasce com as 5 clássicas grátis e troca pelas do
+  // servidor quando a partida online abre.
+  const [equippedPhrases, setEquippedPhrases] = useState<Array<{ id: string; text: string }>>([
+    { id: "boa-sorte", text: "Boa sorte!" },
+    { id: "boa-jogada", text: "Boa jogada!" },
+    { id: "valeu", text: "Valeu!" },
+    { id: "ops", text: "Ops!" },
+    { id: "boa-partida", text: "Boa partida!" },
+  ]);
+  // última frase recebida já exibida (null = ainda não viu nenhuma;
+  // a primeira visão só marca a base, sem mostrar frase velha)
+  const lastPhraseAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isLive) return;
+    let cancelled = false;
+    void api
+      .getQuickPhrases({ profileId: profile.id })
+      .then((r) => {
+        if (cancelled) return;
+        const byId = new Map(r.phrases.map((ph) => [ph.id, ph]));
+        const list = r.equippedIds
+          .map((id) => byId.get(id))
+          .filter((ph): ph is NonNullable<typeof ph> => !!ph)
+          .map((ph) => ({ id: ph.id, text: ph.text }));
+        if (list.length > 0) setEquippedPhrases(list);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, profile.id]);
   // camera zoom toggle for the side column's middle button (only used
   // when the equipped cue has no active ability to put there)
   const [zoomed, setZoomed] = useState(false);
@@ -1618,6 +1655,7 @@ function GameScreen({
       turnDeadlineMs: session.turnDeadlineMs,
       offerBySeat: session.wager?.offerBySeat ?? null,
       shotInFlightAt: session.shotInFlight?.at ?? null,
+      phraseAt: session.phrase?.at ?? null,
     });
     setLiveView(session);
   };
@@ -1793,10 +1831,23 @@ function GameScreen({
             turnDeadlineMs: session.turnDeadlineMs,
             offerBySeat: session.wager?.offerBySeat ?? null,
             shotInFlightAt: session.shotInFlight?.at ?? null,
+            phraseAt: session.phrase?.at ?? null,
           });
           if (sig !== liveUiSigRef.current) {
             liveUiSigRef.current = sig;
             setLiveView(session);
+          }
+          // Frase rápida do adversário (v2.93): aparece na faixa de
+          // aviso com o nome dele. A primeira visão só marca a base
+          // (frase de antes de entrar não ressuscita na tela).
+          if (lastPhraseAtRef.current === null) {
+            lastPhraseAtRef.current = session.phrase?.at ?? 0;
+          } else if (session.phrase && session.phrase.at > lastPhraseAtRef.current) {
+            lastPhraseAtRef.current = session.phrase.at;
+            if (session.phrase.seat !== session.mySeat) {
+              const oppName = session.opponent?.name ?? cfg.opponentName;
+              showPhrase(`${oppName}: ${tr(session.phrase.text)}`);
+            }
           }
           // Versão 2.48 (revanche): quem pediu aguarda aqui — quando o
           // adversário aceita, o getLiveSession devolve a sessão NOVA
@@ -2271,11 +2322,22 @@ function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
 
-  const pickPhrase = (phrase: string) => {
-    setChatOpen(false);
-    setChatPhrase(phrase);
+  const showPhrase = (text: string) => {
+    setChatPhrase(text);
     if (chatTimerRef.current) clearTimeout(chatTimerRef.current);
     chatTimerRef.current = setTimeout(() => setChatPhrase(null), 2600);
+  };
+  const pickPhrase = (phrase: { id: string; text: string }) => {
+    setChatOpen(false);
+    showPhrase(tr(phrase.text));
+    // v2.93: a frase vai de verdade para o adversário — o servidor
+    // valida que ela está equipada nesta conta antes de entregar.
+    if (isLive && launch.live) {
+      void api
+        .sendLivePhrase({ profileId: profile.id, sessionId: launch.live.sessionId, phraseId: phrase.id })
+        .then((r) => { lastPhraseAtRef.current = r.phrase.at; })
+        .catch((e) => toast(e instanceof Error ? tr(e.message) : tr("Não deu para mandar a frase.")));
+    }
   };
   useEffect(
     () => () => {
@@ -2788,7 +2850,7 @@ function GameScreen({
 
         {/* side column, top to bottom like the reference: turn clock,
             pause, ability (or camera zoom), chat, spin disc, power bar */}
-        <div className="flex w-[68px] shrink-0 flex-col items-center gap-2 pr-2 pl-1">
+        <div className="flex min-h-0 w-[68px] shrink-0 flex-col items-center gap-2 pr-2 pl-1">
           {/* the TURN clock pill (Versão 2.25; 45s na v2.68): the 45
               seconds of the current play, counting down live — at zero
               the turn passes with a foul. It must fit INSIDE the
@@ -2797,7 +2859,7 @@ function GameScreen({
               seconds the pill turns red so the player sees the time
               running out. */}
           <div
-            className="flex w-full items-center justify-center gap-1 rounded-full px-1 py-1.5"
+            className="flex w-full shrink-0 items-center justify-center gap-1 rounded-full px-1 py-1.5"
             style={{
               background: "linear-gradient(155deg, rgba(124,58,237,0.45), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
               border: `1.5px solid ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "rgba(248,113,113,0.95)" : "rgba(245,197,66,0.85)"}`,
@@ -2814,7 +2876,7 @@ function GameScreen({
           <button
             type="button"
             aria-label={tr("Pausar partida")}
-            className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
             style={{
               background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
               border: "1.5px solid rgba(168,85,247,0.65)",
@@ -2828,7 +2890,7 @@ function GameScreen({
             <button
               type="button"
               aria-label={tr("Habilidade ativa: {name}. {desc} Usos restantes: {a} de {b}.", { name: abilityName(cfg.cueAbility), desc: abilityDesc(cfg.cueAbility), a: abilityUi?.usesLeft ?? cfg.cueAbility.uses, b: cfg.cueAbility.uses })}
-              className="flex h-11 w-11 flex-col items-center justify-center rounded-2xl text-white disabled:opacity-40"
+              className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl text-white disabled:opacity-40"
               style={{
                 background:
                   abilityUi?.armed || (abilityUi?.activeLeft ?? 0) > 0
@@ -2875,7 +2937,7 @@ function GameScreen({
               type="button"
               aria-label={tr("Alternar zoom da câmera")}
               aria-pressed={zoomed}
-              className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
               style={{
                 background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
                 border: "1.5px solid rgba(168,85,247,0.65)",
@@ -2894,12 +2956,12 @@ function GameScreen({
               função nenhuma e saiu da coluna; continua respeitando o
               "Abrir chat" das Configurações. */}
           {isLive && chatOn && (
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               aria-label={tr("Mensagens rápidas")}
               aria-expanded={chatOpen}
-              className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
               style={{
                 background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
                 border: "1.5px solid rgba(168,85,247,0.65)",
@@ -2910,18 +2972,23 @@ function GameScreen({
               <MessageCircle size={20} fill="currentColor" aria-hidden />
             </button>
             {chatOpen && (
-              <div className="gg-panel gg-pop absolute top-0 right-full z-20 mr-1.5 w-44 p-1.5" role="menu" aria-label={tr("Frases rápidas")}>
-                {[tr("Boa sorte!"), tr("Boa jogada!"), tr("Valeu!"), tr("Ops!"), tr("Boa partida!")].map((phrase) => (
+              <div className="gg-panel gg-pop absolute top-0 right-full z-20 mr-1.5 w-48 p-1.5" role="menu" aria-label={tr("Frases rápidas")}>
+                <p className="px-3 pt-1.5 pb-1 text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("Frases rápidas")}</p>
+                {equippedPhrases.map((phrase) => (
                   <button
-                    key={phrase}
+                    key={phrase.id}
                     type="button"
                     role="menuitem"
-                    className="block w-full rounded-lg px-3 py-2 text-left text-sm font-bold text-white hover:bg-white/10"
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-white hover:bg-white/10"
                     onClick={() => pickPhrase(phrase)}
                   >
-                    {phrase}
+                    <MessageCircle size={14} className="shrink-0 text-[var(--gold)]" aria-hidden />
+                    <span className="min-w-0 break-words">{tr(phrase.text)}</span>
                   </button>
                 ))}
+                <p className="px-3 pt-1 pb-1.5 text-[10px] leading-snug font-semibold text-[var(--dim)]">
+                  {tr("Troque suas frases em Loja → Frases (até 5 equipadas).")}
+                </p>
               </div>
             )}
           </div>
@@ -2939,7 +3006,7 @@ function GameScreen({
               engineRef.current?.setSpin(s.x, s.y);
             }}
           />
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-end gap-2 pb-0.5">
+          <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-end gap-2 pb-0.5">
             <PowerBar
               bare
               height={240}
@@ -4397,7 +4464,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.92</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.93</p>
         </Modal>
       )}
     </div>
@@ -5777,10 +5844,187 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
   );
 }
 
+
+// ------------------------------------------------------- Loja: Frases --
+// Versão 2.93: frases do chat rápido da partida à venda na loja. As 5
+// clássicas são grátis; as outras custam moedas ou diamantes, entram
+// no inventário e cada jogador equipa NO MÁXIMO 5 (o servidor valida
+// compra, posse e limite — aqui é só a vitrine).
+type QuickPhraseData = ApiResponse<typeof api, "getQuickPhrases">["phrases"][number];
+
+function PhrasesShopSection({
+  state,
+  toast,
+  currency,
+}: {
+  state: GameState;
+  toast: (m: string) => void;
+  currency: "coins" | "gems";
+}) {
+  const { profile } = state;
+  const queryClient = useQueryClient();
+  const phrasesQ = useQuery({
+    queryKey: ["quick-phrases", profile.id],
+    queryFn: () => api.getQuickPhrases({ profileId: profile.id }),
+  });
+  const data = phrasesQ.data;
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["quick-phrases", profile.id] });
+    void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
+  };
+  const buy = useMutation({
+    mutationFn: async (phrase: QuickPhraseData) => api.buyQuickPhrase({ profileId: profile.id, phraseId: phrase.id }),
+    onSuccess: (_r, phrase) => {
+      toast(tr("Frase comprada: {text}", { text: tr(phrase.text) }));
+      invalidate();
+    },
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro na compra.")),
+  });
+  const setEquipped = useMutation({
+    mutationFn: async (phraseIds: string[]) => api.setEquippedPhrases({ profileId: profile.id, phraseIds }),
+    onSuccess: () => invalidate(),
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao equipar.")),
+  });
+
+  if (!data) {
+    return (
+      <div className="gg-panel mt-4 p-5 text-center">
+        <p className="font-black">{tr("Frases rápidas")}</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{tr("Carregando as frases…")}</p>
+      </div>
+    );
+  }
+  const owned = new Set(data.ownedIds);
+  const equipped = data.equippedIds;
+  const byId = new Map(data.phrases.map((ph) => [ph.id, ph]));
+  const RARITY_ORDER: Record<Rarity, number> = { comum: 0, raro: 1, epico: 2, lendario: 3 };
+  // grátis aparece nas duas partes; paga, só na parte da moeda dela
+  const visible = data.phrases
+    .filter((ph) => ph.free || ph.currency === currency)
+    .sort((a, b) =>
+      Number(b.free) - Number(a.free) ||
+      RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] ||
+      a.price - b.price,
+    );
+
+  const toggleEquip = (phrase: QuickPhraseData) => {
+    if (equipped.includes(phrase.id)) {
+      if (equipped.length <= 1) {
+        toast(tr("Deixe pelo menos uma frase equipada."));
+        return;
+      }
+      setEquipped.mutate(equipped.filter((id) => id !== phrase.id));
+      return;
+    }
+    if (equipped.length >= data.maxEquipped) {
+      toast(tr("Você já tem {n} frases equipadas. Desequipe uma para trocar.", { n: data.maxEquipped }));
+      return;
+    }
+    setEquipped.mutate([...equipped, phrase.id]);
+  };
+
+  return (
+    <section aria-label={tr("Frases rápidas da loja")}>
+      <div className="mt-4 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2.5">
+        <p className="text-xs leading-relaxed font-semibold text-[var(--gold)]">
+          {tr("Frases para mandar ao adversário durante a partida online. Equipe até {n} — as equipadas são as que aparecem no botão de chat da mesa.", { n: data.maxEquipped })}
+        </p>
+        <p className="mt-2 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
+          {tr("Equipadas ({a}/{b})", { a: equipped.length, b: data.maxEquipped })}
+        </p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {equipped.map((id) => (
+            <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--gold)] bg-black/35 px-2.5 py-1 text-xs font-black text-white">
+              <MessageCircle size={12} className="shrink-0 text-[var(--gold)]" aria-hidden />
+              <span className="min-w-0 break-words">{tr(byId.get(id)?.text ?? id)}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 items-stretch gap-3 min-[420px]:grid-cols-2">
+        {visible.map((phrase) => {
+          const has = phrase.free || owned.has(phrase.id);
+          const isEquipped = equipped.includes(phrase.id);
+          return (
+            <div
+              key={phrase.id}
+              className="gg-panel flex h-full flex-col overflow-hidden"
+              style={isEquipped ? { borderColor: "var(--gold)" } : undefined}
+            >
+              <div
+                className="relative flex min-h-[92px] flex-1 items-center justify-center px-4 py-4"
+                style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
+              >
+                <span
+                  className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-lg text-base font-black italic"
+                  style={{ background: "rgba(5,2,12,0.72)", color: RARITY_COLORS[phrase.rarity], border: `2px solid ${RARITY_COLORS[phrase.rarity]}` }}
+                  aria-label={`Rank ${RANK_FOR_RARITY[phrase.rarity]}`}
+                >
+                  {RANK_FOR_RARITY[phrase.rarity]}
+                </span>
+                <span className="relative max-w-full rounded-2xl rounded-bl-sm border border-[rgba(168,85,247,0.55)] bg-[rgba(30,16,56,0.92)] px-4 py-2.5 text-center text-base leading-snug font-black break-words text-white shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+                  {tr(phrase.text)}
+                </span>
+              </div>
+              <div className="flex flex-col gap-2 p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase"
+                    style={{ color: RARITY_COLORS[phrase.rarity], border: `1px solid ${RARITY_COLORS[phrase.rarity]}` }}
+                  >
+                    {tr(RARITY_LABELS[phrase.rarity])}
+                  </span>
+                  <span className="ml-auto text-[11px] font-black">
+                    {isEquipped ? (
+                      <span className="text-green-400">{tr("Equipada")}</span>
+                    ) : has ? (
+                      <span className="text-sky-300">{phrase.free ? tr("Grátis") : tr("No seu inventário")}</span>
+                    ) : (
+                      <span className="text-[var(--dim)]">{tr("À venda na loja")}</span>
+                    )}
+                  </span>
+                </div>
+                {has ? (
+                  <button
+                    type="button"
+                    className={(isEquipped ? "gg-btn-ghost" : "gg-btn-primary") + " w-full px-3 py-2 text-sm"}
+                    onClick={() => toggleEquip(phrase)}
+                    disabled={setEquipped.isPending}
+                    aria-pressed={isEquipped}
+                  >
+                    {isEquipped ? tr("Desequipar") : tr("Equipar frase")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="gg-btn-gold flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm"
+                    onClick={() => buy.mutate(phrase)}
+                    disabled={buy.isPending}
+                  >
+                    {phrase.currency === "gems" ? <Gem size={15} aria-hidden /> : <Coins size={15} aria-hidden />}
+                    {tr("Comprar por {n}", { n: fmt(phrase.price) })}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {visible.length === 0 && (
+        <div className="gg-panel mt-4 p-5 text-center">
+          <p className="font-black">{tr("Nenhuma frase nesta parte ainda")}</p>
+          <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{tr("Troque entre Moedas e Diamantes para ver as outras frases.")}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: GameState; back: () => void; toast: (m: string) => void; goAds: () => void; goPass: () => void; goRecharge: () => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<ShopItem["category"]>("tacos");
+  const [tab, setTab] = useState<ShopItem["category"] | "frases">("tacos");
   // Versão 2.35: the shop is split in two parts — everything priced in
   // MOEDAS in one, everything priced in DIAMANTES in the other — and
   // inside each part items always run from the most common to the best
@@ -5858,7 +6102,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           : owned.has(i.id)
         : i.rarity === filter,
   );
-  const tabs: Array<{ id: ShopItem["category"]; label: string }> = [
+  const tabs: Array<{ id: ShopItem["category"] | "frases"; label: string }> = [
     { id: "tacos", label: tr("Tacos") },
     { id: "peles", label: "Skins" },
     { id: "mesas", label: tr("Mesas") },
@@ -5867,11 +6111,25 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     { id: "fotos", label: tr("Fotos") },
     { id: "efeitos", label: tr("Efeitos") },
     { id: "molduras", label: tr("Molduras") },
+    { id: "frases", label: tr("Frases") },
   ];
+  // Frases rápidas (v2.93): contadores da aba e das partes incluem as
+  // frases pagas daquela moeda (as grátis aparecem nas duas partes,
+  // fora dos totais para não contar duas vezes).
+  const phrasesQ = useQuery({
+    queryKey: ["quick-phrases", profile.id],
+    queryFn: () => api.getQuickPhrases({ profileId: profile.id }),
+  });
+  const phraseList = phrasesQ.data?.phrases ?? [];
+  const phrasesInCurrency = phraseList.filter((ph) => ph.free || ph.currency === currency).length;
   // Fotos não têm preço: fora dos contadores de moeda. Assim a soma das
   // abas (sem Fotos) bate com o total da parte Moedas/Diamantes.
-  const coinsCount = getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency !== "gems").length;
-  const gemsCount = getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency === "gems").length;
+  const coinsCount =
+    getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency !== "gems").length +
+    phraseList.filter((ph) => !ph.free && ph.currency === "coins").length;
+  const gemsCount =
+    getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency === "gems").length +
+    phraseList.filter((ph) => !ph.free && ph.currency === "gems").length;
 
   const preview = (item: ShopItem) => {
     // ONLY the cues in the Tacos tab spin: they use the live rotating 3D
@@ -6019,7 +6277,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       </div>
       {/* tabs wrap into full rows instead of one scrollable strip:
           every category is visible at once, nothing cut at the right edge */}
-      <div className="mt-3 grid grid-cols-4 gap-2" role="tablist" aria-label={tr("Categorias da loja")}>
+      <div className="mt-3 grid grid-cols-3 gap-2" role="tablist" aria-label={tr("Categorias da loja")}>
         {tabs.map((t) => {
           // contador da aba = o que a aba realmente lista na parte atual
           // (moedas/diamantes): antes o botão "Diamantes (18)" contava
@@ -6027,7 +6285,10 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           // a aba Tacos só lista os tacos dessa parte — agora o número
           // da aba bate com a lista. A aba Fotos ignora a parte
           // (fotos travadas não têm preço — Versão 2.59).
-          const count = getShopItems().filter((i) => visibleItem(i) && i.category === t.id && (t.id === "fotos" ? true : inCurrency(i))).length;
+          const count =
+            t.id === "frases"
+              ? phrasesInCurrency
+              : getShopItems().filter((i) => visibleItem(i) && i.category === t.id && (t.id === "fotos" ? true : inCurrency(i))).length;
           return (
             <button
               key={t.id}
@@ -6051,6 +6312,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           inventário" narrows the tab to what the player owns, so
           equipping a cue or skin is two taps from anywhere in the
           shop; the rarity chips group the catalog by tier */}
+      {tab !== "frases" && (
       <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={tr("Filtrar itens por raridade ou inventário")}>
         {(
           [
@@ -6088,7 +6350,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         ))}
       </div>
 
-      {currency === "gems" && tab !== "fotos" && (
+      )}
+      {currency === "gems" && tab !== "fotos" && tab !== "frases" && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-sky-300/40 bg-sky-500/10 px-3 py-2.5">
           <p className="min-w-0 flex-1 text-xs leading-relaxed font-semibold text-sky-100">{tr("Itens premium pagos com diamantes. Sem diamantes? Troque moedas por diamantes ou compre pacotes de diamantes na Recarga.")}</p>
           <button type="button" className="gg-btn-primary shrink-0 px-3 py-2 text-xs" onClick={goRecharge}>{tr("Ir para a Recarga")}</button>
@@ -6301,7 +6564,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         </div>
       )}
 
-      {items.length === 0 && (
+      {tab === "frases" && <PhrasesShopSection state={state} toast={toast} currency={currency} />}
+      {tab !== "frases" && items.length === 0 && (
         <div className="gg-panel mt-4 p-5 text-center">
           <p className="font-black">
             {filter === "meus" ? tr("Nada seu nesta categoria ainda") : tr("Nenhum item com essa raridade aqui")}
@@ -6313,7 +6577,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </p>
         </div>
       )}
-      <div className={`mt-4 grid items-stretch gap-3 ${tab === "fotos" ? "grid-cols-2" : "grid-cols-1 min-[420px]:grid-cols-2"}`}>
+      <div className={`mt-4 grid items-stretch gap-3 ${tab === "fotos" ? "grid-cols-2" : "grid-cols-1 min-[420px]:grid-cols-2"} ${tab === "frases" ? "hidden" : ""}`}>
         {items.map((item) => {
           const has = owned.has(item.id);
           const isEquipped = isEquippedFor(item);

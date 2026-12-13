@@ -21,6 +21,7 @@ export interface LiveUiState {
   turnDeadlineMs: number;
   offerBySeat: number | null;
   shotInFlightAt: number | null;
+  phraseAt?: number | null;
 }
 
 /** Assinatura estável da parte visível da sessão. */
@@ -35,6 +36,7 @@ export function liveUiSignature(s: LiveUiState): string {
     s.turnDeadlineMs,
     s.offerBySeat ?? -1,
     s.shotInFlightAt ?? -1,
+    s.phraseAt ?? -1,
   ].join("|");
 }
 
