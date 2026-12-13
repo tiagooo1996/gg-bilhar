@@ -19,7 +19,7 @@ describe("taco com comprimento fixo na mira (v2.84)", () => {
       ];
       expect(new Set(scales).size).toBe(1);
       // comprimento renderizado igual para todos os tacos
-      expect(cueNaturalLength(shape) * 0.9 * scales[0]!).toBeCloseTo(0.80, 6);
+      expect(cueNaturalLength(shape) * 0.9 * scales[0]!).toBeCloseTo(0.98, 6);
     }
   });
 });

@@ -1161,6 +1161,10 @@ function GameScreen({
   const wrapRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<PoolGame | null>(null);
   const [hud, setHud] = useState<HudState | null>(null);
+  // v2.85: hud mais recente p/ callbacks capturados em efeitos
+  // longos (poll/socket) saberem se as bolas estão rolando agora
+  const hudRef = useRef<HudState | null>(null);
+  hudRef.current = hud;
   const [engineReady, setEngineReady] = useState(false);
   const [engineError, setEngineError] = useState("");
   const [gameKey, setGameKey] = useState(0);
@@ -1270,6 +1274,10 @@ function GameScreen({
   // turnSeq que ele cobre — conta posicionando, mirando, na vez da
   // IA e com as bolas rolando, igual ao online.
   const localTurnSeqRef = useRef(-1);
+  // v2.85: turno novo que chegou com as bolas ainda rolando fica
+  // pendente — o prazo de 45 s só ancora quando a vez realmente
+  // começa (bolas paradas, posicionando/mirando)
+  const localPendingTurnSeqRef = useRef(-1);
   const localDeadlinePerfRef = useRef(0);
   const localFoulSeqRef = useRef(-1);
   // quick-chat phrases for the chat button in the side column: the picked
@@ -1303,6 +1311,11 @@ function GameScreen({
   // monotônico) — a hora do aparelho não entra na conta, e o número
   // continua descendo mesmo se o poll falhar (ver liveClock.ts).
   const liveClockAnchorRef = useRef<LiveClockAnchor | null>(null);
+  // v2.85 (online): prazo novo do servidor que chegou com as bolas
+  // ainda rolando/replay em andamento — a EXIBIÇÃO só troca quando as
+  // bolas param; o deadline do servidor não muda (a âncora guarda o
+  // instante de chegada e extrapola, então o número já entra certo).
+  const livePendingClockAnchorRef = useRef<LiveClockAnchor | null>(null);
   // v2.68: estado autoritativo que chegou DURANTE o replay fica na
   // fila e só entra (suave) quando o replay assenta; idem a próxima
   // tacada do adversário se ela começar antes de o replay anterior
@@ -1498,6 +1511,22 @@ function GameScreen({
       responseReceivedEpochMs: Date.now(),
       receivedPerfMs: performance.now(),
     });
+    // v2.85: com as bolas ainda rolando (replay da tacada do
+    // adversário ou minha tacada em voo) o cronômetro NÃO pula para
+    // 0:45 — o prazo novo fica pendente e entra quando as bolas
+    // param (tick do relógio ao vivo). O deadline do servidor segue
+    // valendo; só a troca do número na tela espera a vez começar.
+    const ballsRolling =
+      !!hudRef.current?.moving || liveReplayingRef.current || liveShotInFlightRef.current;
+    if (
+      ballsRolling &&
+      liveClockAnchorRef.current &&
+      anchor.deadlineMs !== liveClockAnchorRef.current.deadlineMs
+    ) {
+      livePendingClockAnchorRef.current = anchor;
+      return;
+    }
+    livePendingClockAnchorRef.current = null;
     if (shouldReanchor(liveClockAnchorRef.current, anchor, performance.now())) {
       liveClockAnchorRef.current = anchor;
     }
@@ -2066,6 +2095,7 @@ function GameScreen({
   useEffect(() => {
     if (isLive) return;
     localTurnSeqRef.current = -1;
+    localPendingTurnSeqRef.current = -1;
     localDeadlinePerfRef.current = 0;
     localFoulSeqRef.current = -1;
     timeLeftRef.current = TURN_SECONDS;
@@ -2074,11 +2104,22 @@ function GameScreen({
   useEffect(() => {
     if (isLive || !hud || hud.gameOver) return;
     if (hud.turnSeq === localTurnSeqRef.current) return;
+    // v2.85 (vídeo do dono: cronômetro resetando p/ 0:45 com as bolas
+    // ainda rolando na troca de vez): turno novo com bola rolando NÃO
+    // ancora nem reseta o número — fica pendente e o prazo de 45 s
+    // (posicionar + mirar) só começa quando as bolas param e a vez
+    // realmente começa. O relógio antigo segue contando até lá e a
+    // falta por tempo continua exigindo posicionar/mirar.
+    if (hud.moving) {
+      localPendingTurnSeqRef.current = hud.turnSeq;
+      return;
+    }
+    localPendingTurnSeqRef.current = -1;
     localTurnSeqRef.current = hud.turnSeq;
     localDeadlinePerfRef.current = performance.now() + TURN_SECONDS * 1000;
     timeLeftRef.current = TURN_SECONDS;
     setTimeLeft(TURN_SECONDS);
-  }, [hud?.turnSeq, hud?.gameOver, isLive, gameKey]);
+  }, [hud?.turnSeq, hud?.moving, hud?.gameOver, isLive, gameKey]);
   useEffect(() => {
     if (isLive) return;
     let lastTickPerf = performance.now();
@@ -2143,6 +2184,18 @@ function GameScreen({
   useEffect(() => {
     if (!isLive) return;
     const tick = () => {
+      // v2.85: bolas paradas = vez começou: aplica o prazo pendente.
+      // Trava de segurança de 15 s p/ um replay travado nunca deixar
+      // o número congelado no prazo antigo.
+      const pending = livePendingClockAnchorRef.current;
+      if (
+        pending &&
+        (!hudRef.current?.moving && !liveReplayingRef.current ||
+          performance.now() - pending.receivedPerfMs > 15_000)
+      ) {
+        liveClockAnchorRef.current = pending;
+        livePendingClockAnchorRef.current = null;
+      }
       const secs = clockSecondsLeft(liveClockAnchorRef.current, performance.now());
       if (secs !== timeLeftRef.current) {
         timeLeftRef.current = secs;
@@ -2375,7 +2428,7 @@ function GameScreen({
     // 13px no 9 Ball) numa faixa própria embaixo do nome.
     return (
       <div
-        className="relative min-w-0 flex-1" // v2.84: sem overflow-hidden, senão corta a pílula de nível
+        className="relative min-w-0 flex-1"
         style={{
           borderRadius: 16,
           background: active
@@ -2413,32 +2466,16 @@ function GameScreen({
             ) : (
               <AvatarIcon size={20} strokeWidth={2.2} aria-hidden />
             )}
-            {level !== undefined && (
-              <span
-                // v2.84 (print do dono: "quase n da pra ver o level"):
-                // pílula dourada legível de relance, sobre a borda
-                // inferior da foto sem cobrir rosto nem nome.
-                className="absolute -bottom-2 z-20 flex h-[18px] items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"
-                style={{
-                  [isP0 ? "left" : "right"]: -2, // alinhada à foto, dentro da placa
-                  background: "linear-gradient(180deg, #ffe08a, #f5c542 55%, #d99a06)",
-                  border: "1.5px solid rgba(74,47,4,0.9)",
-                  boxShadow: "0 3px 8px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.65)",
-                  color: "#3a2402",
-                  fontSize: 10,
-                  fontWeight: 900,
-                  lineHeight: 1,
-                } as React.CSSProperties}
-                role="img"
-                aria-label={tr("Nível {level}", { level })}
-              >
-                <Star size={10} fill="#3a2402" strokeWidth={1.6} aria-hidden />
-                {tr("Nv. {level}", { level })}
-              </span>
-            )}
           </div>
+          {/* v2.85 (pedido do dono: "o nível está por cima da foto"):
+              a pílula dourada saiu de cima da foto/avatar (era absolute
+              sobre a borda inferior) e entrou no fluxo da placa, logo
+              ABAIXO do nome — não cobre foto, nome, selo nem casinhas,
+              não vaza da placa e vale dos dois lados (a coluna fica ao
+              lado da foto; no adversário o row-reverse espelha tudo). */}
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-[2px]">
           <p
-            className="min-w-0 flex-1 overflow-hidden text-center leading-tight whitespace-nowrap text-ellipsis text-white"
+            className="w-full min-w-0 overflow-hidden text-center leading-tight whitespace-nowrap text-ellipsis text-white"
             style={{
               fontSize: nameSize,
               fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
@@ -2451,11 +2488,31 @@ function GameScreen({
           >
             <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.max(9, Math.round(nameSize) - 1)} />
           </p>
+          {level !== undefined && (
+            <span
+              className="flex h-[18px] shrink-0 items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"
+              style={{
+                background: "linear-gradient(180deg, #ffe08a, #f5c542 55%, #d99a06)",
+                border: "1.5px solid rgba(74,47,4,0.9)",
+                boxShadow: "0 3px 8px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.65)",
+                color: "#3a2402",
+                fontSize: 10,
+                fontWeight: 900,
+                lineHeight: 1,
+              }}
+              role="img"
+              aria-label={tr("Nível {level}", { level })}
+            >
+              <Star size={10} fill="#3a2402" strokeWidth={1.6} aria-hidden />
+              {tr("Nv. {level}", { level })}
+            </span>
+          )}
+          </div>
         </div>
         {/* casinhas das bolas: vazias na mesa aberta; depois da definição
             mostram as bolas do grupo e saem ao encaçapar (regra intacta) */}
         <div
-          className="mt-3 flex items-center justify-center gap-[2px] rounded-full px-1 py-[3px]" // v2.84: respiro p/ pílula de nível não encostar nas casinhas
+          className="mt-1.5 flex items-center justify-center gap-[2px] rounded-full px-1 py-[3px]" // v2.85: pílula no fluxo (abaixo do nome), respiro menor
           style={{
             background: "rgba(0,0,0,0.42)",
             border: "1px solid rgba(130,160,255,0.22)",
@@ -2592,10 +2649,20 @@ function GameScreen({
           The owner asked twice for the letters off the table; the
           message text itself is unchanged (engine message + short turn
           hint, or the picked quick-chat phrase) */}
-      {hud && !gameOver && (
-        <div className="flex px-2 pt-1">
+      {hud && (
+        // v2.85 (vídeo do dono: avisos sobrepostos + mesa fantasma nas
+        // trocas de vez): a faixa do aviso tinha altura variável (1 ou
+        // 2 linhas conforme o texto) e o botão "Confirmar posição"
+        // aparecia/sumia embaixo — cada troca de vez empurrava e
+        // redimensionava a mesa, e o frame da transição mostrava o
+        // texto/mesa anterior misturado com o novo. Agora a faixa tem
+        // ALTURA FIXA de 2 linhas (aviso inteiro, sem corte, como na
+        // v2.83) e fica reservada mesmo no fim da partida: a mesa não
+        // muda mais de tamanho nem de lugar entre uma vez e outra.
+        <div className="flex shrink-0 px-2 pt-1" style={{ height: 48 }}>
+          {!gameOver && (
           <div
-            className="flex w-full min-w-0 items-center justify-center rounded-2xl px-3 py-1.5"
+            className="flex h-full w-full min-w-0 items-center justify-center rounded-2xl px-3 py-1.5"
             style={{
               background: "linear-gradient(155deg, rgba(37,99,235,0.55), rgba(13,6,32,0.96) 58%)",
               border: "1px solid rgba(96,165,250,0.65)",
@@ -2603,7 +2670,13 @@ function GameScreen({
             }}
             role="status"
           >
-            <p className="text-center text-[10.5px] leading-snug font-bold break-words text-white" style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}>
+            <p
+              // v2.85: key pelo texto — aviso novo monta limpo, sem
+              // fantasma do anterior (um aviso por vez, PT/EN)
+              key={`${chatPhrase ?? ""}|${hud.message}|${hud.subMessage}|${hud.turn}`}
+              className="text-center text-[10.5px] leading-snug font-bold break-words text-white"
+              style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}
+            >
               {chatPhrase ??
                 (tr(hud.message) ||
                   // v2.65: numa partida ONLINE o adversário é uma pessoa
@@ -2617,6 +2690,7 @@ function GameScreen({
                   (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 64 ? ` · ${tr(hud.subMessage)}` : "")}
             </p>
           </div>
+          )}
         </div>
       )}
 
@@ -2762,7 +2836,9 @@ function GameScreen({
                 const eng = engineRef.current;
                 if (eng?.activateAbility()) {
                   setAbilityUi(eng.getAbilityState());
-                  toast(tr("Habilidade ativada: {name}!", { name: abilityName(cfg.cueAbility!) }));
+                  // v2.85: sem toast sobre a mesa — o próprio botão já
+                  // mostra "Armada!"/contagem; o aviso flutuante cobria
+                  // a parte de baixo do feltro na hora de mirar.
                 }
               }}
             >
@@ -2796,9 +2872,11 @@ function GameScreen({
               <ZoomIn size={20} aria-hidden />
             </button>
           )}
-          {/* quick chat — hidden entirely when "Abrir chat" is OFF in
-              the Configurações panel */}
-          {chatOn && (
+          {/* quick chat — v2.85: SÓ no online, onde a frase chega ao
+              adversário de verdade. Contra a IA/local o botão não tinha
+              função nenhuma e saiu da coluna; continua respeitando o
+              "Abrir chat" das Configurações. */}
+          {isLive && chatOn && (
           <div className="relative">
             <button
               type="button"
@@ -2871,11 +2949,15 @@ function GameScreen({
 
       {/* ball-in-hand confirmation: a bar under the table, never a
           button floating on the felt */}
-      {hud?.placing && myTurn && (
-        <div className="px-2 pb-1.5">
+      {/* v2.85: espaço do botão SEMPRE reservado (altura fixa) — ele
+          aparecer/sumir na bola na mão redimensionava a mesa e gerava
+          o frame fantasma na troca de vez. Fora da bola na mão o
+          espaço fica vazio e a mesa mantém o mesmo tamanho sempre. */}
+      <div className="shrink-0 px-2 pb-1.5" style={{ height: 46 }}>
+        {hud?.placing && myTurn && (
           <button
             type="button"
-            className="gg-btn-gold gg-pop w-full px-5 py-2.5 text-sm"
+            className="gg-btn-gold gg-pop h-full w-full px-5 text-sm"
             onClick={() => {
               if (isLive) {
                 void confirmLivePlacement();
@@ -2885,8 +2967,8 @@ function GameScreen({
             }}
           >
             <Hand size={16} className="mr-1 inline" />{tr("Confirmar posição")}</button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Versão 2.19: the fine-aim ruler under the table is GONE (the
           owner asked to remove it) — fine aim is the drag on the table
@@ -2962,9 +3044,11 @@ function GameScreen({
                   <CfgToggle label={tr("Efeitos")} icon={<Volume2 size={20} />} on={!muted} onToggle={toggleSfx} />
                   <CfgToggle label={tr("Vibração")} icon={<Vibrate size={20} />} on={vibOn} onToggle={toggleVib} />
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-2">
-                  <CfgToggle label={tr("Abrir chat")} icon={<MessageCircle size={20} />} on={chatOn} onToggle={toggleChat} />
-                </div>
+                {isLive && (
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    <CfgToggle label={tr("Abrir chat")} icon={<MessageCircle size={20} />} on={chatOn} onToggle={toggleChat} />
+                  </div>
+                )}
                 <div className="my-3.5 border-t border-white/25" aria-hidden />
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -4280,7 +4364,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.84</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.85</p>
         </Modal>
       )}
     </div>

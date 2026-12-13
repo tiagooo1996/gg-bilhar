@@ -242,7 +242,16 @@ const POCKET_R = 0.068; // base radius: aim halo and lip checks (capture/visible
 const CORNER_POCKET_R = 0.082;
 const MID_POCKET_R = 0.086;
 const MAX_SPEED = 5.4;
-const STOP_EPS = 0.035;
+// v2.85 (vídeo do dono: cronômetro resetando p/ 0:45 com bolas ainda
+// rolando): allStopped aceitava 0,035 u/s (~20 px/s na tela — bola
+// visivelmente andando) e só 0,3 s de assentamento; resolveShot
+// avançava o turnSeq e o App ancorava um prazo novo no meio do
+// rolamento. Agora o turno só vira com a bola realmente parada
+// (≤0,012 u/s, ~7 px/s) sustentada por 0,45 s. O atrito
+// (exp(-0,62t) - 0,05t) leva de 0,035 a 0,012 em ~0,36 s, então a
+// espera extra é curta e o prazo novo nasce com a mesa quieta.
+export const SETTLE_SPEED_EPS = 0.012;
+export const SETTLE_TIME_S = 0.45;
 const NO_JAW_POINTS: Array<{ x: number; z: number }> = [];
 
 const POCKETS: Array<{ x: number; z: number; r: number; vis: number }> = [
@@ -275,6 +284,74 @@ for (const sz of [-1, 1]) {
     JAW_POINTS.push({ x: sx * (PLAY_W / 2 - CUSHION_CORNER_GAP), z: sz * (PLAY_H / 2 + JAW_OUT) });
     JAW_POINTS.push({ x: sx * (PLAY_W / 2 + JAW_OUT), z: sz * (PLAY_H / 2 - CUSHION_CORNER_GAP) });
   }
+}
+
+// v2.85 (ênfase do dono no vídeo: "a mesa parece tudo aberta em
+// volta das caçapas"): as tabelas de madeira paravam longe da boca
+// (vão de feltro verde de 0,06–0,10 entre madeira, ponta da tabela
+// e aro) e a mesa lia como aberta/desmontada em volta de cada
+// caçapa. Cada ponta de tabela ganha agora uma cunha desenhada
+// (jaw) que abraça a boca como mesa profissional: face inclinada
+// para fora a partir da ponta da tabela até rente ao aro, camada
+// inferior na cor do feltro (altura do nariz da tabela) e camada
+// superior de madeira na altura da tabela. FÍSICA INTACTA: centros
+// e captura das caçapas não mudam; a face da cunha fica sempre
+// fora do corredor de queda — nos cantos, a 0,058→0,078 da linha
+// diagonal centro-a-centro (raio da bola 0,048), e nas laterais a
+// ≥0,072 do eixo da boca — então a bola entra e afunda sem
+// atravessar tabela desenhada, e o desenho coincide com onde ela
+// cai. Polígonos em planta (XZ), exportados p/ teste.
+export interface PocketJaw {
+  pocket: { x: number; z: number; vis: number };
+  side: boolean; // true: jaw da tabela lateral (grão da madeira girado)
+  points: Array<{ x: number; z: number }>;
+}
+export function pocketJawPolygons(): PocketJaw[] {
+  const jaws: PocketJaw[] = [];
+  for (const p of POCKETS) {
+    const corner = Math.abs(p.x) > 0.01;
+    const sx = Math.sign(p.x) || 1;
+    const sz = Math.sign(p.z) || 1;
+    // u: para fora da mesa, rumo ao centro da caçapa; v: perpendicular
+    const u = corner
+      ? { x: sx / Math.SQRT2, z: sz / Math.SQRT2 }
+      : { x: 0, z: sz };
+    const v = { x: -u.z, z: u.x };
+    const ends = corner
+      ? [
+          { x: sx * (PLAY_W / 2 - CUSHION_CORNER_GAP), z: sz * (PLAY_H / 2), nx: 0, nz: sz },
+          { x: sx * (PLAY_W / 2), z: sz * (PLAY_H / 2 - CUSHION_CORNER_GAP), nx: sx, nz: 0 },
+        ]
+      : [
+          { x: -CUSHION_MID_GAP, z: sz * (PLAY_H / 2), nx: 0, nz: sz },
+          { x: CUSHION_MID_GAP, z: sz * (PLAY_H / 2), nx: 0, nz: sz },
+        ];
+    for (const e of ends) {
+      const perpSign = Math.sign((e.x - p.x) * v.x + (e.z - p.z) * v.z) || 1;
+      const along = corner ? -0.03 : -0.015;
+      const tip = {
+        x: p.x + u.x * along + v.x * perpSign * 0.078,
+        z: p.z + u.z * along + v.z * perpSign * 0.078,
+      };
+      const outerTip = {
+        x: tip.x + u.x * 0.09 + v.x * perpSign * (corner ? 0 : 0.027),
+        z: tip.z + u.z * 0.09 + v.z * perpSign * (corner ? 0 : 0.027),
+      };
+      const endBack = { x: e.x + e.nx * 0.14, z: e.z + e.nz * 0.14 };
+      const outerBack = corner
+        ? endBack
+        : { x: endBack.x + v.x * perpSign * 0.033, z: endBack.z + v.z * perpSign * 0.033 };
+      const points = [
+        { x: e.x, z: e.z },
+        tip,
+        outerTip,
+        outerBack,
+        ...(corner ? [] : [endBack]),
+      ];
+      jaws.push({ pocket: p, side: e.nx !== 0, points });
+    }
+  }
+  return jaws;
 }
 
 interface Ball {
@@ -838,10 +915,10 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): 
       });
       g.shadowBlur = 0;
       // anel de guirlanda em volta do logo central
-      g.strokeStyle = "rgba(21,101,52,0.9)";
-      g.lineWidth = 10;
+      g.strokeStyle = "rgba(21,101,52,0.5)"; // v2.85: anel da guirlanda discreto
+      g.lineWidth = 7;
       g.beginPath();
-      g.arc(512, 256, 58, 0, Math.PI * 2);
+      g.arc(512, 256, 46, 0, Math.PI * 2);
       g.stroke();
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
@@ -850,7 +927,7 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): 
         g.shadowColor = c;
         g.shadowBlur = 8;
         g.beginPath();
-        g.arc(512 + Math.cos(a) * 58, 256 + Math.sin(a) * 58, 4.2, 0, Math.PI * 2);
+        g.arc(512 + Math.cos(a) * 46, 256 + Math.sin(a) * 46, 3.2, 0, Math.PI * 2);
         g.fill();
       }
       g.restore();
@@ -914,13 +991,13 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): 
   // (continua em todas, como o dono pediu, mas sem competir com as
   // bolas no centro): ~45% da largura útil, brilho mais fraco.
   g.rotate(Math.PI / 2);
-  g.scale(0.30, 0.50); // v2.84: logo ainda mais discreto, sem competir com mira/bolas no centro
+  g.scale(0.24, 0.40); // v2.85: logo menor (era 0,30/0,50) — presente em toda mesa, sem competir no centro
   // radiant glow behind the crest, like the reference cloth where the
   // golden GG BILHAR mark shines out of the blue felt — without it the
   // crest printed as flat pale yellow under the hall lights
   const crestGlow = g.createRadialGradient(0, -10, 10, 0, -10, 215);
-  crestGlow.addColorStop(0, "rgba(255,214,100,0.20)");
-  crestGlow.addColorStop(0.55, "rgba(245,197,66,0.08)");
+  crestGlow.addColorStop(0, "rgba(255,214,100,0.10)"); // v2.85: brilho atrás do logo pela metade
+  crestGlow.addColorStop(0.55, "rgba(245,197,66,0.035)");
   crestGlow.addColorStop(1, "rgba(245,197,66,0)");
   g.fillStyle = crestGlow;
   g.fillRect(-230, -240, 460, 460);
@@ -933,7 +1010,7 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): 
     g.shadowColor = "rgba(0,0,0,0.30)";
     g.shadowBlur = 5;
     g.shadowOffsetY = 2;
-    g.globalAlpha = 0.72;
+    g.globalAlpha = 0.5; // v2.85: alfa menor (era 0,72)
     g.drawImage(feltLogoImg, -220, -150, 440, 264);
     g.globalAlpha = 1;
     g.shadowColor = "transparent";
@@ -1249,8 +1326,12 @@ export function cueNaturalLength(shape?: string): number {
  * ~55% do diâmetro da bola, como taco de verdade) para o taco local
  * e o do adversário online. */
 export function cueThicknessScale(shape?: string): number {
-  if (shape === "blackanime") return 0.72;
-  return shape ? 0.8 : 0.74;
+  // v2.85 (vídeo do dono: "tacos grossos e curtos, parecendo
+  // foguete"): espessura ~30% menor em todos os tacos/skins —
+  // base do taco comum ≈33% do diâmetro da bola (era ~46%), ponta
+  // ≈14% (era ~19%), cabeça do dragão ≈60% (era ~85%).
+  if (shape === "blackanime") return 0.5;
+  return shape ? 0.56 : 0.52;
 }
 
 /** Comprimento FIXO do taco na partida (v2.84, print do dono:
@@ -1261,7 +1342,7 @@ export function cueThicknessScale(shape?: string): number {
  * com o MESMO comprimento em qualquer direção e força: ao puxar,
  * ele só recua inteiro; na tacada, só avança inteiro. A ponta
  * continua ancorada junto à branca. */
-export const CUE_FIXED_RENDER_LENGTH = 0.80; // cabe inteiro atrás da branca na saída, sem deformar
+export const CUE_FIXED_RENDER_LENGTH = 0.98; // v2.85: mais longo (era 0,80) — proporção de taco de verdade, ainda fixo sem deformar
 export function cueFixedScaleZ(shape?: string): number {
   return CUE_FIXED_RENDER_LENGTH / (cueNaturalLength(shape) * 0.9);
 }
@@ -1419,6 +1500,8 @@ export class PoolGame {
   // pente fino B-A3: encurtamento suave do taco na mira (ver
   // cueAimScaleZ) — suavizado por quadro para não "pular" ao girar
   private cueScaleZ = 0.5;
+  private cueFadeLocal = 1; // v2.85: fade suave quando a base sairia da tela
+  private cueFadeOpp = 1;
   private opponentCueScaleZ = 0.5;
   private opponentCueInScene = false;
   // v2.77: materiais/chamas do taco do adversário (para tremular como
@@ -1780,8 +1863,12 @@ export class PoolGame {
     // rim reaches in to 1.134, the mid rim out to ±0.074) and the
     // side rails span z ∈ [−0.46, 0.46] (the corner rim reaches down
     // to 0.534): every hole sits fully open in its gap.
-    const segStart = 0.14;
-    const segEnd = 1.1;
+    // v2.85: madeira estendida até rente à boca (era 0,14/1,10) e
+    // cunhas (jaws) fechando o vão restante — sem vão de feltro
+    // aberto em volta das caçapas; a bola continua caindo livre
+    // porque a face da cunha fica fora do corredor de queda.
+    const segStart = 0.1;
+    const segEnd = 1.12;
     const segLen = segEnd - segStart;
     const segMid = (segStart + segEnd) / 2;
     for (const sz of [-1, 1]) {
@@ -1792,8 +1879,8 @@ export class PoolGame {
     }
     // side rails (left/right), stopped well short of the corner pockets
     for (const sx of [-1, 1]) {
-      mkRail(RAIL_W, PLAY_H - 0.28, sx * (PLAY_W / 2 + RAIL_W / 2), 0, true);
-      mkTrim(0.014, PLAY_H - 0.28, sx * (PLAY_W / 2 + RAIL_W - 0.012), 0);
+      mkRail(RAIL_W, PLAY_H - 0.16, sx * (PLAY_W / 2 + RAIL_W / 2), 0, true); // v2.85: era PLAY_H-0,28
+      mkTrim(0.014, PLAY_H - 0.16, sx * (PLAY_W / 2 + RAIL_W - 0.012), 0);
     }
     // cushions: sloped-nose profile extrusions whose noses sit exactly on
     // the physics boundary, so what the ball bounces off is what you see
@@ -1817,6 +1904,32 @@ export class PoolGame {
       addCushion(cushGeoSide, sx * (PLAY_W / 2), 0, sx > 0 ? 0 : Math.PI);
     }
 
+    // v2.85: cunhas (jaws) abraçando cada boca — camada inferior na
+    // cor da tabela (feltro, altura do nariz 0,047) e camada
+    // superior de madeira até a altura da tabela (0,0715, um fio
+    // acima do trilho p/ não brigar no z-buffer onde se encostam).
+    for (const jaw of pocketJawPolygons()) {
+      const shape = new THREE.Shape();
+      jaw.points.forEach((pt, i) => {
+        if (i === 0) shape.moveTo(pt.x, pt.z);
+        else shape.lineTo(pt.x, pt.z);
+      });
+      shape.closePath();
+      const lowerGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.047, bevelEnabled: false });
+      lowerGeo.rotateX(Math.PI / 2); // planta XZ; extrusão desce de y=0
+      const lower = new THREE.Mesh(lowerGeo, cushionMat);
+      lower.position.y = 0.047;
+      lower.receiveShadow = true;
+      table.add(lower);
+      const upperGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.0245, bevelEnabled: false });
+      upperGeo.rotateX(Math.PI / 2);
+      const upper = new THREE.Mesh(upperGeo, jaw.side ? woodMatSide : woodMat);
+      upper.position.y = 0.0715;
+      upper.castShadow = true;
+      upper.receiveShadow = true;
+      table.add(upper);
+    }
+
     // pockets: shaded depth disc + leather collar + chrome rim. The
     // VISIBLE hole is drawn at p.vis (v2.82): corner 0.060 /
     // mid 0.058 — deliberately smaller than the capture radius, so
@@ -1826,6 +1939,12 @@ export class PoolGame {
     const pocketTex = makePocketTexture();
     for (const p of POCKETS) {
       const holeR = p.vis;
+      // v2.85: garganta de couro rente ao aro — fecha o anel de
+      // feltro verde que sobrava entre aro, cunhas e cantoneira
+      const throat = new THREE.Mesh(new THREE.CircleGeometry(holeR + 0.011, 28), leatherMat);
+      throat.rotation.x = -Math.PI / 2;
+      throat.position.set(p.x, 0.001, p.z);
+      table.add(throat);
       const hole = new THREE.Mesh(
         new THREE.CircleGeometry(holeR, 28),
         new THREE.MeshStandardMaterial({ map: pocketTex, roughness: 0.95 }),
@@ -2175,9 +2294,11 @@ export class PoolGame {
       emissive: new THREE.Color(shaftSurf ? shaftSurf.emissiveColor : (glow ?? shaft)),
       // the flaming trident burns bright orange even at rest, like the
       // shop art — a dim tint was why it read as a plain dark cue
+      // v2.85: emissivo reduzido — a arte da base lê como detalhe,
+      // não como borrão brilhante (era ×1,25/×1 na arte, 1,2/0,55 no glow)
       emissiveIntensity: shaftSurf
-        ? shaftSurf.finish.emissiveIntensity * (fireCue ? 1.25 : 1)
-        : glow ? (fireCue ? 1.2 : 0.55) : 0.13,
+        ? shaftSurf.finish.emissiveIntensity * (fireCue ? 0.7 : 0.55)
+        : glow ? (fireCue ? 0.65 : 0.3) : 0.08,
     });
     const wrapMat = new THREE.MeshPhysicalMaterial({
       color: buttSurf ? 0xffffff : wrap,
@@ -2190,14 +2311,14 @@ export class PoolGame {
       clearcoat: 0.5,
       emissive: new THREE.Color(buttSurf ? buttSurf.emissiveColor : (glow ?? wrap)),
       emissiveIntensity: buttSurf
-        ? buttSurf.finish.emissiveIntensity * 0.85
-        : glow ? (fireCue ? 0.8 : 0.22) : 0.1,
+        ? buttSurf.finish.emissiveIntensity * 0.5 // v2.85: era 0,85
+        : glow ? (fireCue ? 0.4 : 0.12) : 0.06,
     });
     const tipMat = new THREE.MeshStandardMaterial({
       color: tip,
       roughness: 0.65,
       emissive: new THREE.Color(glow ?? tip),
-      emissiveIntensity: glow ? 0.4 : 0.12,
+      emissiveIntensity: glow ? 0.22 : 0.08, // v2.85: ponta sem explosão de brilho
     });
     // keep the emissive materials so an ability activation can pulse the
     // cue's glow (the equipped cue flashes in its own colour in-match)
@@ -2249,7 +2370,7 @@ export class PoolGame {
         roughness: 0.24,
         metalness: 1,
         emissive: new THREE.Color(glow ?? "#f97316"),
-        emissiveIntensity: 1.1,
+        emissiveIntensity: 0.55, // v2.85: era 1,1
       });
       // the trident head pulses with the rest of the cue's fire glow
       mats.push({ mat: ironMat, base: ironMat.emissiveIntensity });
@@ -2551,7 +2672,7 @@ export class PoolGame {
         color: 0xe0faff,
         roughness: 0.2,
         emissive: new THREE.Color(0x22d3ee),
-        emissiveIntensity: 2.1,
+        emissiveIntensity: 1.1, // v2.85: lâmina de energia legível (era 2,1)
       });
       mats.push({ mat: bladeMat, base: bladeMat.emissiveIntensity });
       const hilt = seg(0.034, 0.036, 0.075, -1.745, hiltMat);
@@ -2571,7 +2692,7 @@ export class PoolGame {
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.016), new THREE.MeshStandardMaterial({
         color: 0xa855f7,
         emissive: new THREE.Color(0xa855f7),
-        emissiveIntensity: 1.6,
+        emissiveIntensity: 0.9, // v2.85: era 1,6
         roughness: 0.2,
       }));
       gem.position.set(0, 0.036, -1.745);
@@ -2635,13 +2756,13 @@ export class PoolGame {
         metalness: 0.65,
         clearcoat: 0.5,
         emissive: new THREE.Color(0xfb4d1a),
-        emissiveIntensity: 0.4,
+        emissiveIntensity: 0.22, // v2.85: era 0,4
       });
       mats.push({ mat: goldDragonMat, base: goldDragonMat.emissiveIntensity });
       const eyeMat = new THREE.MeshStandardMaterial({
         color: 0xff2a1a,
         emissive: new THREE.Color(0xff2a1a),
-        emissiveIntensity: 2.2,
+        emissiveIntensity: 1.2, // v2.85: olho do dragão sem estourar (era 2,2)
       });
       mats.push({ mat: eyeMat, base: eyeMat.emissiveIntensity });
       const neck = seg(0.037, 0.041, 0.07, -1.745, goldDragonMat);
@@ -2690,7 +2811,7 @@ export class PoolGame {
         opacity: 0.88,
         clearcoat: 1,
         emissive: new THREE.Color(0x7dd3fc),
-        emissiveIntensity: 0.75,
+        emissiveIntensity: 0.45, // v2.85: gelo sem borrão (era 0,75)
       });
       mats.push({ mat: iceMat, base: iceMat.emissiveIntensity });
       const collar = seg(0.036, 0.038, 0.04, -1.725, iceMat);
@@ -2730,7 +2851,7 @@ export class PoolGame {
         opacity: 0.78,
         clearcoat: 1,
         emissive: new THREE.Color(glowHex),
-        emissiveIntensity: 0.8,
+        emissiveIntensity: 0.45, // v2.85: era 0,8
       });
       mats.push({ mat: prismMat, base: prismMat.emissiveIntensity });
       const collar = seg(0.036, 0.038, 0.035, -1.722, goldMat);
@@ -2759,7 +2880,7 @@ export class PoolGame {
               transparent: true,
               opacity: 0.92,
               emissive: new THREE.Color(tint),
-              emissiveIntensity: 0.9,
+              emissiveIntensity: 0.5, // v2.85: era 0,9
             }),
           );
           shard.scale.set(0.8, 0.8, 1.6);
@@ -2824,7 +2945,7 @@ export class PoolGame {
         roughness: 0.18,
         clearcoat: 0.9,
         emissive: new THREE.Color(0xdc2626),
-        emissiveIntensity: 1.15,
+        emissiveIntensity: 0.6, // v2.85: era 1,15
       });
       mats.push({ mat: noseMat, base: noseMat.emissiveIntensity });
       const bellMat = new THREE.MeshPhysicalMaterial({
@@ -3017,7 +3138,7 @@ export class PoolGame {
         metalness: 0.2,
         clearcoat: 1,
         emissive: new THREE.Color(0x38bdf8),
-        emissiveIntensity: 1.15,
+        emissiveIntensity: 0.6, // v2.85: era 1,15
       });
       mats.push({ mat: glassMat, base: glassMat.emissiveIntensity });
       for (const sy of [1, -1]) {
@@ -3162,7 +3283,7 @@ export class PoolGame {
         clearcoat: 0.7,
         metalness: 0.35,
         emissive: new THREE.Color(glowHex),
-        emissiveIntensity: 1.15,
+        emissiveIntensity: 0.6, // v2.85: era 1,15
       });
       mats.push({ mat: emblemMat, base: emblemMat.emissiveIntensity });
       const darkMat = new THREE.MeshStandardMaterial({ color: 0x14101c, roughness: 0.4, metalness: 0.7 });
@@ -3339,7 +3460,7 @@ export class PoolGame {
         map: tex,
         color: new THREE.Color(tint),
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.55, // v2.85: chama translúcida, detalhe da base visível
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         rotation: (Math.random() - 0.5) * 0.35,
@@ -3362,14 +3483,14 @@ export class PoolGame {
     for (let i = 0; i < 9; i++) {
       const z = fx.flameFrom - i * 0.082;
       const side = i % 2 === 0 ? 1 : -1;
-      addFlame(side * 0.032, 0.045, z, 0.085 + (i % 3) * 0.018, fx.tints[i % fx.tints.length]!);
+      addFlame(side * 0.032, 0.045, z, 0.058 + (i % 3) * 0.012, fx.tints[i % fx.tints.length]!); // v2.85: chamas menores
     }
-    addFlame(-0.055, 0.06, fx.crownZ, 0.11, fx.tints[0]!);
-    addFlame(0.055, 0.06, fx.crownZ, 0.11, fx.tints[1]!);
-    addFlame(0, 0.095, fx.crownZ - 0.08, 0.13, fx.tints[2]!);
+    addFlame(-0.055, 0.06, fx.crownZ, 0.075, fx.tints[0]!); // v2.85: coroa de chamas discreta
+    addFlame(0.055, 0.06, fx.crownZ, 0.075, fx.tints[1]!);
+    addFlame(0, 0.095, fx.crownZ - 0.08, 0.09, fx.tints[2]!);
     // signature-colour light spilling from the model onto the cue
     // ball and the cloth
-    const glowLight = new THREE.PointLight(fx.light, 2.2, 1.9, 1.7); // v2.83: sem borrão brilhante na base
+    const glowLight = new THREE.PointLight(fx.light, 0.9, 1.4, 1.7); // v2.85: luz do modelo discreta (era 2,2/1,9)
     glowLight.position.set(0, 0.1, -1.2);
     target.add(glowLight);
     // the real model, the moment it lands — se o visual já trocou
@@ -3452,7 +3573,7 @@ export class PoolGame {
         map: tex,
         color: new THREE.Color(tint),
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.55, // v2.85: chama translúcida, detalhe da base visível
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         rotation: (Math.random() - 0.5) * 0.35,
@@ -3474,15 +3595,15 @@ export class PoolGame {
     for (let i = 0; i < 10; i++) {
       const z = -0.28 - i * 0.155;
       const side = i % 2 === 0 ? 1 : -1;
-      addFlame(side * 0.016, 0.028, z, 0.11 + (i % 3) * 0.022, tints[i % tints.length]!);
+      addFlame(side * 0.016, 0.028, z, 0.075 + (i % 3) * 0.015, tints[i % tints.length]!); // v2.85: línguas de fogo menores
     }
     // a crown of fire around the collar and between the prongs
-    addFlame(-0.085, 0.03, -1.86, 0.15, "#ff8c2a");
-    addFlame(0, 0.04, -1.9, 0.18, "#ffffff");
-    addFlame(0.085, 0.03, -1.86, 0.15, "#ffd23e");
-    addFlame(0, 0.02, -1.74, 0.13, "#ff8c2a");
+    addFlame(-0.085, 0.03, -1.86, 0.10, "#ff8c2a"); // v2.85: coroa do tridente sem borrão
+    addFlame(0, 0.04, -1.9, 0.12, "#ffffff");
+    addFlame(0.085, 0.03, -1.86, 0.10, "#ffd23e");
+    addFlame(0, 0.02, -1.74, 0.09, "#ff8c2a");
     // the fire lights its surroundings: a small warm light on the cue
-    const fireLight = new THREE.PointLight(0xff7a1a, 5, 1.9, 1.7);
+    const fireLight = new THREE.PointLight(0xff7a1a, 1.6, 1.4, 1.7); // v2.85: era 5/1,9 — lavava a base e o feltro
     fireLight.position.set(0, 0.09, -1.15);
     target.add(fireLight);
   }
@@ -3774,13 +3895,15 @@ export class PoolGame {
   }
 
   private buildGuides() {
-    this.aimRibbon = this.makeRibbon(0.02, 0xffffff, 0.22);
-    this.aimCore = this.makeRibbon(0.0055, 0xffffff, 0.95);
+    // v2.85: mira limpa — halo da linha principal fino e fraco,
+    // núcleo fino; desvios curtos (abaixo), sem rabisco cruzando
+    this.aimRibbon = this.makeRibbon(0.011, 0xffffff, 0.13);
+    this.aimCore = this.makeRibbon(0.0045, 0xffffff, 0.9);
     // continuation of the aim line past the first ball (Mira Firme and the
     // other extended-guide abilities), tinted per ability while active
-    this.extendRibbon = this.makeRibbon(0.007, 0xe9d5ff, 0.75);
-    this.targetRibbon = this.makeRibbon(0.009, 0xf5c542, 0.85);
-    this.deflectRibbon = this.makeRibbon(0.006, 0x7dd3fc, 0.6);
+    this.extendRibbon = this.makeRibbon(0.0055, 0xe9d5ff, 0.6);
+    this.targetRibbon = this.makeRibbon(0.007, 0xf5c542, 0.8);
+    this.deflectRibbon = this.makeRibbon(0.005, 0x7dd3fc, 0.5);
     this.ghostRing = new THREE.Mesh(
       new THREE.RingGeometry(BALL_R * 0.92, BALL_R * 1.08, 32),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false }),
@@ -3809,14 +3932,16 @@ export class PoolGame {
     this.scene.add(this.ghostBall);
     // pulsing ring on the cloth around the cue ball: anchors the eye on
     // the ball the cue is about to strike, in aim and placement alike
+    // v2.85: anel discreto junto à branca (era 1,3–1,55×R com pulso
+    // até ~1,7×R cobrindo o contato da ponta)
     this.cueRing = new THREE.Mesh(
-      new THREE.RingGeometry(BALL_R * 1.3, BALL_R * 1.55, 40),
+      new THREE.RingGeometry(BALL_R * 1.12, BALL_R * 1.28, 40),
       new THREE.MeshBasicMaterial({
         // the ring takes the equipped cue's glow colour (the trident's
         // fire orange, each elemental skin's own colour), white otherwise
         color: this.fireCue ? 0xff7a1a : this.cfg.cueGlow ? new THREE.Color(this.cfg.cueGlow).getHex() : 0xffffff,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.25,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -3828,7 +3953,7 @@ export class PoolGame {
     this.scene.add(this.cueRing);
     // gold halo that lights up the pocket the predicted shot is heading to
     this.pocketHalo = new THREE.Mesh(
-      new THREE.RingGeometry(POCKET_R * 1.02, POCKET_R * 1.38, 36),
+      new THREE.RingGeometry(POCKET_R * 1.0, POCKET_R * 1.2, 36), // v2.85: halo da caçapa fino (era até 1,38×)
       new THREE.MeshBasicMaterial({
         color: 0xf5c542,
         transparent: true,
@@ -5334,7 +5459,7 @@ export class PoolGame {
     for (const b of this.balls) {
       if (!b.active) continue;
       if (b.falling > 0) return false;
-      if (Math.hypot(b.vx, b.vz) > STOP_EPS) return false;
+      if (Math.hypot(b.vx, b.vz) > SETTLE_SPEED_EPS) return false;
     }
     return true;
   }
@@ -5582,7 +5707,7 @@ export class PoolGame {
   private applyOpponentAimShown() {
     const shown = this.opponentAimShown;
     if (!shown) return;
-    const gap = 0.078 + shown.power * 0.18;
+    const gap = 0.062 + shown.power * 0.13; // v2.85: mesmo recuo contido do taco local
     this.opponentCuePivot.position.set(shown.cueX, BALL_R + 0.014, shown.cueZ);
     this.opponentCuePivot.rotation.y = Math.PI / 2 - shown.angle;
     this.opponentCuePivot.scale.setScalar(0.9);
@@ -5591,6 +5716,15 @@ export class PoolGame {
     { const t = cueThicknessScale(this.opponentCueShape); this.opponentCueMesh.scale.set(t, t, this.opponentCueScaleZ); }
     this.opponentCueMesh.position.z = -gap;
     this.opponentCuePivot.visible = true;
+    this.cueFadeOpp = this.applyCueFrameFade(
+      this.opponentCueMesh,
+      new THREE.Vector3(
+        shown.cueX - Math.cos(shown.angle) * (gap * 0.9 + CUE_FIXED_RENDER_LENGTH),
+        BALL_R + 0.1,
+        shown.cueZ - Math.sin(shown.angle) * (gap * 0.9 + CUE_FIXED_RENDER_LENGTH),
+      ),
+      this.cueFadeOpp,
+    );
   }
 
   /** Desliza o taco fantasma até o alvo da rede (chamado por quadro). */
@@ -6269,7 +6403,7 @@ export class PoolGame {
       }
       if (this.allStopped()) {
         this.settleTime += dt;
-        if (this.settleTime > 0.3) {
+        if (this.settleTime > SETTLE_TIME_S) {
           for (const b of this.balls) {
             b.vx = 0;
             b.vz = 0;
@@ -6495,6 +6629,41 @@ export class PoolGame {
     }
   }
 
+  /** v2.85: fade elegante do taco quando a BASE sairia da tela
+   * (mira horizontal/perto da borda com o taco mais longo): em vez
+   * de corte feio na lateral, o taco inteiro suaviza até 0,32 de
+   * opacidade conforme a base passa da borda do enquadramento —
+   * tamanho e pivô na ponta intactos, sem deformar. Vale p/ taco
+   * local, adversário online e replay (mesmo caminho). */
+  private applyCueFrameFade(mesh: THREE.Group, buttWorld: THREE.Vector3, prev: number): number {
+    const v = buttWorld.clone().project(this.camera);
+    const m = Math.max(Math.abs(v.x), Math.abs(v.y));
+    const target = m <= 0.9 ? 1 : Math.max(0.32, 1 - (m - 0.9) * 1.6);
+    const fade = prev + (target - prev) * 0.35;
+    mesh.traverse((o) => {
+      const anyO = o as THREE.Mesh & THREE.Sprite & THREE.PointLight;
+      if ((anyO as THREE.PointLight).isPointLight) {
+        const light = anyO as THREE.PointLight;
+        if (light.userData.v285BaseIntensity === undefined) {
+          light.userData.v285BaseIntensity = light.intensity;
+        }
+        light.intensity = (light.userData.v285BaseIntensity as number) * fade;
+        return;
+      }
+      const mat = (anyO as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (!mat) return;
+      for (const mm of Array.isArray(mat) ? mat : [mat]) {
+        const std = mm as THREE.MeshStandardMaterial;
+        if (std.userData.v285BaseOpacity === undefined) {
+          std.userData.v285BaseOpacity = std.opacity;
+        }
+        std.transparent = true;
+        std.opacity = (std.userData.v285BaseOpacity as number) * fade;
+      }
+    });
+    return fade;
+  }
+
   private updateCueAndGuides(dt: number) {
     this.stepOpponentAim(dt);
     const cue = this.cueBall();
@@ -6509,7 +6678,7 @@ export class PoolGame {
     if (oppStriking) {
       this.ensureOpponentCueInScene();
       const t = Math.min(1, this.strikeT / 0.16);
-      const gap = t < 0.5 ? 0.078 + (t / 0.5) * 0.15 : 0.228 - ((t - 0.5) / 0.5) * 0.192;
+      const gap = t < 0.5 ? 0.062 + (t / 0.5) * 0.128 : 0.19 - ((t - 0.5) / 0.5) * 0.154; // v2.85: recuo contido
       this.opponentCuePivot.position.set(cue.x, BALL_R + 0.014, cue.z);
       this.opponentCuePivot.rotation.y = Math.PI / 2 - this.aimAngle;
       this.opponentCuePivot.scale.setScalar(0.9);
@@ -6517,6 +6686,15 @@ export class PoolGame {
       { const t = cueThicknessScale(this.opponentCueShape); this.opponentCueMesh.scale.set(t, t, this.opponentCueScaleZ); }
       this.opponentCueMesh.position.z = -gap;
       this.opponentCuePivot.visible = true;
+      this.cueFadeOpp = this.applyCueFrameFade(
+        this.opponentCueMesh,
+        new THREE.Vector3(
+          cue.x - Math.cos(this.aimAngle) * (gap * 0.9 + CUE_FIXED_RENDER_LENGTH),
+          BALL_R + 0.1,
+          cue.z - Math.sin(this.aimAngle) * (gap * 0.9 + CUE_FIXED_RENDER_LENGTH),
+        ),
+        this.cueFadeOpp,
+      );
     }
     // chamas dos dois tacos tremulam mesmo com o taco local escondido
     // (vez do adversário) — antes o return abaixo congelava o fogo dele
@@ -6544,8 +6722,8 @@ export class PoolGame {
           this.fireCue ? "#ff7a1a" : this.cfg.cueGlow ?? "#ffffff",
         );
       }
-      (this.cueRing.material as THREE.MeshBasicMaterial).opacity = 0.3 + pulse * 0.3;
-      const s = 1 + pulse * 0.1;
+      (this.cueRing.material as THREE.MeshBasicMaterial).opacity = 0.16 + pulse * 0.14; // v2.85: era 0,3+0,3
+      const s = 1 + pulse * 0.04; // v2.85: pulso contido (era 0,1)
       this.cueRing.scale.set(s, s, s);
     }
     if (!showCue) return;
@@ -6562,7 +6740,7 @@ export class PoolGame {
             count: 1, size: 0.06, spread: 0.01, up: 0.05, out: 0.03, life: 1.4,
           });
         }
-      } else if (this.cfg.cueShape !== "blackanime" && Math.random() < 0.16) {
+      } else if (this.cfg.cueShape !== "blackanime" && Math.random() < 0.07) { // v2.85: menos faísca na mira
         const d = 0.2 + Math.random() * 1.15 * this.cueScaleZ;
         this.spawnBurst(cue.x - dir.x * d, BALL_R + 0.05 + Math.random() * 0.05, cue.z - dir.z * d, this.cfg.cueGlow, 1, 0.05, 0.55);
       }
@@ -6570,17 +6748,21 @@ export class PoolGame {
     // the cue rests CLOSE behind the ball (tip ~0.035 from its surface)
     // so the two read as one unit; the strike pulls back, then drives
     // forward until the tip meets the ball exactly as the shot fires
-    let gap = 0.078;
+    // v2.85: ponta fina encostada na branca (gap de repouso
+    // 0,078→0,062 ≈ 0,008 da superfície) e recuo contido — com o
+    // taco mais longo, a base fica no enquadramento ou sobre o
+    // fundo; se mesmo assim sairia da tela, o fade abaixo suaviza.
+    let gap = 0.062;
     if (this.phase === "strike") {
       const t = Math.min(1, this.strikeT / 0.16);
-      gap = t < 0.5 ? 0.078 + (t / 0.5) * 0.15 : 0.228 - ((t - 0.5) / 0.5) * 0.192;
+      gap = t < 0.5 ? 0.062 + (t / 0.5) * 0.128 : 0.19 - ((t - 0.5) / 0.5) * 0.154;
     } else if (this.charging) {
       // pull-to-shoot: while the player drags the power bar, the cue is
       // drawn back behind the ball as far as the charged power — letting
       // go of the bar releases the stroke, like the reference game
-      gap = 0.078 + this.power * 0.18; // v2.84: recuo inteiro sem a base sair da tela
+      gap = 0.062 + this.power * 0.13; // v2.85: recuo inteiro contido (era 0,078+0,18)
     } else {
-      gap = 0.078 + Math.sin(now / 620) * 0.0035;
+      gap = 0.062 + Math.sin(now / 620) * 0.003;
     }
     this.cuePivot.position.set(cue.x, BALL_R + 0.014, cue.z);
     this.cuePivot.rotation.y = Math.PI / 2 - this.aimAngle;
@@ -6596,14 +6778,23 @@ export class PoolGame {
     const thick = cueThicknessScale(this.cfg.cueShape);
     this.cueMesh.scale.set(thick, thick, this.cueScaleZ);
     this.cueMesh.position.z = -gap;
+    this.cueFadeLocal = this.applyCueFrameFade(
+      this.cueMesh,
+      new THREE.Vector3(
+        cue.x - dir.x * (gap * 0.9 + CUE_FIXED_RENDER_LENGTH),
+        BALL_R + 0.1,
+        cue.z - dir.z * (gap * 0.9 + CUE_FIXED_RENDER_LENGTH),
+      ),
+      this.cueFadeLocal,
+    );
     // ability glow: the cue's emissive materials pulse while an ability
     // flash or a timed aim aid is running, in the cue's own colours
     {
       const nowS = this.abilityNow();
-      const boost = nowS < this.abilityFlashUntil ? 1.5 : nowS < this.abilityActiveUntil ? 0.8 : 0;
+      const boost = nowS < this.abilityFlashUntil ? 0.9 : nowS < this.abilityActiveUntil ? 0.5 : 0; // v2.85: pulso sem estourar
       const wave = 0.5 + 0.5 * Math.sin(now / 90);
       // the trident's emissive orange BREATHES with the fire even at rest
-      const firePulse = this.fireCue ? 0.4 + 0.3 * Math.sin(now / 130) + 0.12 * Math.sin(now / 47) : 0;
+      const firePulse = this.fireCue ? 0.18 + 0.14 * Math.sin(now / 130) + 0.06 * Math.sin(now / 47) : 0; // v2.85: respiro discreto
       for (const cm of this.cueMats) cm.mat.emissiveIntensity = cm.base + boost * wave + firePulse;
     }
 
@@ -6664,8 +6855,8 @@ export class PoolGame {
           this.extendRibbon,
           pred.gx,
           pred.gz,
-          pred.gx + dir.x * 0.32,
-          pred.gz + dir.z * 0.32,
+          pred.gx + dir.x * 0.18, // v2.85: continuação curta (era 0,32)
+          pred.gz + dir.z * 0.18,
           y,
         );
       }
@@ -6673,16 +6864,16 @@ export class PoolGame {
         this.pocketHalo.visible = true;
         this.pocketHalo.position.set(pred.pocket.x, 0.009, pred.pocket.z);
         const pulse = 0.5 + 0.5 * Math.sin(now / 190);
-        const s = 1 + pulse * 0.16;
+        const s = 1 + pulse * 0.06; // v2.85: era 0,16
         this.pocketHalo.scale.set(s, s, s);
-        (this.pocketHalo.material as THREE.MeshBasicMaterial).opacity = 0.55 + pulse * 0.4;
+        (this.pocketHalo.material as THREE.MeshBasicMaterial).opacity = 0.35 + pulse * 0.25; // v2.85: era 0,55+0,4
       }
       // cue deflection (tangent) — Corte de Luz / Mira Neon stretch the
       // deflection line so the white ball's path is fully readable
       const tx = -oz / ol;
       const tz = ox / ol;
       const sign = dir.x * tx + dir.z * tz >= 0 ? 1 : -1;
-      const deflectLen = deflectLong ? 0.55 : 0.2;
+      const deflectLen = deflectLong ? 0.34 : 0.11; // v2.85: desvio curto da branca (era 0,55/0,2)
       this.setRibbon(
         this.deflectRibbon,
         pred.gx,
@@ -6736,7 +6927,7 @@ export class PoolGame {
       ox /= ol;
       oz /= ol;
       let pocket: { x: number; z: number } | undefined;
-      let targetLen = 0.34;
+      let targetLen = 0.22; // v2.85: direção da bola-alvo curta (era 0,34); na caçapa vai até ela
       for (const p of POCKETS) {
         const px = p.x - bestBall.x;
         const pz = p.z - bestBall.z;
