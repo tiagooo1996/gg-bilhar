@@ -54,6 +54,7 @@ import {
 } from "./game/catalog";
 import { BallSetDots, ItemPreview } from "./game/ItemPreview";
 import { PlayerName, badgeRoleOfProfile } from "./game/PlayerName";
+import { fmtCompact } from "./game/compactNumber";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -61,6 +62,9 @@ type AdminProfile = ApiResponse<typeof api, "adminListProfiles">["profiles"][num
 type CatalogSync = ApiResponse<typeof api, "getCatalogSync">;
 type SupabaseStatus = ApiResponse<typeof api, "getSupabaseStatus">;
 
+// Admin: fmt = valor EXATO (conferência, edição, toasts de saldo).
+// Versão 2.88: exibição resumida (painel de totais, lista de
+// jogadores) usa fmtCompact — 1K, 1,5M, 1B — com o exato no title.
 const fmt = (n: number) => n.toLocaleString("pt-BR");
 
 // Sessão de login (Versão 2.46): o token guardado no login prova que
@@ -3770,7 +3774,7 @@ function CargosTab({ toast, callerId, profiles }: { toast: (m: string) => void; 
               <AvatarMini avatarKey={p.avatar} size={34} />
               <span className="min-w-0 flex-1">
                 <span className="block leading-tight font-black break-words"><PlayerName name={p.name} badgeRole={badgeRoleOfProfile(p)} /></span>
-                <span className="block text-xs font-bold text-[var(--dim)]">Nv. {p.level} • {fmt(p.wins)} vitórias</span>
+                <span className="block text-xs font-bold text-[var(--dim)]">Nv. {fmtCompact(p.level)} • {fmtCompact(p.wins)} vitórias</span>
               </span>
               <button
                 type="button"
@@ -4021,20 +4025,20 @@ export function AdminScreen({
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         <div className="gg-panel p-3">
-          <p className="text-lg font-black">{fmt(totalPlayers)}</p>
+          <p className="text-lg font-black" title={fmt(totalPlayers)}>{fmtCompact(totalPlayers)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Jogadores</p>
         </div>
         {isOwner ? (
           <>
             <div className="gg-panel p-3">
               <p className="flex items-center justify-center gap-1 text-lg font-black text-[var(--gold)]">
-                <Coins size={16} aria-hidden /> {fmt(totalCoins)}
+                <Coins size={16} aria-hidden /> <span title={fmt(totalCoins)}>{fmtCompact(totalCoins)}</span>
               </p>
               <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Moedas no jogo</p>
             </div>
             <div className="gg-panel p-3">
               <p className="flex items-center justify-center gap-1 text-lg font-black text-sky-200">
-                <Gem size={16} aria-hidden /> {fmt(totalGems)}
+                <Gem size={16} aria-hidden /> <span title={fmt(totalGems)}>{fmtCompact(totalGems)}</span>
               </p>
               <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Diamantes no jogo</p>
             </div>
@@ -4057,11 +4061,11 @@ export function AdminScreen({
 
       <div className="mt-2 grid grid-cols-3 gap-2 text-center">
         <div className="gg-panel p-3">
-          <p className="text-lg font-black">{fmt(totalMatches)}</p>
+          <p className="text-lg font-black" title={fmt(totalMatches)}>{fmtCompact(totalMatches)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Partidas jogadas</p>
         </div>
         <div className="gg-panel p-3">
-          <p className="text-lg font-black">{fmt(totalWins)}</p>
+          <p className="text-lg font-black" title={fmt(totalWins)}>{fmtCompact(totalWins)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Vitórias somadas</p>
         </div>
         <button
@@ -4071,7 +4075,7 @@ export function AdminScreen({
           aria-label="Ver alertas do GG AntiXit"
         >
           <p className="flex items-center justify-center gap-1 text-lg font-black text-red-300">
-            <Shield size={16} aria-hidden /> {fmt(securityQ.data?.total ?? 0)}
+            <Shield size={16} aria-hidden /> {fmtCompact(securityQ.data?.total ?? 0)}
           </p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Alertas AntiXit</p>
         </button>
@@ -4113,7 +4117,7 @@ export function AdminScreen({
             autoComplete="off"
           />
           <p className="mt-2 text-xs font-bold text-[var(--dim)]">
-            {fmt(totalPlayers)} {totalPlayers === 1 ? "jogador" : "jogadores"}{playerQuery.trim() ? ` para “${playerQuery.trim()}”` : ""} · página {Math.min(playerPage + 1, totalPages)} de {totalPages}
+            {fmtCompact(totalPlayers)} {totalPlayers === 1 ? "jogador" : "jogadores"}{playerQuery.trim() ? ` para “${playerQuery.trim()}”` : ""} · página {Math.min(playerPage + 1, totalPages)} de {totalPages}
           </p>
           {profilesQ.isPending && <p className="mt-2 text-sm font-bold text-[var(--dim)]">Carregando jogadores…</p>}
           <ul className="space-y-2">
@@ -4140,15 +4144,15 @@ export function AdminScreen({
                         {(p.bannedPermanent > 0 || p.bannedUntil > Date.now()) && <span className="shrink-0 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap text-white">BANIDO</span>}
                       </span>
                     )}
-                    <span className="block text-xs font-bold text-[var(--dim)]">Nv. {p.level} • {fmt(p.wins)} vitórias • {fmt(p.matches)} partidas</span>
+                    <span className="block text-xs font-bold text-[var(--dim)]">Nv. {fmtCompact(p.level)} • {fmtCompact(p.wins)} vitórias • {fmtCompact(p.matches)} partidas</span>
                   </span>
                   {isOwner && (
                     <span className="shrink-0 text-right">
                       <span className="flex items-center justify-end gap-1 text-sm font-black text-[var(--gold)]">
-                        <Coins size={13} aria-hidden /> {fmt(p.coins)}
+                        <Coins size={13} aria-hidden /> <span title={fmt(p.coins)}>{fmtCompact(p.coins)}</span>
                       </span>
                       <span className="flex items-center justify-end gap-1 text-sm font-black text-sky-200">
-                        <Gem size={13} aria-hidden /> {fmt(p.gems)}
+                        <Gem size={13} aria-hidden /> <span title={fmt(p.gems)}>{fmtCompact(p.gems)}</span>
                       </span>
                     </span>
                   )}

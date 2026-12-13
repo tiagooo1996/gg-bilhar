@@ -152,24 +152,20 @@ import { PlayerName, badgeRoleOfProfile, type BadgeRole } from "./game/PlayerNam
 // fica em português). `tr()` traduz strings fixas; `getLocale()` dá o
 // locale de números e datas no idioma atual.
 import { abilityDesc, abilityName, getLang, getLocale, itemBlurb, itemName, LangProvider, orderTitle, seasonLabel, tr, useLang } from "./i18n";
+import { fmtCompact, fmtExact } from "./game/compactNumber";
 
 const FIELDS = actionFields<typeof Actions>();
 
 type GameState = ApiResponse<typeof api, "getState">;
 type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga" | "natal";
 
-const fmt = (n: number) => n.toLocaleString(getLocale());
-// Compact form for tight spots (XP bars, wallet chips, pack cards):
-// 40000 → "40K", 1200 → "1,2K", 310 → "310". Full numbers stay in
-// aria-labels and on detail screens, where there is room for them.
-// Versão 2.63: o separador decimal segue o idioma (1,2K em PT, 1.2K em EN).
-const fmtK = (n: number): string => {
-  if (!Number.isFinite(n)) return String(n);
-  if (Math.abs(n) < 1000) return String(n);
-  const v = Math.round((n / 1000) * 10) / 10;
-  const body = Number.isInteger(v) ? String(v) : String(v).replace(".", getLocale() === "en-US" ? "." : ",");
-  return `${body}K`;
-};
+// Versão 2.88: todo número exibido no jogo é compacto a partir de
+// 1000 — 1K, 1,5K, 12K, 999K, 1M, 2,5M, 1B (pedido do dono). Uma
+// função única (game/compactNumber) para perfil, loja, topo,
+// recompensas, rank, liga, passe, aposta e estatísticas. O valor
+// exato continua em aria-labels/tooltips via fmtExact.
+const fmt = (n: number) => fmtCompact(n, getLocale());
+const fmtK = fmt;
 const fmtBrl = (cents: number) =>
   (cents / 100).toLocaleString(getLocale(), { style: "currency", currency: "BRL" });
 
@@ -2508,7 +2504,7 @@ function GameScreen({
               aria-label={tr("Nível {level}", { level })}
             >
               <Star size={10} fill="#3a2402" strokeWidth={1.6} aria-hidden />
-              {tr("Nv. {level}", { level })}
+              {tr("Nv. {level}", { level: fmt(level) })}
             </span>
           )}
           </div>
@@ -3468,7 +3464,7 @@ function DailyStreakModal({
               <span className="text-[11px] leading-none font-black tabular-nums">+{fmt(d.coins)}</span>
               {d.gems > 0 && (
                 <span className="flex items-center gap-0.5 text-[10px] leading-none font-black text-sky-300">
-                  <Gem size={10} aria-hidden />+{d.gems}
+                  <Gem size={10} aria-hidden />+{fmt(d.gems)}
                 </span>
               )}
             </div>
@@ -3792,7 +3788,7 @@ function Lobby({
             the bar to nothing and ran the numbers under the bell button. */}
         <div className="mt-2.5 flex items-center gap-2">
           <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[11px] font-black">
-            <Medal size={11} /> {tr("Nv. {level}", { level: profile.level })}
+            <Medal size={11} /> {tr("Nv. {level}", { level: fmt(profile.level) })}
           </span>
           <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={xpPct} aria-label={tr("Experiência")}>
             <div className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#2563eb]" style={{ width: `${xpPct}%` }} />
@@ -3810,7 +3806,7 @@ function Lobby({
             type="button"
             className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
             onClick={() => go("recarga")}
-            aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmt(profile.coins) })}
+            aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(profile.coins, getLocale()) })}
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
               <Coins size={13} className="text-[#5c3d05]" />
@@ -3822,7 +3818,7 @@ function Lobby({
             type="button"
             className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
             onClick={() => go("recarga")}
-            aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmt(profile.gems) })}
+            aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(profile.gems, getLocale()) })}
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
               <Gem size={13} className="text-[#082f49]" />
@@ -4368,7 +4364,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.87</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.88</p>
         </Modal>
       )}
     </div>
@@ -4655,7 +4651,7 @@ function OnlineScreen({
         <p className="flex items-center justify-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
           <Globe size={17} className="text-sky-300" aria-hidden />{tr("Matchmaking por nível")}</p>
         <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">
-          {tr("Você é")} <strong className="text-white">{tr("Nv. {level}", { level: profile.level })}</strong>.{" "}
+          {tr("Você é")} <strong className="text-white">{tr("Nv. {level}", { level: fmt(profile.level) })}</strong>.{" "}
           {tr("A busca só aceita jogadores do")} <strong className="text-white">{tr("nível {min} ao {max}", { min: band.min, max: band.max })}</strong>{" "}
           {tr("— no máximo 10 níveis de diferença, sempre.")}
         </p>
@@ -4722,11 +4718,11 @@ function OnlineScreen({
               <div className="min-w-0 flex-1">
                 <p className="truncate font-black"><PlayerName name={opponent.name} badgeRole={opponent.badgeRole} /></p>
                 <p className="text-xs font-bold text-[var(--dim)]">
-                  {tr("Nv. {level}", { level: opponent.level })} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
+                  {tr("Nv. {level}", { level: fmt(opponent.level) })} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
                 </p>
               </div>
               <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[11px] font-black">
-                <Medal size={11} aria-hidden /> {tr("Nv. {level}", { level: opponent.level })}
+                <Medal size={11} aria-hidden /> {tr("Nv. {level}", { level: fmt(opponent.level) })}
               </span>
             </div>
             {/* Versão 2.65: sem botão de confirmar — achou oponente, a
@@ -5194,7 +5190,7 @@ function FriendsScreen({
         <span className="min-w-0 flex-1">
           <span className="block leading-tight font-black break-words"><PlayerName name={f.name} badgeRole={f.badgeRole} /></span>
           <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
-            {tr("Nível {level}", { level: f.level })} • {fmt(f.wins)} {f.wins === 1 ? tr("vitória") : tr("vitórias")}
+            {tr("Nível {level}", { level: fmt(f.level) })} • {fmt(f.wins)} {f.wins === 1 ? tr("vitória") : tr("vitórias")}
           </span>
           <span className={`mt-0.5 flex items-center gap-1.5 text-xs font-black ${f.online ? "text-green-400" : "text-zinc-400"}`}>
             <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${f.online ? "bg-green-400" : "bg-zinc-500"}`} />
@@ -5249,7 +5245,7 @@ function FriendsScreen({
         <span className="min-w-0 flex-1">
           <span className="block leading-tight font-black break-words"><PlayerName name={p.name} badgeRole={p.badgeRole} /></span>
           <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
-            {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {p.wins === 1 ? tr("vitória") : tr("vitórias")}
+            {tr("Nível {level}", { level: fmt(p.level) })} • {fmt(p.wins)} {p.wins === 1 ? tr("vitória") : tr("vitórias")}
           </span>
         </span>
       </button>
@@ -5425,7 +5421,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
         type="button"
         className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
         onClick={goRecharge}
-        aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmt(profile.coins) })}
+        aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(profile.coins, getLocale()) })}
       >
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
           <Coins size={13} className="text-[#5c3d05]" />
@@ -5437,7 +5433,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
         type="button"
         className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
         onClick={goRecharge}
-        aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmt(profile.gems) })}
+        aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(profile.gems, getLocale()) })}
       >
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
           <Gem size={13} className="text-[#082f49]" />
@@ -7964,14 +7960,14 @@ function PassScreen({
     }
     if (r.coins) {
       parts.push(
-        <span key="coins" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={tr("{n} moedas", { n: fmt(r.coins) })}>
+        <span key="coins" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={tr("{n} moedas", { n: fmtExact(r.coins, getLocale()) })}>
           <Coins size={19} className="text-[var(--gold)]" aria-hidden />
         </span>,
       );
     }
     if (r.gems) {
       parts.push(
-        <span key="gems" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={tr("{n} diamantes", { n: fmt(r.gems) })}>
+        <span key="gems" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={tr("{n} diamantes", { n: fmtExact(r.gems, getLocale()) })}>
           <Gem size={19} className="text-sky-300" aria-hidden />
         </span>,
       );
@@ -8291,7 +8287,7 @@ function LikeButton({
       className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-black/35 px-3 py-1.5 text-sm font-black"
       disabled={isOwn || busy}
       onClick={onToggle}
-      aria-label={isOwn ? tr("{n} curtidas recebidas", { n: fmt(count) }) : liked ? tr("Remover curtida") : tr("Curtir este perfil")}
+      aria-label={isOwn ? tr("{n} curtidas recebidas", { n: fmtExact(count, getLocale()) }) : liked ? tr("Remover curtida") : tr("Curtir este perfil")}
       title={isOwn ? tr("Sua popularidade — outros jogadores curtem seu perfil") : liked ? tr("Você já curtiu — toque para remover") : tr("Curtir este perfil")}
     >
       <Heart size={17} className={active ? "text-[#f5c542]" : "text-[var(--dim)]"} fill={active ? "#f5c542" : "none"} aria-hidden />
@@ -8405,7 +8401,7 @@ function ProfileHeroCard({
           )}
           <p className="mt-1.5 flex flex-nowrap items-center gap-1.5 text-sm font-black">
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2 py-0.5 whitespace-nowrap text-[var(--accent)]">
-              <Star size={12} aria-hidden /> {tr("Nível {level}", { level: data.level })}
+              <Star size={12} aria-hidden /> {tr("Nível {level}", { level: fmt(data.level) })}
             </span>
             <span className="shrink-0 text-[13px] whitespace-nowrap text-[var(--dim)] tabular-nums">
               {fmt(data.xp)} / {fmt(data.xpNext)} XP
@@ -8449,14 +8445,10 @@ function ProfileSectionTitle({
   );
 }
 
-/** Formato compacto para saldos grandes: "1,23 mi" / "12,5 mil" — só
- * quando o número formatado não caberia na barra numa linha só. */
+/** Saldo da barra do perfil: mesmo formato compacto do jogo todo
+ * (v2.88) — 999, 1K, 1,5M, 1B. O valor exato fica no aria-label. */
 function fmtWallet(n: number): string {
-  const s = fmt(n);
-  if (s.length <= 7) return s;
-  const en = getLocale() === "en-US";
-  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString(getLocale(), { maximumFractionDigits: 2 })}${en ? "M" : " mi"}`;
-  return `${(n / 1_000).toLocaleString(getLocale(), { maximumFractionDigits: 1 })}${en ? "K" : " mil"}`;
+  return fmt(n);
 }
 
 /** Tamanho da fonte conforme o tamanho do valor — o número nunca
@@ -8504,7 +8496,7 @@ function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; o
         coinStr,
         "text-[var(--gold)]",
         { background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" },
-        tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmt(coins) }),
+        tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(coins, getLocale()) }),
       )}
       <span className="mx-2 h-6 w-px shrink-0 bg-[var(--border)]" aria-hidden />
       {side(
@@ -8512,7 +8504,7 @@ function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; o
         gemStr,
         "text-sky-300",
         { background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" },
-        tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmt(gems) }),
+        tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(gems, getLocale()) }),
       )}
     </div>
   );
@@ -9544,7 +9536,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
                   <PlayerName name={r.name} badgeRole={r.badgeRole} /> {r.me && <span className="text-xs whitespace-nowrap text-[var(--gold)]">{tr("(você)")}</span>}
                 </span>
                 <span className="block text-[11px] font-semibold text-[var(--dim)]">
-                  {tr("Nível {level}", { level: r.level })} • {r.seasonWins} {r.seasonWins === 1 ? tr("vitória") : tr("vitórias")} {tr("na temporada")}
+                  {tr("Nível {level}", { level: fmt(r.level) })} • {fmt(r.seasonWins)} {r.seasonWins === 1 ? tr("vitória") : tr("vitórias")} {tr("na temporada")}
                 </span>
               </span>
               <span className="shrink-0 text-right">
