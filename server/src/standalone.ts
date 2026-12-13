@@ -71,6 +71,7 @@ import {
 } from "@hatch/space-sdk";
 import { Actions } from "./actions";
 import { createIpRateLimiter } from "./ipRateLimit";
+import { LiveSocketHub, newLiveSocketData, type LiveSocketData } from "./liveSocket";
 import { PrivilegedHandlers } from "./privileged";
 import * as schema from "./schema";
 import {
@@ -490,13 +491,51 @@ async function serveApk(method: string): Promise<Response> {
 
 // -------------------------------------------------------------- server -----
 
-const server = Bun.serve({
+// v2.81 (WebSocket): conexão persistente da partida ao vivo em /ws —
+// mira e estado empurrados na hora; o long-poll HTTP continua como
+// fallback automático no cliente. Autenticação e regras vivem em
+// liveSocket.ts (mesmas ações do HTTP).
+const liveHub = new LiveSocketHub((def) => createCtx(def));
+
+const server = Bun.serve<LiveSocketData>({
   port: PORT,
   hostname: "0.0.0.0",
-  async fetch(req) {
+  websocket: {
+    maxPayloadLength: 4096,
+    idleTimeout: 60,
+    open(ws) {
+      liveHub.handleOpen(ws);
+    },
+    message(ws, message) {
+      void liveHub.handleMessage(ws, message as string | Buffer);
+    },
+    close(ws) {
+      liveHub.handleClose(ws);
+    },
+  },
+  async fetch(req, srv) {
     const url = new URL(req.url);
     const pathname = url.pathname;
     try {
+      if (pathname === "/ws") {
+        // Só a própria origem abre socket (site e WebView do APK são
+        // a mesma origem); sem Origin (teste local) também entra, mas
+        // a autenticação da primeira mensagem continua obrigatória.
+        const origin = req.headers.get("origin");
+        if (origin) {
+          let originHost = "";
+          try {
+            originHost = new URL(origin).host;
+          } catch {
+            originHost = "";
+          }
+          if (!originHost || originHost !== req.headers.get("host")) {
+            return json({ error: "Origem não permitida." }, 403);
+          }
+        }
+        if (srv.upgrade(req, { data: newLiveSocketData() })) return undefined;
+        return json({ error: "WebSocket não disponível." }, 400);
+      }
       if (pathname === "/actions") {
         if (req.method !== "POST") {
           return json({ error: "Use POST em /actions." }, 405);

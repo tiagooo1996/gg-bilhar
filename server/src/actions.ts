@@ -4631,7 +4631,7 @@ function liveAimMap(ctx: Ctx): Map<number, LiveAimEntry> {
 }
 function setLiveAimMemory(ctx: Ctx, sessionId: number, aim: LiveAim | null): void {
   liveAimMap(ctx).set(sessionId, { aim, at: Date.now() });
-  notifyLiveSession(ctx, sessionId);
+  notifyLiveSession(ctx, sessionId, "aim");
 }
 /** Sobrepõe a mira em memória (mais nova) ao estado lido do banco. */
 function overlayLiveAim(ctx: Ctx, sessionId: number, state: LiveState): LiveState {
@@ -4650,10 +4650,65 @@ function overlayLiveAim(ctx: Ctx, sessionId: number, state: LiveState): LiveStat
   }
   return state;
 }
-function notifyLiveSession(ctx: Ctx, sessionId: number): void {
+// v2.81 (WebSocket): além de acordar o long-poll HTTP (fallback), cada
+// mudança avisa os ouvintes registrados pelo servidor standalone, que
+// empurra a mira/estado pelos sockets abertos daquela sessão. "aim" =
+// só a mira mudou (mensagem pequena, sem ler o banco); "state" = o jogo
+// mudou (tacada, turno, bola na mão, fim, revanche, presença).
+export type LiveChangeKind = "aim" | "state";
+const liveChangeListeners = new Set<(sessionId: number, kind: LiveChangeKind) => void>();
+export function onLiveSessionChange(
+  cb: (sessionId: number, kind: LiveChangeKind) => void,
+): () => void {
+  liveChangeListeners.add(cb);
+  return () => liveChangeListeners.delete(cb);
+}
+/** Mira atual em memória da sessão (v2.81, para o push via WebSocket). */
+export function getLiveAimMemory(ctx: Ctx, sessionId: number): LiveAim | null {
+  return liveAimMap(ctx).get(sessionId)?.aim ?? null;
+}
+/**
+ * Mira vinda de um socket JÁ autenticado (v2.81): identidade e seat
+ * foram provados na abertura da conexão e o turno é conferido pelo
+ * hub com o estado em memória — a mira é presença efêmera, não muda
+ * estado do jogo, então não precisa reler perfil/sessão/banco a cada
+ * envio (era o custo por mira do HTTP). Limites físicos e throttle
+ * são os mesmos da ação liveAim; banimento/sessão revogada fecham o
+ * socket na revalidação de 20 s do hub.
+ */
+export function setLiveAimFromSocket(
+  ctx: Ctx,
+  sessionId: number,
+  seat: LiveSeat,
+  aim: { angle: number; power: number; cueX: number; cueZ: number },
+): boolean {
+  if (![aim.angle, aim.power, aim.cueX, aim.cueZ].every(Number.isFinite)) return false;
+  if (Math.abs(aim.cueX) > LIVE_PLAY_W / 2 + 0.12 || Math.abs(aim.cueZ) > LIVE_PLAY_H / 2 + 0.12) {
+    return false;
+  }
+  const now = Date.now();
+  const prev = liveAimMap(ctx).get(sessionId);
+  if (prev?.aim && prev.aim.seat === seat && now - prev.aim.at < LIVE_AIM_MIN_MS) return false;
+  setLiveAimMemory(ctx, sessionId, {
+    seat,
+    angle: ((aim.angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2),
+    power: Math.min(1, Math.max(0, aim.power)),
+    cueX: aim.cueX,
+    cueZ: aim.cueZ,
+    at: now,
+  });
+  return true;
+}
+function notifyLiveSession(ctx: Ctx, sessionId: number, kind: LiveChangeKind = "state"): void {
   const waiters = liveWaitersByDb.get(ctx.db() as object)?.get(sessionId);
-  if (!waiters) return;
-  for (const wake of [...waiters]) wake();
+  if (waiters) for (const wake of [...waiters]) wake();
+  for (const cb of [...liveChangeListeners]) {
+    try {
+      cb(sessionId, kind);
+    } catch {
+      // ouvinte quebrado nunca derruba a ação do jogo
+    }
+  }
 }
 /** Espera um aviso de mudança da sessão ou o prazo (o que vier antes). */
 function waitLiveSessionChange(ctx: Ctx, sessionId: number, ms: number): Promise<void> {
@@ -4911,6 +4966,10 @@ async function finishLiveSession(
       ),
     )
     .catch(() => undefined);
+  // v2.81: o fim (com recompensas já liquidadas) é empurrado pelo
+  // WebSocket e acorda o long-poll — sem isto o adversário só via o
+  // fim no próximo poll/heartbeat.
+  notifyLiveSession(ctx, row.id);
   return claimedRow;
 }
 

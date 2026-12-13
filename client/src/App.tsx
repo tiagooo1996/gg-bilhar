@@ -74,7 +74,7 @@ X,
 Zap,
 ZoomIn,
 } from "lucide-react";
-import { api, clearExpiredSession, isSessionError, logoutServerSession, SESSION_EXPIRED_EVENT, type ApiRequest, type ApiResponse } from "./api";
+import { api, clearExpiredSession, getSessionToken, isSessionError, logoutServerSession, SESSION_EXPIRED_EVENT, type ApiRequest, type ApiResponse } from "./api";
 import { authErrorMessage, SESSION_EXPIRED_MESSAGE } from "./game/authErrors";
 import { isTrustedExternalLink, isTrustedPayLink, openTrustedExternalLink } from "./links";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -105,6 +105,7 @@ type ShopItem,
 } from "./game/catalog";
 import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImages";
 import { liveStateApplyDecision, liveUiSignature } from "./game/liveView";
+import { LiveSocket, type LiveAimMsg } from "./game/liveSocket";
 import {
   POWER_PULL_REST,
   clampPowerPull,
@@ -1285,6 +1286,11 @@ function GameScreen({
   const liveShotInFlightRef = useRef(false);
   const liveReplayedShotRef = useRef<(LiveShotParams & { at: number }) | null>(null);
   const liveAimLastSentRef = useRef({ angle: 0, power: 0, cueX: 0, cueZ: 0 });
+  // v2.81 (WebSocket): socket da partida + se ele está conectado —
+  // conectado, o long-poll HTTP dorme e a mira sai pelo socket; caiu,
+  // o HTTP de sempre assume sem travar a partida.
+  const liveSocketRef = useRef<LiveSocket<LiveSessionView> | null>(null);
+  const liveWsConnectedRef = useRef(false);
   // Versão 2.48 (aposta + revanche): o último estado da sessão ao vivo
   // (para mostrar a aposta no HUD e a revanche no fim) e o relógio da
   // contagem de 30 s do pedido de revanche. Os refs guardam o pedido
@@ -1686,16 +1692,12 @@ function GameScreen({
   useEffect(() => {
     if (!isLive || !engineReady) return;
     let stopped = false;
-    const tick = async () => {
+    // v2.81: o MESMO processamento de sessão serve ao WebSocket
+    // (push) e ao long-poll HTTP (fallback) — replay, fantasma,
+    // placar, revanche e cronômetro idênticos nos dois transportes.
+    const processSession = (session: LiveSessionView, reqStartEpochMs: number) => {
       if (stopped) return;
-      const reqStartEpochMs = Date.now();
-      try {
-        const { session } = await api.getLiveSession({
-          profileId: profile.id,
-          sinceVersion: liveVersionRef.current,
-          waitMs: 4000,
-        });
-        if (!stopped && session) {
+      {
           noteLiveSession(session, reqStartEpochMs);
           // Versão 2.65 (travamento na vez do adversário): o poll
           // acorda a cada mira do adversário (~4×/s) e cada retorno
@@ -1885,7 +1887,81 @@ function GameScreen({
               eng?.forceRemoteSettle();
             }
           }
-        }
+      }
+    };
+    // Mira empurrada pelo socket: direto para o motor (fantasma
+    // interpolado da v2.79), sem React e sem sessão completa.
+    const processAim = (aim: LiveAimMsg | null, serverNowMs: number) => {
+      if (stopped) return;
+      const session = liveSessionRef.current;
+      const eng = engineRef.current;
+      if (!session || !eng) return;
+      const oppItem = session.opponentCueId ? itemById(session.opponentCueId) : null;
+      const oppResolved = !!oppItem && oppItem.id === session.opponentCueId;
+      const oppStyle = oppResolved
+        ? {
+            cueColors: oppItem.cueColors ?? { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" },
+            cueGlow: oppItem.cueGlow,
+            cueShape: oppItem.cueShape,
+            cueDesign: oppItem.cueDesign,
+          }
+        : { cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" } };
+      eng.prepareOpponentCue(oppStyle);
+      const freshAim =
+        aim !== null &&
+        aim.seat !== session.mySeat &&
+        session.turnSeat === aim.seat &&
+        serverNowMs - aim.at < 2500 &&
+        !session.shotInFlight;
+      if (freshAim) {
+        eng.setOpponentAim({
+          angle: aim.angle,
+          power: aim.power,
+          cueX: aim.cueX,
+          cueZ: aim.cueZ,
+          cueStyle: oppStyle,
+        });
+      } else {
+        eng.setOpponentAim(null);
+      }
+    };
+    // Socket primeiro; sem token ou sem conexão, o long-poll abaixo
+    // continua exatamente como antes.
+    const token = getSessionToken();
+    let socket: LiveSocket<LiveSessionView> | null = null;
+    if (token && launch.live) {
+      socket = new LiveSocket<LiveSessionView>({
+        profileId: profile.id,
+        sessionId: launch.live.sessionId,
+        token,
+        handlers: {
+          onSession: (session) => processSession(session, Date.now()),
+          onAim: processAim,
+          onStatus: (connected) => {
+            liveWsConnectedRef.current = connected;
+          },
+        },
+      });
+      liveSocketRef.current = socket;
+      socket.start();
+    }
+    const tick = async () => {
+      if (stopped) return;
+      if (liveWsConnectedRef.current) {
+        // socket cuidando da partida: o HTTP só vigia de longe e
+        // reassume na hora se o socket cair
+        await new Promise<void>((r) => setTimeout(r, 1000));
+        if (!stopped) void tick();
+        return;
+      }
+      const reqStartEpochMs = Date.now();
+      try {
+        const { session } = await api.getLiveSession({
+          profileId: profile.id,
+          sinceVersion: liveVersionRef.current,
+          waitMs: 4000,
+        });
+        if (!stopped && session) processSession(session, reqStartEpochMs);
       } catch {
         // erro de rede: espera 500 ms antes da próxima batida
         await new Promise<void>((r) => setTimeout(r, 500));
@@ -1895,6 +1971,9 @@ function GameScreen({
     tick();
     return () => {
       stopped = true;
+      socket?.stop();
+      if (liveSocketRef.current === socket) liveSocketRef.current = null;
+      liveWsConnectedRef.current = false;
     };
   }, [isLive, engineReady, gameKey]);
 
@@ -1918,6 +1997,8 @@ function GameScreen({
         Math.abs(aim.cueZ - last.cueZ) > 0.004;
       if (!changed) return;
       liveAimLastSentRef.current = aim;
+      // v2.81: mira pelo socket quando conectado; HTTP é o fallback
+      if (liveSocketRef.current?.sendAim(aim)) return;
       void api
         .liveAim({
           profileId: profile.id,
@@ -4089,7 +4170,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.80</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.81</p>
         </Modal>
       )}
     </div>
