@@ -125,6 +125,9 @@ beforeAll(async () => {
   } as unknown as Ctx;
   // O primeiro perfil criado é o dono (ADMIN_EMAIL vazio nos testes).
   await makeProfile({ email: "dono@exemplo.com", password: "dono1234", coins: 100000, gems: 10000 });
+  // PIN de fábrica bloqueia ações de dono: troca já no setup
+  const ownerSetup = await login("dono@exemplo.com", "dono1234");
+  await call("adminChangePin", { callerProfileId: 1, sessionToken: ownerSetup.sessionToken, pin: "1234", newPin: "4321" });
 });
 
 describe("migração 0025 aplicada", () => {
@@ -258,7 +261,7 @@ describe("C1 — sessão obrigatória", () => {
     await call("adminBanProfile", {
       callerProfileId: 1,
       sessionToken: owner.sessionToken,
-      pin: "1234",
+      pin: "4321",
       profileId: id,
       type: "temporario",
       days: 7,
@@ -701,7 +704,7 @@ describe("M1 — Admin: auditoria, reset e delete", () => {
     await call("adminSetWallet", {
       callerProfileId: 1,
       sessionToken,
-      pin: "1234",
+      pin: "4321",
       profileId: victim,
       gems: 50,
     });
@@ -733,7 +736,7 @@ describe("M1 — Admin: auditoria, reset e delete", () => {
       opponentName: "IA", ballsPotted: 3, coinsEarned: 100, xpEarned: 50,
     });
     await db.update(schema.profiles).set({ strikes: 2, deviceId: "aparelho-x" }).where(eq(schema.profiles.id, victim));
-    await call("adminResetProfile", { callerProfileId: 1, sessionToken, pin: "1234", profileId: victim });
+    await call("adminResetProfile", { callerProfileId: 1, sessionToken, pin: "4321", profileId: victim });
     const after = await getProfile(victim);
     expect(after.strikes).toBe(0);
     expect(after.deviceId).toBe("");
@@ -754,7 +757,7 @@ describe("M1 — Admin: auditoria, reset e delete", () => {
     await call("buyItem", { profileId: victim, sessionToken: vsession.sessionToken, itemId: "cue-pro-black" });
     const ledBefore = await db.select().from(schema.ledger).where(eq(schema.ledger.profileId, victim));
     expect(ledBefore.length).toBeGreaterThan(0);
-    await call("adminDeleteProfile", { callerProfileId: 1, sessionToken, pin: "1234", profileId: victim });
+    await call("adminDeleteProfile", { callerProfileId: 1, sessionToken, pin: "4321", profileId: victim });
     const after = await getProfile(victim);
     expect(after.deleted).toBe(1);
     expect(after.name).toBe("Conta removida");
@@ -770,9 +773,9 @@ describe("M1 — Admin: auditoria, reset e delete", () => {
 
   test("reset/delete não aceitam o próprio dono como alvo", async () => {
     const { sessionToken } = await login("dono@exemplo.com", "dono1234");
-    const resetErr = await callErr("adminResetProfile", { callerProfileId: 1, sessionToken, pin: "1234", profileId: 1 });
+    const resetErr = await callErr("adminResetProfile", { callerProfileId: 1, sessionToken, pin: "4321", profileId: 1 });
     expect(resetErr.message).toMatch(/própria conta/);
-    const delErr = await callErr("adminDeleteProfile", { callerProfileId: 1, sessionToken, pin: "1234", profileId: 1 });
+    const delErr = await callErr("adminDeleteProfile", { callerProfileId: 1, sessionToken, pin: "4321", profileId: 1 });
     expect(delErr.message).toMatch(/própria conta/);
     expect((await getProfile(1)).deleted).toBe(0);
   });
@@ -782,7 +785,7 @@ describe("M1 — Admin: auditoria, reset e delete", () => {
     const res = (await call("adminListAuditLog", {
       callerProfileId: 1,
       sessionToken,
-      pin: "1234",
+      pin: "4321",
       limit: 50,
     })) as { total: number; entries: Array<{ action: string }> };
     expect(res.total).toBeGreaterThan(0);
@@ -801,7 +804,7 @@ describe("M2 — tentativas de PIN", () => {
     }
     const blocked = await callErr("adminVerifyPin", { callerProfileId: 1, sessionToken, pin: "9999" });
     expect(blocked.message).toMatch(/Muitas tentativas de PIN/);
-    const evenRight = await callErr("adminVerifyPin", { callerProfileId: 1, sessionToken, pin: "1234" });
+    const evenRight = await callErr("adminVerifyPin", { callerProfileId: 1, sessionToken, pin: "4321" });
     expect(evenRight.message).toMatch(/Muitas tentativas de PIN/);
   });
 });

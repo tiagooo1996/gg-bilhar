@@ -29,7 +29,7 @@ import * as schema from "./schema";
 import type { Ctx } from "@hatch/space-sdk";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const PIN = "1234"; // PIN inicial do painel (o dono troca no Admin)
+const PIN = "4321"; // PIN de teste do painel (trocado do de fábrica no beforeAll)
 
 let db: LibSQLDatabase<typeof schema>;
 let ctx: Ctx;
@@ -122,6 +122,8 @@ beforeAll(async () => {
   } as unknown as Ctx;
 
   owner = await makeProfile("Dono Teste"); // primeiro perfil = dono
+  // PIN de fábrica bloqueia ações de dono: troca já no setup
+  await call("adminChangePin", { callerProfileId: owner.id, sessionToken: owner.token, pin: "1234", newPin: PIN });
   staff = await makeProfile("Staff Teste");
   common = await makeProfile("Jogador Comum");
   stranger = await makeProfile("Estranho Teste");
@@ -150,7 +152,7 @@ describe("chat entre amigos", () => {
     expect(sent.message.body).toBe("Bora jogar uma?");
     expect(sent.message.fromMe).toBe(true);
 
-    // common não adicionou owner de volta, mas recebe e pode responder
+    // amizade recíproca: common já vê owner como amigo e pode responder
     const overview = await call("getChatOverview", { profileId: common.id, sessionToken: common.token });
     expect(overview.totalUnread).toBe(1);
     expect(overview.conversations[0].name).toBe("Dono Teste");
@@ -233,7 +235,7 @@ describe("chat entre amigos", () => {
 describe("cargo de admin (painel limitado)", () => {
   test("jogador comum não vê painel nenhum", async () => {
     const access = await call("checkAdminAccess", { profileId: common.id, sessionToken: common.token });
-    expect(access).toEqual({ isAdmin: false, isOwner: false, role: "player" });
+    expect(access).toEqual({ isAdmin: false, isOwner: false, role: "player", pinIsDefault: false, mustChangePin: false });
     // perfil dedicado: tentar abrir o painel sem cargo é infração
     // grave no AntiXit (ban), então não reusamos o "common" aqui
     const fake = await makeProfile("Falso Admin");
@@ -244,7 +246,7 @@ describe("cargo de admin (painel limitado)", () => {
   test("dono dá cargo; staff entra sem PIN e modera", async () => {
     await call("adminSetRole", { ...ownerAuth(owner), profileId: staff.id, role: "admin" });
     const access = await call("checkAdminAccess", { profileId: staff.id, sessionToken: staff.token });
-    expect(access).toEqual({ isAdmin: true, isOwner: false, role: "admin" });
+    expect(access).toEqual({ isAdmin: true, isOwner: false, role: "admin", pinIsDefault: false, mustChangePin: false });
 
     // lista jogadores sem PIN e sem saldo dos outros
     const list = await call("adminListProfiles", staffAuth(staff));

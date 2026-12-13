@@ -11,6 +11,7 @@ import {
   TURN_SECONDS,
   clockSecondsLeft,
   estimateServerOffsetMs,
+  localTurnSecondsLeft,
   makeClockAnchor,
   shouldReanchor,
 } from "./liveClock";
@@ -125,5 +126,30 @@ describe("reancoragem sem pulo", () => {
       receivedPerfMs: 15_000,
     });
     expect(shouldReanchor(base, next, 15_000)).toBe(true);
+  });
+});
+
+describe("cronômetro local/IA (v2.82)", () => {
+  // prazo ancorado em performance.now()=10_000, turno de 45 s
+  const deadline = 10_000 + TURN_SECONDS * 1000;
+
+  test("conta desde o início do turno (bola na mão da quebra inclusa)", () => {
+    expect(localTurnSecondsLeft(deadline, 10_000)).toBe(45);
+    expect(localTurnSecondsLeft(deadline, 12_000)).toBe(43);
+    expect(localTurnSecondsLeft(deadline, 22_500)).toBe(33);
+  });
+
+  test("confirmar a posição não renova: o mesmo prazo segue descendo", () => {
+    // posicionou por 20 s e confirmou — restam 25, não 45
+    expect(localTurnSecondsLeft(deadline, 30_000)).toBe(25);
+  });
+
+  test("para no zero e nunca fica negativo", () => {
+    expect(localTurnSecondsLeft(deadline, 55_000)).toBe(0);
+    expect(localTurnSecondsLeft(deadline, 999_000)).toBe(0);
+  });
+
+  test("sem prazo ancorado mostra o turno cheio", () => {
+    expect(localTurnSecondsLeft(0, 123_456)).toBe(TURN_SECONDS);
   });
 });

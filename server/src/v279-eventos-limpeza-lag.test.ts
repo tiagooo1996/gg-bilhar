@@ -90,7 +90,7 @@ let marieleId = 0;
 let marieleToken = "";
 let smokeId = 0;
 
-const ownerAuth = () => ({ callerProfileId: ownerId, sessionToken: ownerToken, pin: "1234" });
+const ownerAuth = () => ({ callerProfileId: ownerId, sessionToken: ownerToken, pin: "4321" });
 
 beforeAll(async () => {
   const libsql = createClient({ url: ":memory:" });
@@ -130,6 +130,8 @@ beforeAll(async () => {
   await makeProfile("JogadorDeVerdade");
   await makeProfile("SmokeComPartida", { matches: 2 });
   ownerToken = await login(ownerId);
+  // PIN de fábrica bloqueia ações de dono: troca já no setup
+  await call("adminChangePin", { callerProfileId: ownerId, sessionToken: ownerToken, pin: "1234", newPin: "4321" });
   robertoToken = await login(robertoId);
   marieleToken = await login(marieleId);
 });

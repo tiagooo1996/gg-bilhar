@@ -71,11 +71,12 @@ async function login(id: number): Promise<string> {
   return res.sessionToken;
 }
 
-/** Data UTC "YYYY-MM-DD" de N dias atrás (0 = hoje). */
+/** Data de Brasília "YYYY-MM-DD" de N dias atrás (0 = hoje) — o dia
+ * do jogador vira à meia-noite de Brasília, não em UTC. */
 function dayKey(daysAgo: number): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - daysAgo);
-  return d.toISOString().slice(0, 10);
+  return new Date(Date.now() - 3 * 60 * 60 * 1000 - daysAgo * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
 }
 
 /** Simula o estado do perfil como se a última coleta tivesse sido há

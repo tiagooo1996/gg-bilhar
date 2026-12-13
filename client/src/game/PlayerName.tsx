@@ -7,6 +7,8 @@
 // completo: o selo é shrink-0 e quem chama mantém o nome com
 // break-words/truncate conforme a tela.
 
+import { tr } from "../i18n";
+
 export type BadgeRole = "owner" | "admin" | "player";
 
 export function badgeRoleOfProfile(p: {
@@ -30,7 +32,7 @@ export function VerifiedBadge({ role, size = 14 }: { role: BadgeRole; size?: num
       viewBox="0 0 24 24"
       className="inline-block shrink-0 align-[-2px]"
       role="img"
-      aria-label={role === "owner" ? "Dono verificado" : "Admin verificado"}
+      aria-label={role === "owner" ? tr("Dono verificado") : tr("Admin verificado")}
       style={{ filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.45))" }}
     >
       <path

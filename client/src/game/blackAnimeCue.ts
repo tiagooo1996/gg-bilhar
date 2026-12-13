@@ -267,19 +267,19 @@ export function buildBlackAnimeCue(flameTexture?: THREE.Texture): BlackAnimeCue 
     group.add(art);
   }
 
-  // ---- fogo discreto: poucas chamas pequenas na asa e na ponteira --
+  // ---- fogo discreto: poucas chamas pequenas SÓ na borda da asa --
   if (flameTexture) {
     const addFlame = (x: number, y: number, z: number, size: number, tint: string) => {
       const mat = new THREE.SpriteMaterial({
         map: flameTexture,
         color: new THREE.Color(tint),
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.3,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         rotation: (Math.random() - 0.5) * 0.3,
       });
-      mat.userData.baseOpacity = 0.55;
+      mat.userData.baseOpacity = 0.3;
       const s = new THREE.Sprite(mat);
       s.position.set(x, y, z);
       s.scale.set(size * 0.62, size, 1);
@@ -287,13 +287,12 @@ export function buildBlackAnimeCue(flameTexture?: THREE.Texture): BlackAnimeCue 
       group.add(s);
       flames.push({ s, base: size, phase: Math.random() * Math.PI * 2, speed: 1 + Math.random() * 0.7 });
     };
-    // borda da asa (contidas, sem cobrir a arte)
-    addFlame(0.40, 0.10, -1.13, 0.085, "#ff8c2a");
-    addFlame(0.31, 0.09, -1.33, 0.075, "#ff5a00");
-    addFlame(0.21, 0.07, -1.37, 0.065, "#ffb37a");
-    // ponteira de trevo
-    addFlame(0.03, 0.05, -1.80, 0.08, "#ff8c2a");
-    addFlame(-0.03, 0.04, -1.82, 0.065, "#ff5a00");
+    // SÓ na borda da asa, bem discretas (pente fino B-V7 + pedido do
+    // dono: pouco fogo, sem atrapalhar ver o taco/bolas/mira) — a
+    // ponteira de trevo não tem mais chama nenhuma.
+    addFlame(0.40, 0.10, -1.13, 0.055, "#ff8c2a");
+    addFlame(0.31, 0.09, -1.33, 0.048, "#ff5a00");
+    addFlame(0.21, 0.07, -1.37, 0.042, "#ffb37a");
   }
 
   return { group, mats, flames };

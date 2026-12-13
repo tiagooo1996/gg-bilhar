@@ -3,10 +3,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import type { CueShape, ShopItem } from "./catalog";
-import { cueSurface } from "./cueArt";
+import { feltPatternOf, type CueShape, type ShopItem } from "./catalog";
+import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
+import { cueSpinAngle } from "./cueSpin";
 import { makeFeltTexture, makeFlameTexture, makeWoodTexture } from "./engine";
 import { tr } from "../i18n";
 
@@ -14,7 +15,7 @@ import { tr } from "../i18n";
  * local coordinates (tip at z = 0, butt toward -z) — the same shapes the
  * 3D match builds (engine buildCue), sized so the shop preview shows the
  * skin's real form instead of a plain coloured stick. */
-function buildPreviewShape(shape: CueShape, glow?: string): THREE.Group {
+function buildPreviewShape(shape: CueShape, glow?: string, design?: string): THREE.Group {
   const g = new THREE.Group();
   const glowColor = glow ?? "#ffffff";
   const std = (color: string, extra: THREE.MeshPhysicalMaterialParameters = {}) =>
@@ -396,6 +397,29 @@ function buildPreviewShape(shape: CueShape, glow?: string): THREE.Group {
         emissiveIntensity: 0.8,
       });
       g.add(seg(0.037, 0.035, -1.72, std("#f5c542", { metalness: 1, roughness: 0.25, emissive: new THREE.Color("#000000") })));
+      if (design === "prism-art") {
+        // Taco Prisma: prisma triangular longo (formato próprio,
+        // diferente do octaedro do Cristal — pente fino B-V6)
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.3, 3), prism);
+        bar.rotation.x = Math.PI / 2;
+        bar.rotation.y = Math.PI / 6;
+        bar.position.z = -1.89;
+        const capEnd = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.09, 3), prism);
+        capEnd.rotation.x = -Math.PI / 2;
+        capEnd.rotation.y = Math.PI / 6;
+        capEnd.position.z = -2.085;
+        g.add(bar, capEnd);
+        for (const [sx, tint] of [[-1, "#22d3ee"], [1, "#f472b6"]] as const) {
+          const shard = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.024),
+            std(tint, { emissive: new THREE.Color(tint), emissiveIntensity: 0.9, transparent: true, opacity: 0.92 }),
+          );
+          shard.scale.set(0.8, 0.8, 1.6);
+          shard.position.set(sx * 0.062, sx * 0.02, -1.8);
+          g.add(shard);
+        }
+        break;
+      }
       const big = new THREE.Mesh(new THREE.OctahedronGeometry(0.062), prism);
       big.scale.set(0.85, 0.85, 1.6);
       big.position.z = -1.85;
@@ -623,6 +647,15 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     scene.add(rim);
 
     const group = new THREE.Group();
+    // enquadramento do taco (B-V1) e grupo que gira no eixo dele
+    let cueFit: { sizeX: number; sizeY: number; blackanime: boolean } | null = null;
+    let tableFit = false;
+    let cueSpinGroup: THREE.Group | null = null;
+    // Eixo longitudinal do taco (linha ponta→base) quando ele não é o
+    // Y local — caso do Black Anime, montado na diagonal da arte dele.
+    // O giro de vitrine é em torno DESSE eixo, com a ponta ancorada
+    // (pedido do dono: "girando pela ponta pra girar certo").
+    let cueSpinAxis: THREE.Vector3 | null = null;
     const previewFlames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
     if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
       const { shaft, wrap, tip } = item.cueColors;
@@ -642,8 +675,9 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // the SAME painted surface the match cue wears (cueArt.ts), so the
         // shop preview and the in-match cue are the same object — engraved
         // gold, flames, circuits, facets and all (Versão 2.26)
-        const shaftSurf = item.cueDesign ? cueSurface(item.cueDesign, "shaft", cueColors, item.cueGlow) : null;
-        const buttSurf = item.cueDesign ? cueSurface(item.cueDesign, "butt", cueColors, item.cueGlow) : null;
+        const effDesign = effectiveCueDesign(item.cueDesign, item.cueShape);
+        const shaftSurf = effDesign ? cueSurface(effDesign, "shaft", cueColors, item.cueGlow) : null;
+        const buttSurf = effDesign ? cueSurface(effDesign, "butt", cueColors, item.cueGlow) : null;
         const shaftMesh = new THREE.Mesh(
           new THREE.CylinderGeometry(0.062, 0.09, 2.5, 16),
           new THREE.MeshPhysicalMaterial({
@@ -651,7 +685,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
             map: shaftSurf?.map,
             emissiveMap: shaftSurf?.emissiveMap ?? undefined,
             emissive: new THREE.Color(shaftSurf ? shaftSurf.emissiveColor : (item.cueGlow ?? shaft)),
-            emissiveIntensity: shaftSurf ? shaftSurf.finish.emissiveIntensity : item.cueGlow ? 0.45 : 0.08,
+            emissiveIntensity: shaftSurf ? shaftSurf.finish.emissiveIntensity * 1.4 : item.cueGlow ? 0.6 : 0.1,
             metalness: shaftSurf ? shaftSurf.finish.metalness : 0,
             transparent: shaftSurf ? (shaftSurf.finish.transparent ?? false) : false,
             opacity: shaftSurf ? (shaftSurf.finish.opacity ?? 1) : 1,
@@ -667,7 +701,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
             map: buttSurf?.map,
             emissiveMap: buttSurf?.emissiveMap ?? undefined,
             emissive: new THREE.Color(buttSurf ? buttSurf.emissiveColor : (item.cueGlow ?? wrap)),
-            emissiveIntensity: buttSurf ? buttSurf.finish.emissiveIntensity * 0.85 : item.cueGlow ? 0.3 : 0.06,
+            emissiveIntensity: buttSurf ? buttSurf.finish.emissiveIntensity * 1.15 : item.cueGlow ? 0.4 : 0.08,
             metalness: buttSurf ? buttSurf.finish.metalness : 0,
             transparent: buttSurf ? (buttSurf.finish.transparent ?? false) : false,
             opacity: buttSurf ? (buttSurf.finish.opacity ?? 1) : 1,
@@ -693,7 +727,31 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
           // toward -z) and mapped onto this vertical cue: rotated so -z
           // points down and scaled by the length ratio between the builds
           const holder = new THREE.Group();
-          holder.add(buildPreviewShape(item.cueShape, item.cueGlow));
+          holder.add(buildPreviewShape(item.cueShape, item.cueGlow, effDesign));
+          holder.rotation.x = -Math.PI / 2;
+          holder.scale.setScalar(2.36);
+          holder.position.y = 1.83;
+          g.add(holder);
+        }
+        if (!item.cueShape && effDesign === "christmas-art") {
+          // Taco Noel: gorro na base também no preview (B-A3/B-V6)
+          const holder = new THREE.Group();
+          const hat = new THREE.Group();
+          const red = new THREE.MeshPhysicalMaterial({
+            color: 0xdc2626, roughness: 0.45, clearcoat: 0.5,
+            emissive: new THREE.Color(0xdc2626), emissiveIntensity: 0.25,
+          });
+          const fur = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
+          const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.058, 0.045, 16), fur);
+          brim.rotation.x = Math.PI / 2;
+          brim.position.z = -1.745;
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.24, 18), red);
+          cone.rotation.x = -Math.PI / 2 + 0.38;
+          cone.position.set(0.035, 0.02, -1.87);
+          const pompom = new THREE.Mesh(new THREE.SphereGeometry(0.033, 14, 11), fur);
+          pompom.position.set(0.085, 0.055, -1.96);
+          hat.add(brim, cone, pompom);
+          holder.add(hat);
           holder.rotation.x = -Math.PI / 2;
           holder.scale.setScalar(2.36);
           holder.position.y = 1.83;
@@ -701,6 +759,12 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         }
         return g;
       };
+      // Pente fino B-V1/B-V3: conteúdo num grupo próprio para girar
+      // no EIXO do taco (a diagonal fica, ponta+base sempre no
+      // quadro) — só taco da aba Tacos gira; skin/mesa/modelo parados.
+      const spinGroup = new THREE.Group();
+      cueSpinGroup = spinGroup;
+      group.add(spinGroup);
       if (item.cueShape === "blackanime") {
         // Versão 2.75: o Black Anime usa a TEXTURA que o dono mandou
         // (blackAnimeCue.ts) — o mesmo taco da partida, na diagonal da
@@ -711,6 +775,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const holder = new THREE.Group();
         const wingDir = new THREE.Vector3(-0.83, 0.55, 0).normalize();
         const tipDir = new THREE.Vector3(0.55, 0.83, 0).normalize();
+        // o giro é em torno da linha ponta→base (tipDir), não do eixo
+        // vertical da tela — a ponta fica no lugar e a asa gira em
+        // volta do taco, igual aos outros tacos da aba
+        cueSpinAxis = tipDir.clone();
         const normal = new THREE.Vector3().crossVectors(tipDir, wingDir).normalize();
         // normal deve apontar para a câmera (+Z); se inverter, espelha
         if (normal.z < 0) normal.negate();
@@ -720,7 +788,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // centro do taco (z local -0,92) no centro do card
         holder.position.copy(tipDir.clone().multiplyScalar(0.92 * 2.5));
         holder.add(built.group);
-        group.add(holder);
+        spinGroup.add(holder);
         previewFlames.push(...built.flames);
         const warm = new THREE.PointLight(0xff5a00, 1.6, 5, 1.8);
         warm.position.set(0, 0.6, 1.4);
@@ -742,50 +810,158 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // When the model arrives it replaces the stand-in; if it fails,
         // the stand-in stays — the preview is never blank.
         const fallback = buildProceduralCue();
-        group.add(fallback);
+        spinGroup.add(fallback);
         const holder = new THREE.Group();
         holder.rotation.x = Math.PI / 2; // butt up, emblem toward the camera
         holder.position.y = -1.95;
-        group.add(holder);
+        spinGroup.add(holder);
         void loadModel(item.cueShape).then((root) => {
           if (disposed || !root) return;
-          group.remove(fallback);
+          spinGroup.remove(fallback);
           holder.add(root);
         });
       } else {
-        group.add(buildProceduralCue());
+        spinGroup.add(buildProceduralCue());
       }
-      // the full cue is ~3.9 units tall; scale + camera distance are tuned
-      // so the whole stick fills the card's preview instead of reading as
-      // a tiny diagonal sliver in the middle (the framing the player
-      // flagged on the Taco Clássico card)
-      group.scale.setScalar(0.78);
-      // Versão 2.74: os três tacos novos têm o destaque na ponta do
-      // cabo (cerdas, foguete, lâmina) — no enquadramento padrão ela
-      // ficava cortada embaixo do card. Para eles o taco encolhe um
-      // pouco e sobe, para o modelo inteiro caber na prévia girando.
-      if (item.cueShape === "broom" || item.cueShape === "rocketship" || item.cueShape === "katana") {
-        group.scale.setScalar(0.60);
-        group.position.y = 0.30;
+      // Pente fino B-V1: taco MAIOR e em diagonal ocupando o card
+      // largo, ponta+base dentro do quadro. O enquadramento vem da
+      // bounding box real do taco montado e do aspecto do card
+      // (fitCue no resize) — nada de palito fino no centro com a
+      // base cortada. Brilho suave atrás para Aurora/Gelo/Prisma
+      // não sumirem no fundo escuro.
+      if (item.cueGlow) {
+        const glowCanvas = document.createElement("canvas");
+        glowCanvas.width = 128;
+        glowCanvas.height = 128;
+        const gg = glowCanvas.getContext("2d")!;
+        const grad = gg.createRadialGradient(64, 64, 4, 64, 64, 64);
+        grad.addColorStop(0, "rgba(255,255,255,0.85)");
+        grad.addColorStop(0.5, "rgba(255,255,255,0.28)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        gg.fillStyle = grad;
+        gg.fillRect(0, 0, 128, 128);
+        const glowTex = new THREE.CanvasTexture(glowCanvas);
+        const glowSprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTex,
+            color: new THREE.Color(item.cueGlow),
+            transparent: true,
+            opacity: 0.32,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          }),
+        );
+        glowSprite.scale.set(4.6, 2.4, 1);
+        glowSprite.position.z = -0.7;
+        scene.add(glowSprite);
       }
-      group.rotation.z = item.cueShape === "blackanime" ? 0 : 0.35;
-      if (item.cueShape === "blackanime") group.scale.setScalar(0.82);
-      camera.position.set(0, 0.1, 4.9);
+      const bbox = new THREE.Box3().setFromObject(spinGroup);
+      const center = bbox.getCenter(new THREE.Vector3());
+      const size = bbox.getSize(new THREE.Vector3());
+      // centra o taco no quadro (o giro no eixo continua no centro)
+      spinGroup.position.set(-center.x, -center.y, -center.z);
+      cueFit = { sizeX: Math.max(size.x, 0.3), sizeY: Math.max(size.y, 0.3), blackanime: item.cueShape === "blackanime" };
+      camera.position.set(0, 0, 4.9);
     } else if (item.modelKey) {
-      // Passe Dragon display models: the owner's medal and gem-frame
-      // GLBs as real 3D stills — flat pieces facing the camera, with
-      // the loop's slight three-quarter turn every still gets
+      // Moldura Dragon de Diamantes / Medalha Super Saiyajin (pente fino
+      // B-A5): arte própria IMEDIATA (anel de gemas / medalha
+      // desenhados em 3D) e o GLB do dono por cima quando carrega,
+      // enquadrado pela bounding box — antes o modelo nunca aparecia
+      // e o detalhe era só texto. Parado, como skin (B-V3).
+      const fallback = new THREE.Group();
+      if (item.modelKey === "gemframe") {
+        const gold = new THREE.MeshPhysicalMaterial({
+          color: 0xf5c542, metalness: 1, roughness: 0.25,
+          emissive: new THREE.Color(0xf5c542), emissiveIntensity: 0.25,
+        });
+        const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.11, 14, 48), gold);
+        fallback.add(ringMesh);
+        const gemColors = [0x38bdf8, 0x2563eb, 0x7dd3fc, 0x1d4ed8];
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const big = i % 3 === 0;
+          const gem = new THREE.Mesh(
+            new THREE.OctahedronGeometry(big ? 0.19 : 0.14),
+            new THREE.MeshPhysicalMaterial({
+              color: gemColors[i % gemColors.length],
+              roughness: 0.1, metalness: 0.2, clearcoat: 1,
+              emissive: new THREE.Color(gemColors[i % gemColors.length]),
+              emissiveIntensity: 0.85,
+            }),
+          );
+          gem.scale.set(0.8, 1.25, 0.55);
+          gem.position.set(Math.cos(a) * 1.05, Math.sin(a) * 1.05, 0.1);
+          gem.rotation.z = a + Math.PI / 2;
+          fallback.add(gem);
+        }
+      } else {
+        const gold = new THREE.MeshPhysicalMaterial({
+          color: 0xf5c542, metalness: 1, roughness: 0.22,
+          emissive: new THREE.Color(0xf5c542), emissiveIntensity: 0.3,
+        });
+        const blue = new THREE.MeshPhysicalMaterial({
+          color: 0x2563eb, roughness: 0.35, clearcoat: 0.7,
+          emissive: new THREE.Color(0x38bdf8), emissiveIntensity: 0.35,
+        });
+        const ribbonL = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.85, 0.06), blue);
+        ribbonL.position.set(-0.3, 1.15, -0.05);
+        ribbonL.rotation.z = 0.32;
+        const ribbonR = ribbonL.clone();
+        ribbonR.position.x = 0.3;
+        ribbonR.rotation.z = -0.32;
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.14, 40), gold);
+        disc.rotation.x = Math.PI / 2;
+        const inner = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.78, 0.78, 0.16, 40),
+          new THREE.MeshPhysicalMaterial({
+            color: 0x1e3a8a, roughness: 0.3, clearcoat: 0.8,
+            emissive: new THREE.Color(0x38bdf8), emissiveIntensity: 0.3,
+          }),
+        );
+        inner.rotation.x = Math.PI / 2;
+        inner.position.z = 0.02;
+        fallback.add(ribbonL, ribbonR, disc, inner);
+        // cabelo espetado dourado do Super Saiyajin
+        const hair = new THREE.MeshPhysicalMaterial({
+          color: 0xfacc15, roughness: 0.35,
+          emissive: new THREE.Color(0xfacc15), emissiveIntensity: 0.55,
+        });
+        for (const [hx, hh, tilt] of [[-0.42, 0.55, -0.5], [-0.2, 0.78, -0.22], [0.02, 0.9, 0], [0.24, 0.78, 0.22], [0.44, 0.55, 0.5]] as const) {
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.16, hh, 10), hair);
+          spike.position.set(hx, 0.28 + hh / 2, 0.16);
+          spike.rotation.z = tilt;
+          fallback.add(spike);
+        }
+        const face = new THREE.Mesh(
+          new THREE.SphereGeometry(0.34, 20, 16),
+          new THREE.MeshStandardMaterial({ color: 0xf2c49b, roughness: 0.6 }),
+        );
+        face.scale.set(0.92, 1.05, 0.55);
+        face.position.set(0, -0.08, 0.14);
+        fallback.add(face);
+      }
+      group.add(fallback);
       const holder = new THREE.Group();
       group.add(holder);
       const modelKey = item.modelKey;
       void loadModel(modelKey).then((root) => {
-        if (!disposed && root) holder.add(root);
+        if (disposed || !root) return;
+        // enquadra o GLB pela bounding box (peça chata de frente)
+        const box = new THREE.Box3().setFromObject(root);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const scale = 2.5 / Math.max(size.x, size.y, 0.001);
+        root.scale.setScalar(scale);
+        root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+        holder.add(root);
+        group.remove(fallback);
       });
-      camera.position.set(0, 0, 3.4);
+      group.rotation.y = 0.28;
+      camera.position.set(0, 0, 3.6);
     } else if (item.category === "mesas" && item.felt) {
       // same materials as the real table: woven felt with the GG watermark
       // and grained, lacquered wood rails
-      const feltMat = new THREE.MeshStandardMaterial({ map: makeFeltTexture(item.felt, item.feltPattern), roughness: 0.95 });
+      const feltMat = new THREE.MeshStandardMaterial({ map: makeFeltTexture(item.felt, feltPatternOf(item)), roughness: 0.95 });
       const railMat = new THREE.MeshPhysicalMaterial({
         map: makeWoodTexture(item.rail ?? "#7a4a21"),
         roughness: 0.35,
@@ -824,10 +1000,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       // six pockets with chrome rims
       const holeMat = new THREE.MeshBasicMaterial({ color: 0x020204 });
       for (const [px, pz] of [[-1.25, -0.68], [1.25, -0.68], [-1.25, 0.68], [1.25, 0.68], [0, -0.68], [0, 0.68]] as const) {
-        const hole = new THREE.Mesh(new THREE.CircleGeometry(0.085, 24), holeMat);
+        const hole = new THREE.Mesh(new THREE.CircleGeometry(0.078, 24), holeMat);
         hole.rotation.x = -Math.PI / 2;
         hole.position.set(px, 0.047, pz);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.01, 8, 24), chromeMat);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.081, 0.01, 8, 24), chromeMat);
         rim.rotation.x = Math.PI / 2;
         rim.position.set(px, 0.052, pz);
         group.add(hole, rim);
@@ -838,9 +1014,13 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       );
       body.position.y = -0.22;
       group.add(body);
-      group.rotation.x = 0.5;
-      camera.position.set(0, 1.7, 3.1);
-      camera.lookAt(0, 0, 0);
+      // Pente fino B-V3: mesa PARADA (só taco da aba Tacos gira) em
+      // ângulo de três quartos, INTEIRA no quadro — antes girava e o
+      // preview cortava a parte de baixo.
+      group.rotation.set(0.42, -0.38, 0);
+      tableFit = true; // escala pelo aspecto do card no resize (inteira, sem sobrar)
+      camera.position.set(0, 2.35, 3.65);
+      camera.lookAt(0, -0.05, 0);
     }
     scene.add(group);
 
@@ -850,15 +1030,60 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       renderer.setSize(w, height, false);
       camera.aspect = w / height;
       camera.updateProjectionMatrix();
+      if (cueFit) {
+        // diagonal conforme o formato do card: card largo = taco
+        // deitado em diagonal ocupando a largura; card estreito =
+        // mais em pé. Ponta+base sempre dentro (bbox real).
+        const aspect = camera.aspect;
+        const theta = cueFit.blackanime ? 0 : aspect >= 1.35 ? 1.08 : aspect >= 0.9 ? 0.72 : 0.38;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        const projW = cueFit.sizeX * cos + cueFit.sizeY * sin;
+        const projH = cueFit.sizeY * cos + cueFit.sizeX * sin;
+        const visibleH = 2 * 4.9 * Math.tan((19 * Math.PI) / 180);
+        const visibleW = visibleH * aspect;
+        const scale = Math.min(visibleW / projW, visibleH / projH) * 0.94;
+        group.scale.setScalar(scale);
+        group.rotation.z = theta;
+      }
+      if (tableFit) {
+        // mesa inteira no quadro em qualquer card (2 colunas ou
+        // detalhe largo), parada em três quartos (B-V3)
+        const visibleH = 2 * 4.35 * Math.tan((19 * Math.PI) / 180);
+        const visibleW = visibleH * camera.aspect;
+        group.scale.setScalar(Math.min(visibleW / 3.19, visibleH / 1.95) * 0.96);
+      }
     };
     resize();
     const loop = (t: number) => {
       if (disposed) return;
       raf = requestAnimationFrame(loop);
-      // spin=false renders a STATIC still (fixed three-quarter angle):
-      // skins use their still art in the shop and never rotate — only
-      // the cues in the Tacos tab spin (owner correction, Versão 2.11)
-      group.rotation.y = spin ? t / 1600 : 0.7;
+      // Só taco da aba Tacos gira (regra do dono) — e gira no EIXO
+      // dele, mantendo a diagonal e ponta+base no quadro (B-V1).
+      // Skin, mesa e modelo de moldura ficam parados em três quartos
+      // (B-V3), mesmo se a UI passar spin=true.
+      const effectiveSpin = spin && item.category === "tacos";
+      if (cueSpinGroup) {
+        if (effectiveSpin) {
+          // Giro de vitrine pela ponta (cueSpin.ts): volta em 3,6s,
+          // horário visto da ponta, em torno do eixo longitudinal do
+          // taco — a ponta fica ancorada e o corpo gira em volta.
+          // Taco comum: o eixo é o Y local (x=0, z=0 é a linha
+          // ponta→base). Black Anime: eixo diagonal da arte dele.
+          const angle = cueSpinAngle(t);
+          if (cueSpinAxis) {
+            cueSpinGroup.quaternion.setFromAxisAngle(cueSpinAxis, angle);
+          } else {
+            cueSpinGroup.rotation.set(0, angle, 0);
+          }
+        } else if (cueSpinAxis) {
+          // Black Anime parado (detalhe/admin): arte de frente, sem o
+          // balanço antigo em torno do eixo da tela
+          cueSpinGroup.quaternion.identity();
+        } else {
+          cueSpinGroup.rotation.set(0, 0.55, 0);
+        }
+      }
       for (const f of previewFlames) {
         const w1 = Math.sin(t / 90 * f.speed + f.phase);
         const w2 = Math.sin(t / 53 * f.speed + f.phase * 1.7);

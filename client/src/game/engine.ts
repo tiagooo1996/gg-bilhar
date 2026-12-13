@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { BALL_COLORS, ELEMENTAL_SHAPES, type CueAbility, type CueDesign, type CueShape, type CueStats } from "./catalog";
-import { cueSurface } from "./cueArt";
+import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
@@ -21,6 +21,7 @@ import { tr } from "../i18n";
 import { monotonicPotted } from "./liveView";
 import { POWER_PULL_REST, clampPowerPull, shotPowerFromPull } from "./powerCurve";
 import { tableCameraFraming } from "./tableFraming";
+import { aimAngleAfterDrag } from "./aimDrag";
 
 /** Per-model dressing for the owner's real-GLB cues (buildModelCue):
  * the scale that brings each model to the procedural cue's length, the
@@ -59,7 +60,7 @@ export interface MatchConfig {
   feltColor: string;
   railColor: string;
   // Mesa Natalina (Versão 2.72): guirlanda + neve pintados no feltro
-  feltPattern?: "natal";
+  feltPattern?: "natal" | "diamante";
   // conjunto de bolas equipado (categoria "bolas", lote 2026-12-08):
   // mapa de cores 1–15 + cor do disco do número; sem ele, o clássico
   // (BALL_COLORS / disco branco) — partidas antigas não mudam nada
@@ -76,6 +77,10 @@ export interface MatchConfig {
   // to the cue's reference render — engraving, scales, flames, circuits…
   cueDesign?: CueDesign;
   fxColor: string;
+  // Pente fino B-A7: forma da partícula do rastro (gelo/neve/
+  // diamante não são só três azuis). O App pode passar o id do item
+  // de efeito; sem ele o engine deduz pela cor do catálogo.
+  fxKind?: "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow";
   // equipped cue's stat block + active ability (catalog data). Stats tune
   // the shot (Força = top speed, Efeito = spin strength, Controle = spin
   // decay, Precisão = target-guide length); the ability is fired from the
@@ -183,6 +188,12 @@ export interface AbilityState {
 
 export interface HudState {
   turn: 0 | 1;
+  /** v2.82: número do turno/jogada atual — sobe a cada vez nova
+   * (inclusive joga de novo após encaçapar e bola na mão após falta),
+   * mas NÃO ao confirmar a posição da branca (posicionar + mirar são
+   * o mesmo turno de 45 s, igual ao online desde a v2.77). O
+   * cronômetro local/IA ancora o prazo neste número. */
+  turnSeq: number;
   message: string;
   subMessage: string;
   groups: [Group | null, Group | null];
@@ -211,56 +222,36 @@ export interface ShotRecord {
 export const PLAY_W = 2.4;
 export const PLAY_H = 1.2;
 const BALL_R = 0.048;
-const POCKET_R = 0.076; // base radius: aim halo and lip checks (capture/visible radii live on POCKETS)
-// Capture radii are a touch wider than the base radius: a ball whose
-// centre crosses the pocket mouth over the hole drops, like a real
-// table — the old same-size test let balls roll straight over the
-// corner holes and stay out ("as bolas não caem nas caçapas dos cantos").
-// Versão 2.23 — the pocket fix the owner kept asking for, in three
-// parts:
-// (1) SMALLER visible holes. `vis` is the radius the hole is DRAWN at:
-//     corner 0.064 / mid 0.060 — a hole diameter of ~1.3× the ball,
-//     down from the 0.078 discs that read as manholes next to the
-//     balls. The capture radius `r` stays generous and independent,
-//     so a smaller-looking hole does not mean a harder drop.
-// (2) Centres pulled back toward the play corner (0.012 out on both
-//     axes for corners — the 2.20 centres sat 0.034 out in the rail
-//     band, which pushed the mouth away from the balls and left the
-//     wooden rail ends and the corner castings hanging over the
-//     holes: "as do canto têm madeira em cima"). The rails in
-//     buildTable now stop clear of every hole plus its rim, and the
-//     castings shrank to match. Versão 2.24: the middles moved from
-//     0.018 to the same 0.012 offset as the corners — the owner read
-//     the middle holes as mispositioned next to the approved corner
-//     pockets; now all six centres sit the same distance off their
-//     cushion line, and the middle capture only gets easier (a ball
-//     hugging the long cushion runs 0.060 from the centre, deep
-//     inside the 0.094 capture radius).
-// (3) EASIER corner drops. With the centre at 0.012 out, a ball
-//     hugging either cushion runs 0.060 from the corner centre —
-//     deep inside the 0.098 capture radius — and reaches the capture
-//     circle well before either jaw point can touch it (checked
-//     line by line: long-cushion roll, short-cushion roll, the
-//     z = 0.53 jaw-deflection line from the 2.20 analysis, slow
-//     rolls and dead-centre diagonals all pot; the inside near-miss
-//     line at z = 0.50 passes 0.112 from the centre and stays out).
-//     The jaw loop additionally skips any ball already inside a
-//     pocket's mouth and moving toward it, so a jaw knob can never
-//     knock a dropping ball back out. Validated with a standalone
-//     replication of stepPhysics (see DATA-PLAN, Versão 2.23).
-const CORNER_POCKET_R = 0.098;
-const MID_POCKET_R = 0.094;
+const POCKET_R = 0.068; // base radius: aim halo and lip checks (capture/visible radii live on POCKETS)
+// v2.82 — caçapas mais justas (pedido do dono comparando com outros
+// jogos: "as caçapas ficam muito pro meio, cai fácil demais").
+// Antes: captura de canto com diâmetro 2,04× o da bola (lateral
+// 1,96×) e centros só 0,012 fora da área jogável — mesa real de pool
+// tem boca de canto ~1,6–1,9× a bola e lateral um pouco maior.
+// Agora: centros 0,030 para fora (encostados nos cantos/laterais),
+// captura de canto 0,082 (diâmetro 1,71× a bola), lateral 0,086
+// (1,79×), buraco desenhado menor (vis 0,060/0,058) e vãos das
+// tabelas menores (canto 0,082, lateral 0,072 de meia-largura).
+// Bola bem direcionada continua caindo; a que só raspa a boca, não.
+// A regra de trajetória em stepPhysics (mouthFree/inMouth) garante
+// que bola cuja linha entra no círculo de captura não seja
+// desviada pela ponta da tabela/jaw antes de chegar — sem ela, o
+// centro mais para fora fazia até tacada no meio do canto bater na
+// tabela e a quebra quase nunca encaçapar (medido em simulação:
+// quebra 1,05 → 0,04 bola/saída sem a regra; 1,03 com ela).
+const CORNER_POCKET_R = 0.082;
+const MID_POCKET_R = 0.086;
 const MAX_SPEED = 5.4;
 const STOP_EPS = 0.035;
 const NO_JAW_POINTS: Array<{ x: number; z: number }> = [];
 
 const POCKETS: Array<{ x: number; z: number; r: number; vis: number }> = [
-  { x: -PLAY_W / 2 - 0.012, z: -PLAY_H / 2 - 0.012, r: CORNER_POCKET_R, vis: 0.064 },
-  { x: PLAY_W / 2 + 0.012, z: -PLAY_H / 2 - 0.012, r: CORNER_POCKET_R, vis: 0.064 },
-  { x: -PLAY_W / 2 - 0.012, z: PLAY_H / 2 + 0.012, r: CORNER_POCKET_R, vis: 0.064 },
-  { x: PLAY_W / 2 + 0.012, z: PLAY_H / 2 + 0.012, r: CORNER_POCKET_R, vis: 0.064 },
-  { x: 0, z: -PLAY_H / 2 - 0.012, r: MID_POCKET_R, vis: 0.06 },
-  { x: 0, z: PLAY_H / 2 + 0.012, r: MID_POCKET_R, vis: 0.06 },
+  { x: -PLAY_W / 2 - 0.03, z: -PLAY_H / 2 - 0.03, r: CORNER_POCKET_R, vis: 0.06 },
+  { x: PLAY_W / 2 + 0.03, z: -PLAY_H / 2 - 0.03, r: CORNER_POCKET_R, vis: 0.06 },
+  { x: -PLAY_W / 2 - 0.03, z: PLAY_H / 2 + 0.03, r: CORNER_POCKET_R, vis: 0.06 },
+  { x: PLAY_W / 2 + 0.03, z: PLAY_H / 2 + 0.03, r: CORNER_POCKET_R, vis: 0.06 },
+  { x: 0, z: -PLAY_H / 2 - 0.03, r: MID_POCKET_R, vis: 0.058 },
+  { x: 0, z: PLAY_H / 2 + 0.03, r: MID_POCKET_R, vis: 0.058 },
 ];
 
 // Cushions are line segments on the play-area boundary, with gaps at the
@@ -273,8 +264,8 @@ const POCKETS: Array<{ x: number; z: number; r: number; vis: number }> = [
 // each corner pocket (0.043 clearance on a dead-centre line), so balls
 // bounced off the jaw knob instead of dropping. Pushed out, the circle
 // still guards the mouth against escapes but no longer blocks entry.
-const CUSHION_CORNER_GAP = 0.096; // long/short segments stop this far from corners
-const CUSHION_MID_GAP = 0.08; // half-width of the middle-pocket gap on long sides
+const CUSHION_CORNER_GAP = 0.082; // long/short segments stop this far from corners
+const CUSHION_MID_GAP = 0.072; // half-width of the middle-pocket gap on long sides
 const JAW_R = 0.016;
 const JAW_OUT = 0.04;
 const JAW_POINTS: Array<{ x: number; z: number }> = [];
@@ -336,29 +327,27 @@ function makeBallTexture(
     g.fillRect(0, 0, 512, 256);
     if (striped) {
       g.fillStyle = color;
-      // v2.71: faixa clássica no meio e calotas brancas grandes.
-      // A faixa larga da v2.70 fazia 9–15 parecerem lisas de cima,
-      // sobretudo no conjunto neon; agora o branco manda nas pontas
-      // e a cor fica como uma faixa inequívoca no centro.
-      g.fillRect(0, 76, 512, 104);
+      // Faixa no meio e calotas brancas nas pontas (v2.71) — pente
+      // fino B-A4: faixa um pouco mais larga para aparecer em volta
+      // do disco do número, que encolheu.
+      g.fillRect(0, 66, 512, 124);
     }
-    // v2.73: número bem maior (pedido do dono — no celular o número
-    // estava minúsculo). Disco de 42→54 e fonte 900 bem mais alta,
-    // sem voltar ao disco gigante da v2.69 que apagava a cor da bola:
-    // ainda sobra cor/faixa em volta para separar lisas de listradas.
+    // Número grande (pedido do dono 12/12) com disco menor (pente
+    // fino B-A4: o disco dominava e lisa parecia listrada). A fonte
+    // fica quase do mesmo tamanho — só o disco encolhe em volta dela.
     for (const cx of [128, 384]) {
       g.fillStyle = disc;
       g.beginPath();
-      g.arc(cx, 128, 54, 0, Math.PI * 2);
+      g.arc(cx, 128, 46, 0, Math.PI * 2);
       g.fill();
       g.lineWidth = 6;
-      g.strokeStyle = "rgba(10,10,16,0.6)";
+      g.strokeStyle = "rgba(10,10,16,0.65)";
       g.stroke();
       g.fillStyle = "#0a0a10";
-      g.font = `900 ${n >= 10 ? 66 : 80}px Arial, sans-serif`;
+      g.font = `900 ${n >= 10 ? 62 : 78}px Arial, sans-serif`;
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.fillText(String(n), cx, 132);
+      g.fillText(String(n), cx, 132, 84);
     }
   }
   const tex = new THREE.CanvasTexture(c);
@@ -400,7 +389,8 @@ function makeBallCapTexture(
     circle(122);
     g.clip();
     g.fillStyle = color;
-    g.fillRect(0, 77, 256, 102);
+    // faixa larga o bastante para aparecer dos dois lados do disco
+    g.fillRect(0, 58, 256, 140);
     g.restore();
   } else {
     // anel externo na cor pura só nas lisas; nas listradas ele
@@ -414,23 +404,25 @@ function makeBallCapTexture(
   g.lineWidth = 5;
   g.strokeStyle = "rgba(8,10,18,0.65)";
   g.stroke();
-  // v2.73: disco do número bem maior — 61% do diâmetro da bola (era
-  // 49%) — e fonte 900 com ~40% (dois dígitos) a ~48% (um dígito) do
-  // diâmetro. No celular a bola tem ~30px: o número passa de ~10px
-  // para ~13–15px de altura, legível de relance sem zoom. Ainda sobra
-  // um anel colorido grosso nas lisas e branco+faixa nas listradas,
-  // então a separação de grupos da v2.71 continua óbvia.
-  circle(74);
+  // Pente fino B-A4: o disco de 61% dominava a bola — lisa virava
+  // "branca com anel" e listrada perdia a faixa, Neon ficava pálido
+  // e Douradas viravam moeda. Disco agora ~51% do diâmetro, mas a
+  // FONTE continua quase do tamanho que o dono pediu em 12/12
+  // (124→118 um dígito, 102→94 dois dígitos, condensada no disco):
+  // o número não volta a ficar pequeno/apagado, quem encolhe é o
+  // branco em volta dele. Sobra anel colorido grosso nas lisas e
+  // branco+faixa larga nas listradas — grupo se lê de relance.
+  circle(62);
   g.fillStyle = disc;
   g.fill();
-  g.lineWidth = 5;
-  g.strokeStyle = "rgba(10,10,16,0.6)";
+  g.lineWidth = 6;
+  g.strokeStyle = "rgba(10,10,16,0.65)";
   g.stroke();
   g.fillStyle = "#0a0a10";
-  g.font = `900 ${n >= 10 ? 102 : 124}px Arial, sans-serif`;
+  g.font = `900 ${n >= 10 ? 94 : 118}px Arial, sans-serif`;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(String(n), 128, 133);
+  g.fillText(String(n), 128, 133, 112);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
@@ -448,10 +440,10 @@ function makeNeonHaloTexture(): THREE.CanvasTexture {
   const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
   // v2.70: centro quase vazio (rosquinha). O gradiente antigo tinha o
   // miolo branco/opaco bem sobre a bola e lavava a cor dela.
-  grad.addColorStop(0, "rgba(255,255,255,0.05)");
-  grad.addColorStop(0.34, "rgba(255,255,255,0.16)");
-  grad.addColorStop(0.58, "rgba(255,255,255,0.42)");
-  grad.addColorStop(0.82, "rgba(255,255,255,0.16)");
+  grad.addColorStop(0, "rgba(255,255,255,0.04)");
+  grad.addColorStop(0.34, "rgba(255,255,255,0.14)");
+  grad.addColorStop(0.58, "rgba(255,255,255,0.62)");
+  grad.addColorStop(0.82, "rgba(255,255,255,0.28)");
   grad.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
@@ -579,6 +571,129 @@ function makeLeafTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export type FxTrailKind = "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow";
+
+/** Forma da partícula do rastro a partir da cor do efeito equipado
+ * (pente fino B-A7): gelo = cristal ciano, neve = floco branco
+ * macio, diamante = faísca azul-gelo — não três azuis-claros iguais.
+ * fxKind explícito do App vence; cor vazia ("Sem Efeito") = none. */
+export function fxTrailKind(fxColor: string, fxKind?: FxTrailKind): FxTrailKind {
+  if (fxKind) return fxKind;
+  switch (fxColor.toLowerCase()) {
+    case "":
+      return "none";
+    case "#ff7a1a":
+      return "fire";
+    case "#22d3ee":
+    case "#7dd3fc":
+      return "ice";
+    case "#ffffff":
+    case "#bae6fd":
+      return "snow";
+    case "#c084fc":
+      return "bolt";
+    case "#f5c542":
+      return "star";
+    case "#a5f3fc":
+      return "diamond";
+    default:
+      return "glow";
+  }
+}
+
+/** Textura da partícula do rastro por forma (branca, tingida pela
+ * cor do efeito no material): chama, floco de gelo, neve macia,
+ * raio, estrela, faísca de diamante ou ponto de brilho. */
+function makeTrailTexture(kind: FxTrailKind): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 96;
+  c.height = 96;
+  const g = c.getContext("2d")!;
+  g.translate(48, 48);
+  g.fillStyle = "#ffffff";
+  g.strokeStyle = "#ffffff";
+  if (kind === "fire") {
+    const grad = g.createLinearGradient(0, -42, 0, 42);
+    grad.addColorStop(0, "rgba(255,255,255,0.15)");
+    grad.addColorStop(0.55, "rgba(255,255,255,0.95)");
+    grad.addColorStop(1, "rgba(255,255,255,0.9)");
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(0, -42);
+    g.bezierCurveTo(24, -12, 20, 18, 10, 34);
+    g.quadraticCurveTo(0, 44, -10, 34);
+    g.bezierCurveTo(-20, 18, -24, -12, 0, -42);
+    g.fill();
+  } else if (kind === "ice") {
+    g.lineWidth = 7;
+    g.lineCap = "round";
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI;
+      g.beginPath();
+      g.moveTo(Math.cos(a) * -36, Math.sin(a) * -36);
+      g.lineTo(Math.cos(a) * 36, Math.sin(a) * 36);
+      g.stroke();
+    }
+    g.beginPath();
+    g.arc(0, 0, 8, 0, Math.PI * 2);
+    g.fill();
+  } else if (kind === "snow") {
+    const grad = g.createRadialGradient(0, 0, 2, 0, 0, 44);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.55, "rgba(255,255,255,0.75)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(0, 0, 44, 0, Math.PI * 2);
+    g.fill();
+  } else if (kind === "bolt") {
+    g.beginPath();
+    g.moveTo(12, -44);
+    g.lineTo(-20, 6);
+    g.lineTo(-2, 6);
+    g.lineTo(-12, 44);
+    g.lineTo(24, -12);
+    g.lineTo(4, -12);
+    g.closePath();
+    g.fill();
+  } else if (kind === "star") {
+    g.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const r = i % 2 === 0 ? 42 : 18;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.closePath();
+    g.fill();
+  } else if (kind === "diamond") {
+    g.beginPath();
+    g.moveTo(0, -44);
+    g.quadraticCurveTo(6, -6, 44, 0);
+    g.quadraticCurveTo(6, 6, 0, 44);
+    g.quadraticCurveTo(-6, 6, -44, 0);
+    g.quadraticCurveTo(-6, -6, 0, -44);
+    g.fill();
+    g.beginPath();
+    g.arc(0, 0, 7, 0, Math.PI * 2);
+    g.fill();
+  } else {
+    const grad = g.createRadialGradient(0, 0, 1, 0, 0, 42);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.4, "rgba(255,255,255,0.65)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(0, 0, 42, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Crown silhouette used by the felt watermark and the apron emblem. */
 function drawCrown(g: CanvasRenderingContext2D, cx: number, cy: number, w: number) {
   const h = w * 0.62;
@@ -624,7 +739,7 @@ function ensureFeltLogo(): void {
   feltLogoImg = img;
 }
 
-export function makeFeltTexture(color: string, pattern?: "natal"): THREE.CanvasTexture {
+export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): THREE.CanvasTexture {
   ensureFeltLogo();
   const c = document.createElement("canvas");
   // v2.68 (fluidez): feltro em 1024×512 (era 2048×1024 = ~10 MB de GPU
@@ -712,7 +827,7 @@ export function makeFeltTexture(color: string, pattern?: "natal"): THREE.CanvasT
       g.strokeStyle = "rgba(21,101,52,0.9)";
       g.lineWidth = 10;
       g.beginPath();
-      g.arc(512, 256, 118, 0, Math.PI * 2);
+      g.arc(512, 256, 84, 0, Math.PI * 2);
       g.stroke();
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
@@ -721,9 +836,45 @@ export function makeFeltTexture(color: string, pattern?: "natal"): THREE.CanvasT
         g.shadowColor = c;
         g.shadowBlur = 8;
         g.beginPath();
-        g.arc(512 + Math.cos(a) * 118, 256 + Math.sin(a) * 118, 4.2, 0, Math.PI * 2);
+        g.arc(512 + Math.cos(a) * 84, 256 + Math.sin(a) * 84, 4.2, 0, Math.PI * 2);
         g.fill();
       }
+      g.restore();
+    }
+    if (pattern === "diamante") {
+      // Mesa Diamante (pente fino B-V6): facetas e faíscas de
+      // diamante no feltro — antes ela era quase a Mesa Azul na
+      // partida. Discreto, sem competir com as bolas.
+      g.save();
+      g.strokeStyle = "rgba(165,243,252,0.10)";
+      g.lineWidth = 2;
+      for (let x = 92; x <= 932; x += 84) {
+        for (let y = 92; y <= 420; y += 82) {
+          g.beginPath();
+          g.moveTo(x, y - 26);
+          g.lineTo(x + 20, y);
+          g.lineTo(x, y + 26);
+          g.lineTo(x - 20, y);
+          g.closePath();
+          g.stroke();
+        }
+      }
+      for (let i = 0; i < 30; i++) {
+        const x = 70 + ((i * 197) % 884);
+        const y = 66 + ((i * 131) % 380);
+        const r = 3 + ((i * 7) % 4);
+        g.fillStyle = "rgba(224,250,255,0.55)";
+        g.shadowColor = "#a5f3fc";
+        g.shadowBlur = 7;
+        g.beginPath();
+        g.moveTo(x, y - r * 2);
+        g.quadraticCurveTo(x, y, x + r * 2, y);
+        g.quadraticCurveTo(x, y, x, y + r * 2);
+        g.quadraticCurveTo(x, y, x - r * 2, y);
+        g.quadraticCurveTo(x, y, x, y - r * 2);
+        g.fill();
+      }
+      g.shadowBlur = 0;
       g.restore();
     }
   // head string + head/foot spots (bed texture spans the full slate,
@@ -744,16 +895,18 @@ export function makeFeltTexture(color: string, pattern?: "natal"): THREE.CanvasT
   g.translate(512, 256);
   // the bed's long axis runs up the portrait screen, so the crest is
   // drawn rotated a quarter turn (and re-proportioned for the bed's
-  // 2:1 canvas) to read upright in the vertical match view, sized like
-  // the reference: ~65% of the cloth's width, ~30% of its length
+  // 2:1 canvas) to read upright in the vertical match view.
+  // Pente fino B-V8: logo MENOR e mais discreto em todas as mesas
+  // (continua em todas, como o dono pediu, mas sem competir com as
+  // bolas no centro): ~45% da largura útil, brilho mais fraco.
   g.rotate(Math.PI / 2);
-  g.scale(0.75, 1.24);
+  g.scale(0.52, 0.86);
   // radiant glow behind the crest, like the reference cloth where the
   // golden GG BILHAR mark shines out of the blue felt — without it the
   // crest printed as flat pale yellow under the hall lights
   const crestGlow = g.createRadialGradient(0, -10, 10, 0, -10, 215);
-  crestGlow.addColorStop(0, "rgba(255,214,100,0.34)");
-  crestGlow.addColorStop(0.55, "rgba(245,197,66,0.14)");
+  crestGlow.addColorStop(0, "rgba(255,214,100,0.20)");
+  crestGlow.addColorStop(0.55, "rgba(245,197,66,0.08)");
   crestGlow.addColorStop(1, "rgba(245,197,66,0)");
   g.fillStyle = crestGlow;
   g.fillRect(-230, -240, 460, 460);
@@ -763,10 +916,12 @@ export function makeFeltTexture(color: string, pattern?: "natal"): THREE.CanvasT
     // table in the game (Versão 2.19). The draw box reuses the old
     // crest's footprint in this rotated frame (440×264 local units),
     // which is the proportion that reads undistorted on the bed.
-    g.shadowColor = "rgba(0,0,0,0.35)";
-    g.shadowBlur = 6;
-    g.shadowOffsetY = 3;
+    g.shadowColor = "rgba(0,0,0,0.30)";
+    g.shadowBlur = 5;
+    g.shadowOffsetY = 2;
+    g.globalAlpha = 0.88;
     g.drawImage(feltLogoImg, -220, -150, 440, 264);
+    g.globalAlpha = 1;
     g.shadowColor = "transparent";
     g.shadowBlur = 0;
     g.shadowOffsetY = 0;
@@ -1029,6 +1184,83 @@ function cushionGeometry(length: number): THREE.ExtrudeGeometry {
   return geo;
 }
 
+/** Comprimento natural (ponta→fim da silhueta) de cada forma de
+ * taco, nas unidades locais do construtor — usado para encurtar o
+ * taco na mira sem cortar a base (pente fino B-A3). */
+export function cueNaturalLength(shape?: string): number {
+  switch (shape) {
+    case "broom": return 2.16;
+    case "rocketship": return 2.36;
+    case "katana": return 2.26;
+    case "reindeer": return 1.96;
+    case "blackanime": return 1.92;
+    case "trident": return 2.14;
+    case "glove": return 2.02;
+    case "umbrella": return 2.0;
+    case "rocket": return 2.18;
+    case "racket": return 2.22;
+    case "celery": return 2.16;
+    case "saber": return 2.24;
+    case "pen": return 1.96;
+    case "dragon": return 2.04;
+    case "ice": return 2.06;
+    case "prism": return 1.98;
+    case "skullbat":
+    case "gohanstaff": return 1.82;
+    case "christmas-art": return 2.02; // gorro do Noel na base
+    case undefined: return 1.74;
+    default: return 2.12; // elementais e demais silhuetas
+  }
+}
+
+/** Escala longitudinal do taco na mira (pente fino B-A3/B-V7): a
+ * silhueta da base (cerdas da Vassoura, aletas/janela do Foguete,
+ * chifres da Rena, tsuba da Katana, asa do Black Anime) ficava fora
+ * da tela e o taco virava um palito. O taco ENCURTA no eixo do
+ * comprimento (largura da silhueta intacta) o bastante para a base
+ * caber na área visível atrás da branca, qualquer que seja a
+ * posição da bola e a direção da mira — mesa/câmera fixas, mira e
+ * física intocadas. Retorna 0,38–1 (1 = comprimento natural). */
+export function cueAimScaleZ(
+  ballX: number,
+  ballZ: number,
+  angle: number,
+  gap: number,
+  shape: string | undefined,
+  aspect: number,
+  camDist = 3.02,
+): number {
+  const a = aspect > 0 && Number.isFinite(aspect) ? aspect : 0.5;
+  const framing = tableCameraFraming(a, camDist);
+  const visibleHalfVert = framing.distance * Math.tan((20 * Math.PI) / 180);
+  // retângulo visível em coordenadas da mesa (margem de respiro
+  // generosa: a base não pode encostar na borda/interface de baixo)
+  const margin = 0.22;
+  let halfX: number, halfZ: number, cx: number, cz: number;
+  if (framing.viewRotated) {
+    halfX = visibleHalfVert - margin;
+    halfZ = visibleHalfVert * a - margin;
+    cx = framing.lookOffsetLong;
+    cz = 0;
+  } else {
+    halfZ = visibleHalfVert - margin;
+    halfX = visibleHalfVert * a - margin;
+    cx = 0;
+    cz = framing.lookOffsetShort;
+  }
+  const bx = -Math.cos(angle);
+  const bz = -Math.sin(angle);
+  let t = Infinity;
+  if (bx > 1e-6) t = Math.min(t, (cx + halfX - ballX) / bx);
+  else if (bx < -1e-6) t = Math.min(t, (cx - halfX - ballX) / bx);
+  if (bz > 1e-6) t = Math.min(t, (cz + halfZ - ballZ) / bz);
+  else if (bz < -1e-6) t = Math.min(t, (cz - halfZ - ballZ) / bz);
+  if (!Number.isFinite(t)) return 1;
+  const available = t - gap * 0.9;
+  const natural = cueNaturalLength(shape) * 0.9;
+  return Math.min(1, Math.max(0.38, available / natural));
+}
+
 // ------------------------------------------------------------------- engine --
 export class PoolGame {
   private renderer: THREE.WebGLRenderer;
@@ -1165,6 +1397,11 @@ export class PoolGame {
   private opponentCuePivot = new THREE.Group();
   private opponentCueMesh = new THREE.Group();
   private opponentCueStyleKey = "";
+  private opponentCueShape: CueShape | undefined;
+  // pente fino B-A3: encurtamento suave do taco na mira (ver
+  // cueAimScaleZ) — suavizado por quadro para não "pular" ao girar
+  private cueScaleZ = 0.5;
+  private opponentCueScaleZ = 0.5;
   private opponentCueInScene = false;
   // v2.77: materiais/chamas do taco do adversário (para tremular como
   // o local) e token para descartar modelo GLB que chega tarde demais
@@ -1179,6 +1416,7 @@ export class PoolGame {
   private opponentAimTarget: { angle: number; power: number; cueX: number; cueZ: number } | null = null;
   private opponentAimShown: { angle: number; power: number; cueX: number; cueZ: number } | null = null;
   private turn: 0 | 1 = 0;
+  private turnSeq = 0;
   private groups: [Group | null, Group | null] = [null, null];
   private pottedBy: [number[], number[]] = [[], []];
   private phase: "aim" | "strike" | "rolling" | "place" | "wait" | "over" = "aim";
@@ -1426,19 +1664,13 @@ export class PoolGame {
     if (this.cfg.ballGlow) this.buildNeonTrail();
     this.buildCue();
     this.buildGuides();
-    // the shot trail exists when a trail effect is equipped — and the
-    // Tridente Flamejante always leaves its fire trail (Chama Tripla);
-    // the Guarda-Chuva always leaves its soft trail (Guarda Firme).
-    // Versão 2.0 effect rendering: EVERY cue or skin with a glow colour
-    // now renders its trail in that colour too — before, glowing skins
-    // only tinted the cue and left no effect on the table at all.
-    if (
-      this.cfg.fxColor ||
-      this.cfg.cueGlow ||
-      this.cfg.cueAbility?.kind === "chama-tripla" ||
-      this.cfg.cueShape === "umbrella" ||
-      this.cfg.cueShape === "celery"
-    ) this.buildTrail();
+    // Pente fino B-A7: o rastro existe SÓ com um efeito equipado.
+    // "Sem Efeito" (fxColor vazio) desliga o rastro de verdade, mesmo
+    // com taco/skin com glow — antes o glow do taco criava rastro
+    // sozinho e o "sem" não era sem. As assinaturas das skins
+    // (chamas do Tridente/Foguete, folhas do Aipo) são outro sistema
+    // e continuam; o que some é o rastro de pontos atrás da branca.
+    if (fxTrailKind(this.cfg.fxColor, this.cfg.fxKind) !== "none") this.buildTrail();
     // the rising-flame particle pool (fire trail + pocket explosion) —
     // built once, spawned per frame while fire shots roll; the Foguete
     // launches through the same pool
@@ -1568,8 +1800,8 @@ export class PoolGame {
     }
 
     // pockets: shaded depth disc + leather collar + chrome rim. The
-    // VISIBLE hole is drawn at p.vis (Versão 2.23): corner 0.064 /
-    // mid 0.060 — deliberately smaller than the capture radius, so
+    // VISIBLE hole is drawn at p.vis (v2.82): corner 0.060 /
+    // mid 0.058 — deliberately smaller than the capture radius, so
     // the holes read as real pockets next to the balls while the
     // drops stay generous. The rails stop short of hole + rim on
     // every side, so no wood hangs over any pocket.
@@ -1599,19 +1831,18 @@ export class PoolGame {
     // pocket rim completely, and the quadrant facing the table centre is
     // left open, so the hole and the ball's path into it stay fully
     // visible. One geometry serves all four corners, rotated into place.
-    const capInner = 0.064 + 0.03;
+    const capInner = 0.06 + 0.03;
     const capRim = (a: number) => {
       // outer boundary: reaches 0.15 along the rails, but never past
-      // the table's outer edges — Versão 2.23: the pocket centres
-      // moved back to 0.012 out, so the flush limit from the centre
-      // is 0.128 on both axes, and the casting itself is smaller
-      // (0.20 → 0.15 reach, inner edge at hole + 0.03): a slim chrome
-      // crescent on the corner, never a plate hanging over the hole
+      // the table's outer edges — v2.82: centres 0.030 out, so the
+      // flush limit from the centre is RAIL_W − 0.030 = 0.11 on both
+      // axes; inner edge at hole + 0.03: a slim chrome crescent on
+      // the corner, never a plate hanging over the hole
       let r = 0.15;
       const c = Math.cos(a);
       const s = Math.sin(a);
-      if (c > 0.01) r = Math.min(r, 0.128 / c);
-      if (s > 0.01) r = Math.min(r, 0.128 / s);
+      if (c > 0.01) r = Math.min(r, 0.11 / c);
+      if (s > 0.01) r = Math.min(r, 0.11 / s);
       return r;
     };
     const capShape = new THREE.Shape();
@@ -1646,29 +1877,29 @@ export class PoolGame {
     // ones read as bare holes punched in the cushion — "precisa de
     // uma moldura em volta igual nos cantos". Same recipe as the
     // corner castings: a chrome annular sector centred on the pocket,
-    // inner radius clearing the rim (hole 0.060 + 0.03). Versão 2.25:
+    // inner radius clearing the rim (hole 0.058 + 0.03). Versão 2.25:
     // the 2.24 sector wrapped 25° PAST the cushion line on each side
     // with a 0.17 reach, so its tips landed at z ≈ 0.54 — 6cm of
     // chrome plate hanging over the felt, which the owner read as
     // "a moldura ficou muito pra dentro da mesa". The sector now
     // spans ONLY the outward half (0°..180° in shape space): its
     // innermost points sit exactly on the pocket-centre line
-    // (z = ±0.612), outside the play boundary (0.6), so NO part of
+    // (z = ±0.63), outside the play boundary (0.6), so NO part of
     // the frame ever covers the cloth — it hugs the rail side of the
     // mouth exactly like the corner castings hug the outside of the
     // corner pockets. The outer radius reaches 0.15 along the rails
     // (the corner castings' own reach, "pareio com as cantoneiras")
-    // and is clamped to 0.128 toward the table's outer edge (pocket
-    // centre 0.612 + 0.128 = the bed edge 0.74 — the same flush limit
+    // and is clamped to 0.11 toward the table's outer edge (pocket
+    // centre 0.63 + 0.11 = the bed edge 0.74 — the same flush limit
     // the corner castings use), so it sits flush, never hanging past
     // the table. In shape space +Y maps to world +Z (the baked
     // rotateX below), so one geometry serves both middles: the far
     // one (z < 0) is flipped with rotation.y = π.
-    const midInner = 0.06 + 0.03;
+    const midInner = 0.058 + 0.03;
     const midRim = (a: number) => {
       let r = 0.15;
       const s = Math.sin(a);
-      if (s > 0.01) r = Math.min(r, 0.128 / s);
+      if (s > 0.01) r = Math.min(r, 0.11 / s);
       return r;
     };
     const midShape = new THREE.Shape();
@@ -1786,7 +2017,7 @@ export class PoolGame {
         // emissive barato: a bola "acende" na própria cor mesmo com o
         // halo/rastro desligados no nível de qualidade mais fraco
         emissive: new THREE.Color(neon && n >= 1 ? neonColor : "#000000"),
-        emissiveIntensity: neon && n >= 1 ? 0.3 : 0,
+        emissiveIntensity: neon && n >= 1 ? 0.55 : 0,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
@@ -1820,12 +2051,12 @@ export class PoolGame {
             map: haloTex,
             color: new THREE.Color(neonColor),
             transparent: true,
-            opacity: 0.34,
+            opacity: 0.5,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           }),
         );
-        halo.scale.setScalar(BALL_R * 4.4);
+        halo.scale.setScalar(BALL_R * 4.8);
         halo.renderOrder = 4;
         halo.visible = false;
         this.scene.add(halo);
@@ -1902,7 +2133,7 @@ export class PoolGame {
     // the glowing details emit light, and the finish (polished metal,
     // transparent crystal, energy blade) the art shows. Before this the
     // cue was a flat colour wash and read as "nothing like the image".
-    const design = style.cueDesign;
+    const design = effectiveCueDesign(style.cueDesign, style.cueShape);
     const shaftSurf = design ? cueSurface(design, "shaft", style.cueColors, glow) : null;
     const buttSurf = design ? cueSurface(design, "butt", style.cueColors, glow) : null;
     const shaftMat = new THREE.MeshPhysicalMaterial({
@@ -2422,7 +2653,7 @@ export class PoolGame {
       }
     }
     if (style.cueShape === "ice") {
-      // Pele Gelo Eterno: a fan of real ice crystals bursting out of the
+      // Skin do Gelo Eterno: a fan of real ice crystals bursting out of the
       // butt end — translucent blue shards of different heights, cold
       // emissive light, unmistakable against the dark table.
       const iceMat = new THREE.MeshPhysicalMaterial({
@@ -2478,19 +2709,80 @@ export class PoolGame {
       mats.push({ mat: prismMat, base: prismMat.emissiveIntensity });
       const collar = seg(0.036, 0.038, 0.035, -1.722, goldMat);
       target.add(collar);
+      if (design === "prism-art") {
+        // Taco Prisma com formato PRÓPRIO (pente fino B-V6): prisma
+        // triangular longo que refrata ciano→violeta, em vez do
+        // octaedro do Taco de Cristal.
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.3, 3), prismMat);
+        bar.rotation.x = Math.PI / 2;
+        bar.rotation.y = Math.PI / 6;
+        bar.position.z = -1.89;
+        bar.castShadow = true;
+        const capEnd = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.09, 3), prismMat);
+        capEnd.rotation.x = -Math.PI / 2;
+        capEnd.rotation.y = Math.PI / 6;
+        capEnd.position.z = -2.085;
+        capEnd.castShadow = true;
+        target.add(bar, capEnd);
+        for (const [sx, tint] of [[-1, "#22d3ee"], [1, "#f472b6"]] as const) {
+          const shard = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.024),
+            new THREE.MeshPhysicalMaterial({
+              color: tint,
+              roughness: 0.1,
+              transparent: true,
+              opacity: 0.92,
+              emissive: new THREE.Color(tint),
+              emissiveIntensity: 0.9,
+            }),
+          );
+          shard.scale.set(0.8, 0.8, 1.6);
+          shard.position.set(sx * 0.062, sx * 0.02, -1.8);
+          target.add(shard);
+        }
+      }
       const big = new THREE.Mesh(new THREE.OctahedronGeometry(0.062), prismMat);
       big.scale.set(0.85, 0.85, 1.6);
       big.position.z = -1.85;
       big.castShadow = true;
-      target.add(big);
+      if (design !== "prism-art") target.add(big);
       for (const sx of [-1, 1]) {
         const small = new THREE.Mesh(new THREE.OctahedronGeometry(0.026), prismMat);
         small.scale.set(0.8, 0.8, 1.5);
         small.position.set(sx * 0.055, sx * 0.018, -1.775);
         small.rotation.z = sx * 0.5;
         small.castShadow = true;
-        target.add(small);
+        if (design !== "prism-art") target.add(small);
       }
+    }
+    if (!style.cueShape && design === "christmas-art") {
+      // Taco Noel (pente fino B-A3/B-V6): gorro de Papai Noel na base
+      // — cone vermelho dobrado, faixa e pompom brancos, sino dourado.
+      // Antes era só um palito vermelho na mira, igualzinho à Rena
+      // no design; agora cada um tem a sua silhueta.
+      const hatMat = new THREE.MeshPhysicalMaterial({
+        color: 0xdc2626, roughness: 0.45, clearcoat: 0.5,
+        emissive: new THREE.Color(0xdc2626), emissiveIntensity: 0.22,
+      });
+      const furMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
+      mats.push({ mat: hatMat, base: hatMat.emissiveIntensity });
+      const brim = seg(0.06, 0.064, 0.05, -1.745, furMat);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.28, 18), hatMat);
+      cone.rotation.x = -Math.PI / 2 + 0.3; // ponta dobrada para cima
+      cone.position.set(0, 0.015, -1.89);
+      cone.castShadow = true;
+      const pompom = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 11), furMat);
+      pompom.position.set(0, 0.075, -2.0);
+      pompom.castShadow = true;
+      const bell = new THREE.Mesh(
+        new THREE.SphereGeometry(0.02, 14, 11),
+        new THREE.MeshPhysicalMaterial({
+          color: 0xf5c542, roughness: 0.2, metalness: 0.9,
+          emissive: new THREE.Color(0xf5c542), emissiveIntensity: 0.4,
+        }),
+      );
+      bell.position.set(0, -0.07, -1.78);
+      target.add(brim, cone, pompom, bell);
     }
     if (style.cueShape === "reindeer") {
       // Skin Rena do Noel (Versão 2.72, exclusiva das missões de
@@ -2519,38 +2811,38 @@ export class PoolGame {
       });
       mats.push({ mat: bellMat, base: bellMat.emissiveIntensity });
       // cabeça (focinho apontando para trás, -z)
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 14), furMat);
-      head.scale.set(0.92, 0.92, 1.25);
-      head.position.z = -1.79;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.068, 18, 14), furMat);
+      head.scale.set(0.95, 0.95, 1.2);
+      head.position.z = -1.8;
       head.castShadow = true;
       target.add(head);
-      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), muzzleMat);
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.044, 16, 12), muzzleMat);
       muzzle.scale.set(0.9, 0.82, 1.15);
-      muzzle.position.set(0, -0.012, -1.855);
+      muzzle.position.set(0, -0.014, -1.875);
       muzzle.castShadow = true;
       target.add(muzzle);
-      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), noseMat);
-      nose.position.set(0, -0.004, -1.895);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.026, 16, 12), noseMat);
+      nose.position.set(0, -0.004, -1.925);
       nose.castShadow = true;
       target.add(nose);
       // olhos
       const eyeMat = new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.25, metalness: 0.3 });
       for (const sx of [-1, 1]) {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), eyeMat);
-        eye.position.set(sx * 0.032, 0.02, -1.825);
+        eye.position.set(sx * 0.042, 0.026, -1.84);
         target.add(eye);
         // orelha achatada
-        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 9), furMat);
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 9), furMat);
         ear.scale.set(1.25, 0.45, 0.7);
-        ear.position.set(sx * 0.062, 0.018, -1.755);
+        ear.position.set(sx * 0.08, 0.022, -1.76);
         ear.rotation.z = sx * -0.5;
         ear.castShadow = true;
         target.add(ear);
         // chifre: haste principal inclinada para fora/trás + 3 pontas
         const antler = new THREE.Group();
-        antler.position.set(sx * 0.03, 0.042, -1.765);
-        const main = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.009, 0.17, 8), antlerMat);
-        main.position.y = 0.085;
+        antler.position.set(sx * 0.04, 0.055, -1.77);
+        const main = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.012, 0.22, 8), antlerMat);
+        main.position.y = 0.11;
         main.castShadow = true;
         antler.add(main);
         const tine = (y: number, len: number, tilt: number, dir: number) => {
@@ -2568,9 +2860,9 @@ export class PoolGame {
         target.add(antler);
       }
       // sino dourado pendurado sob o focinho
-      const bell = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 11), bellMat);
+      const bell = new THREE.Mesh(new THREE.SphereGeometry(0.025, 14, 11), bellMat);
       bell.scale.set(1, 0.92, 1);
-      bell.position.set(0, -0.062, -1.815);
+      bell.position.set(0, -0.078, -1.83);
       bell.castShadow = true;
       target.add(bell);
       const collar = seg(0.036, 0.038, 0.04, -1.728, bellMat);
@@ -2985,7 +3277,7 @@ export class PoolGame {
     mats.push(...built.mats);
     flames.push(...built.flames);
     // luz quente fraca, só um toque — sem ofuscar a mesa
-    const warm = new THREE.PointLight(0xff5a00, 1.1, 1.1, 1.8);
+    const warm = new THREE.PointLight(0xff5a00, 0.25, 0.8, 1.8);
     warm.position.set(0.15, 0.12, -1.2);
     target.add(warm);
   }
@@ -3470,10 +3762,23 @@ export class PoolGame {
     this.ghostRing.rotation.x = -Math.PI / 2;
     this.ghostRing.renderOrder = 6;
     this.scene.add(this.ghostRing);
+    // A11 (pente fino): branca SÓLIDA no posicionamento, com a
+    // textura da bola branca de verdade — antes era um fantasma
+    // translúcido difícil de ver sobre o feltro. O anel pulsante
+    // (cueRing) continua destacando; posição inválida tinge de
+    // vermelho (updateGhost).
     this.ghostBall = new THREE.Mesh(
       new THREE.SphereGeometry(BALL_R, 24, 18),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }),
+      new THREE.MeshPhysicalMaterial({
+        map: makeBallTexture(0),
+        roughness: 0.12,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.18,
+      }),
     );
+    this.ghostBall.castShadow = true;
     this.ghostBall.visible = false;
     this.scene.add(this.ghostBall);
     // pulsing ring on the cloth around the cue ball: anchors the eye on
@@ -3765,26 +4070,30 @@ export class PoolGame {
   private buildTrail() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(this.trailPos, 3));
+    // A cor/forma são as do EFEITO equipado (quem comprou o rastro vê
+    // o que comprou); gelo/neve/diamante se separam pela forma da
+    // partícula e pelo tamanho, não só pelo tom de azul (B-A7).
+    const kind = fxTrailKind(this.cfg.fxColor, this.cfg.fxKind);
+    const sizeByKind: Record<FxTrailKind, number> = {
+      none: 0.035,
+      fire: 0.055,
+      ice: 0.052,
+      snow: 0.062,
+      bolt: 0.055,
+      star: 0.052,
+      diamond: 0.058,
+      glow: 0.04,
+    };
     const mat = new THREE.PointsMaterial({
-      // the trident's trail is always fire-orange, even if a different
-      // trail effect happens to be equipped alongside it; the
-      // Guarda-Chuva's trail is a soft pale blue (Guarda Firme), the
-      // Aipo's is celery green, and any other glowing cue/skin renders
-      // its trail in its own glow colour (Versão 2.0)
-      color: new THREE.Color(
-        this.fireCue
-          ? "#ff7a1a"
-          : this.cfg.cueShape === "umbrella"
-            ? "#7dd3fc"
-            : this.cfg.cueShape === "celery"
-              ? "#4ade80"
-              : this.cfg.fxColor || this.cfg.cueGlow || "#ff7a1a",
-      ),
-      size: this.cfg.cueShape === "umbrella" ? 0.05 : 0.035,
+      color: new THREE.Color(this.cfg.fxColor || "#ffffff"),
+      map: makeTrailTexture(kind),
+      size: sizeByKind[kind],
       transparent: true,
-      opacity: 0.85,
+      opacity: kind === "snow" ? 0.95 : 0.9,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      // neve é branca e macia: blending normal para não estourar
+      // sobre o feltro claro; os outros brilham (aditivo)
+      blending: kind === "snow" ? THREE.NormalBlending : THREE.AdditiveBlending,
     });
     this.trail = new THREE.Points(geo, mat);
     this.trail.frustumCulled = false;
@@ -3947,6 +4256,7 @@ export class PoolGame {
     }
     this.onHud({
       turn: this.turn,
+      turnSeq: this.turnSeq,
       message: this.message,
       subMessage: this.subMessage,
       groups: [...this.groups] as [Group | null, Group | null],
@@ -3974,7 +4284,10 @@ export class PoolGame {
     return this.cfg.opponent === "local" || this.turn === 0;
   }
 
-  private enterAim(message?: string, sub?: string) {
+  private enterAim(message?: string, sub?: string, newTurn = true) {
+    // v2.82: vez/jogada nova renova o turno do cronômetro; confirmar
+    // a posição da branca chama com newTurn=false (mesmo turno).
+    if (newTurn) this.turnSeq += 1;
     this.resetPower();
     this.phase = "aim";
     this.strikeT = 0;
@@ -3982,7 +4295,8 @@ export class PoolGame {
     if (!this.isHumanTurn()) this.scheduleAI();
   }
 
-  private enterPlaceMode(first = false, note?: string) {
+  private enterPlaceMode(first = false, note?: string, newTurn = true) {
+    if (newTurn) this.turnSeq += 1;
     this.resetPower();
     this.phase = "place";
     const cue = this.cueBall();
@@ -4044,8 +4358,14 @@ export class PoolGame {
     this.placeValid = this.posFree(this.placePos.x, this.placePos.z);
     this.ghostBall.visible = true;
     this.ghostBall.position.set(this.placePos.x, BALL_R, this.placePos.z);
-    (this.ghostBall.material as THREE.MeshBasicMaterial).color.set(
-      this.placeValid ? "#ffffff" : "#ef4444",
+    const ghostMat = this.ghostBall.material as THREE.MeshPhysicalMaterial;
+    ghostMat.color.set(this.placeValid ? "#ffffff" : "#fca5a5");
+    ghostMat.emissive.set(this.placeValid ? "#ffffff" : "#ef4444");
+    ghostMat.emissiveIntensity = this.placeValid ? 0.18 : 0.45;
+    // anel de destaque acompanha a validade: branco/dourado válido,
+    // vermelho inválido — leitura imediata sem texto
+    (this.cueRing.material as THREE.MeshBasicMaterial).color.set(
+      this.placeValid ? "#f5c542" : "#ef4444",
     );
     cue.mesh.visible = false;
   }
@@ -4078,25 +4398,14 @@ export class PoolGame {
   }
   setAimFromDrag(dxPixels: number, dyPixels: number) {
     if (this.phase !== "aim" || !this.isHumanTurn()) return;
-    // Turn the cue by the drag component PERPENDICULAR to the aim's
-    // on-screen direction — the component that actually swings the cue
-    // tip sideways. The old code drove the portrait aim from the
-    // VERTICAL drag alone, so sideways swipes (the natural "turn the
-    // cue" gesture, and the only one that moves the tip when the cue
-    // points up-screen) did nothing and the cue felt like it took
-    // forever to follow the turn command. Screen axes (y down):
-    // portrait — screen-right is +z, screen-up is +x; landscape —
-    // screen-right is +x, screen-up is -z. In both, the world angle
-    // grows exactly with the screen-space rotation, so the tip tracks
-    // the finger 1:1 in every direction: drag right with the cue
-    // pointing up and it swings right; drag up with the cue pointing
-    // right and it swings up.
-    const s = Math.sin(this.aimAngle);
-    const c = Math.cos(this.aimAngle);
-    const sx = this.viewRotated ? s : c; // aim direction on screen, x
-    const sy = this.viewRotated ? -c : s; // aim direction on screen, y (down)
-    const swing = dxPixels * -sy + dyPixels * sx;
-    this.aimAngle += swing * 0.011;
+    // O taco pivota em torno da PONTA, encostada na bola branca
+    // (cuePivot fica no centro da branca e a ponta a ~0,03 da
+    // superfície dela — a ponta não passeia em volta da bola).
+    // Quem o dedo arrasta é o corpo do taco, então o corpo acompanha
+    // o dedo e a linha de mira gira ao contrário dele, em qualquer
+    // quadrante. Sinal e velocidade em aimDrag.ts (correção pedida
+    // pelo dono: "demora pra virar e vira ao contrário").
+    this.aimAngle = aimAngleAfterDrag(this.aimAngle, dxPixels, dyPixels, this.viewRotated);
   }
   zoom(delta: number) {
     this.camDist = THREE.MathUtils.clamp(this.camDist + delta, 2.3, 4.6);
@@ -4225,6 +4534,8 @@ export class PoolGame {
         : this.isHumanTurn()
           ? tr("Sua vez de jogar.")
           : tr("A IA está mirando…"),
+      undefined,
+      false, // v2.82: posicionar + mirar = mesmo turno de 45 s
     );
   }
 
@@ -4247,10 +4558,12 @@ export class PoolGame {
     // live mode: the server owns the 30s clock — the caller asks the
     // server (liveTimeout) and the poll snaps the foul in
     if (this.cfg.live) return;
-    if (this.phase !== "aim") return;
+    // v2.82: o prazo cobre posicionar + mirar (igual ao online) —
+    // estourar posicionando a branca também é falta por tempo.
+    if (this.phase !== "aim" && this.phase !== "place") return;
     // treat as a foul: turn passes with ball in hand
     this.turn = this.turn === 0 ? 1 : 0;
-    this.enterPlaceMode(false, "Tempo esgotado! Falta.");
+    this.enterPlaceMode(false, tr("Tempo esgotado! Falta."));
     if (!this.isHumanTurn()) {
       // AI places automatically after a moment
       this.placePos = { x: -PLAY_W / 4, z: 0 };
@@ -4512,7 +4825,7 @@ export class PoolGame {
     }
     this.playSound("cue", Math.min(1, 0.3 + p.power));
     this.pendingShot = null;
-    this.emitHud("Tacada executada…", "");
+    this.emitHud(tr("Tacada executada…"), "");
   }
 
   // ---------------------------------------------------------------- physics --
@@ -4584,11 +4897,20 @@ export class PoolGame {
       // moving AWAY from the pocket keep every collision, so nothing
       // escapes through the mouth.
       let mouthFree = false;
+      const ballSpeed = Math.hypot(b.vx, b.vz);
       for (const p of POCKETS) {
         const dx = p.x - b.x;
         const dz = p.z - b.z;
         const range = p.r + BALL_R;
-        if (dx * dx + dz * dz < range * range && b.vx * dx + b.vz * dz > 0) {
+        // v2.82: trajetória que entra no círculo de captura (distância
+        // perpendicular da linha ao centro < 95% do raio) também está
+        // "caindo" a até 0,22 do centro — com os centros mais para
+        // fora, sem isso a ponta da tabela desviava até tacada no
+        // meio do canto e a quebra parava de encaçapar.
+        const perp =
+          ballSpeed > 0 ? Math.abs(b.vx * dz - b.vz * dx) / ballSpeed : Infinity;
+        const onLine = dx * dx + dz * dz < 0.22 * 0.22 && perp < p.r * 0.95;
+        if ((dx * dx + dz * dz < range * range || onLine) && b.vx * dx + b.vz * dz > 0) {
           mouthFree = true;
           break;
         }
@@ -4636,7 +4958,10 @@ export class PoolGame {
         const dz = p.z - b.z;
         const d2 = dx * dx + dz * dz;
         const mouth = p.r + BALL_R * 0.6;
-        if (d2 < mouth * mouth && b.vx * dx + b.vz * dz > 0) {
+        const perp =
+          ballSpeed > 0 ? Math.abs(b.vx * dz - b.vz * dx) / ballSpeed : Infinity;
+        const onLine = d2 < 0.22 * 0.22 && perp < p.r * 0.95;
+        if ((d2 < mouth * mouth || onLine) && b.vx * dx + b.vz * dz > 0) {
           inMouth = true;
           break;
         }
@@ -5226,6 +5551,11 @@ export class PoolGame {
     this.opponentCuePivot.position.set(shown.cueX, BALL_R + 0.014, shown.cueZ);
     this.opponentCuePivot.rotation.y = Math.PI / 2 - shown.angle;
     this.opponentCuePivot.scale.setScalar(0.9);
+    // base do taco dele também cabe na tela (B-A3)
+    this.opponentCueScaleZ = cueAimScaleZ(
+      shown.cueX, shown.cueZ, shown.angle, gap, this.opponentCueShape, this.camera.aspect || 0.5, this.camDist,
+    );
+    this.opponentCueMesh.scale.set(this.opponentCueShape ? 1.12 : 1, 1, this.opponentCueScaleZ);
     this.opponentCueMesh.position.z = -gap;
     this.opponentCuePivot.visible = true;
   }
@@ -5263,6 +5593,7 @@ export class PoolGame {
     ].join("|");
     if (key === this.opponentCueStyleKey && this.opponentCueMesh.children.length > 0) return;
     this.opponentCueStyleKey = key;
+    this.opponentCueShape = style.cueShape;
     const token = ++this.opponentCueBuildToken;
     this.opponentCueMesh.clear();
     this.opponentCueMats = [];
@@ -5497,7 +5828,7 @@ export class PoolGame {
     if (rec.cuePotted) foul = tr("Falta: a bola branca caiu na caçapa");
     else if (!rec.anyHit) foul = tr("Falta: nenhuma bola foi tocada");
     else if (targetBefore !== null && rec.firstHit !== targetBefore) {
-      foul = `Falta: a primeira bola tinha que ser a ${targetBefore}`;
+      foul = tr("Falta: a primeira bola tinha que ser a {n}", { n: targetBefore });
     }
     const potted9 = rec.potted.includes(9);
     if (potted9) {
@@ -5544,6 +5875,10 @@ export class PoolGame {
     if (this.aiTimer) clearTimeout(this.aiTimer);
     this.aiTimer = setTimeout(() => {
       if (this.disposed || this.phase === "over") return;
+      // v2.82: se o turno voltou para o humano (ex.: falta por tempo
+      // da IA), um timer velho da IA não pode posicionar/confirmar
+      // pela mão do jogador.
+      if (this.isHumanTurn()) return;
       if (this.phase === "place") {
         this.aiPlaceBall();
         if (!this.posFree(this.placePos.x, this.placePos.z)) {
@@ -6006,16 +6341,25 @@ export class PoolGame {
       const cue = this.cueBall();
       const sp = Math.hypot(cue.vx, cue.vz);
       if (sp > 0.8 && cue.active) {
-        const i = this.trailIdx % 160;
-        this.trailPos[i * 3] = cue.x;
-        this.trailPos[i * 3 + 1] = BALL_R;
-        this.trailPos[i * 3 + 2] = cue.z;
-        this.trailLife[i] = 1;
-        this.trailIdx++;
+        const kind = fxTrailKind(this.cfg.fxColor, this.cfg.fxKind);
+        // neve espalha e dura mais; diamante é esparso e pisca;
+        // gelo fica justo na linha da bola
+        const spread = kind === "snow" ? 0.035 : kind === "diamond" ? 0.02 : kind === "ice" ? 0.006 : 0.012;
+        const skip = kind === "diamond" ? 0.45 : 0;
+        if (Math.random() >= skip) {
+          const i = this.trailIdx % 160;
+          this.trailPos[i * 3] = cue.x + (Math.random() - 0.5) * spread * 2;
+          this.trailPos[i * 3 + 1] = BALL_R;
+          this.trailPos[i * 3 + 2] = cue.z + (Math.random() - 0.5) * spread * 2;
+          this.trailLife[i] = 1;
+          this.trailIdx++;
+        }
       }
+      const kindNow = fxTrailKind(this.cfg.fxColor, this.cfg.fxKind);
+      const decay = kindNow === "snow" ? 0.85 : kindNow === "ice" ? 1.1 : 1.4;
       for (let i = 0; i < 160; i++) {
         if (this.trailLife[i]! > 0) {
-          this.trailLife[i] = Math.max(0, this.trailLife[i]! - dt * 1.4);
+          this.trailLife[i] = Math.max(0, this.trailLife[i]! - dt * decay);
           if (this.trailLife[i] === 0) this.trailPos[i * 3 + 1] = -10;
         }
       }
@@ -6128,6 +6472,7 @@ export class PoolGame {
       this.opponentCuePivot.position.set(cue.x, BALL_R + 0.014, cue.z);
       this.opponentCuePivot.rotation.y = Math.PI / 2 - this.aimAngle;
       this.opponentCuePivot.scale.setScalar(0.9);
+      this.opponentCueMesh.scale.set(this.opponentCueShape ? 1.12 : 1, 1, this.opponentCueScaleZ);
       this.opponentCueMesh.position.z = -gap;
       this.opponentCuePivot.visible = true;
     }
@@ -6152,6 +6497,11 @@ export class PoolGame {
       const pz = this.phase === "place" ? this.placePos.z : cue.z;
       this.cueRing.position.set(px, 0.008, pz);
       const pulse = 0.5 + 0.5 * Math.sin(now / 320);
+      if (this.phase !== "place") {
+        (this.cueRing.material as THREE.MeshBasicMaterial).color.set(
+          this.fireCue ? "#ff7a1a" : this.cfg.cueGlow ?? "#ffffff",
+        );
+      }
       (this.cueRing.material as THREE.MeshBasicMaterial).opacity = 0.3 + pulse * 0.3;
       const s = 1 + pulse * 0.1;
       this.cueRing.scale.set(s, s, s);
@@ -6170,8 +6520,8 @@ export class PoolGame {
             count: 1, size: 0.06, spread: 0.01, up: 0.05, out: 0.03, life: 1.4,
           });
         }
-      } else if (Math.random() < 0.22) {
-        const d = 0.2 + Math.random() * 1.35;
+      } else if (this.cfg.cueShape !== "blackanime" && Math.random() < 0.16) {
+        const d = 0.2 + Math.random() * 1.15 * this.cueScaleZ;
         this.spawnBurst(cue.x - dir.x * d, BALL_R + 0.05 + Math.random() * 0.05, cue.z - dir.z * d, this.cfg.cueGlow, 1, 0.05, 0.55);
       }
     }
@@ -6196,6 +6546,15 @@ export class PoolGame {
     // at the old 0.8 with hair-thin radii it vanished. The decorated butt
     // — the part that shows which cue/skin is equipped — stays big.
     this.cuePivot.scale.setScalar(0.9);
+    // Pente fino B-A3/B-V7: encurta no comprimento para a BASE do
+    // taco (cerdas/aletas/chifres/tsuba/asa) caber na tela na mira,
+    // com a largura da silhueta até um pouco maior para ler de
+    // relance. Suavizado para acompanhar o giro da mira sem pular.
+    const targetScaleZ = cueAimScaleZ(
+      cue.x, cue.z, this.aimAngle, gap, this.cfg.cueShape ?? this.cfg.cueDesign, this.camera.aspect || 0.5, this.camDist,
+    );
+    this.cueScaleZ += (targetScaleZ - this.cueScaleZ) * (1 - Math.exp(-Math.max(0, dt) * 16));
+    this.cueMesh.scale.set(this.cfg.cueShape && this.cfg.cueShape !== "blackanime" ? 1.12 : 1, 1, this.cueScaleZ);
     this.cueMesh.position.z = -gap;
     // ability glow: the cue's emissive materials pulse while an ability
     // flash or a timed aim aid is running, in the cue's own colours

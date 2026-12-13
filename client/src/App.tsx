@@ -93,6 +93,7 @@ RARITY_COLORS,
 RARITY_LABELS,
 applyCatalogSync,
 avatarByKey,
+feltPatternOf,
 ballSetColors,
 ballSetDisc,
   ballSetGlow,
@@ -116,6 +117,7 @@ import {
 import {
   TURN_SECONDS,
   clockSecondsLeft,
+  localTurnSecondsLeft,
   makeClockAnchor,
   shouldReanchor,
   type LiveClockAnchor,
@@ -137,6 +139,7 @@ import type {
   MatchConfig,
 } from "./game/engine";
 import { BallSetDots } from "./game/BallSetDots";
+import { FrameArt, FxTrailPreview, fxKindOf, type FrameArtKind } from "./game/ShopArt";
 // v2.79: preview 3D da loja em chunk separado (Three.js fora da abertura)
 const ItemPreview = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreview })));
 const ItemPreviewLazy = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreviewLazy })));
@@ -177,11 +180,12 @@ function photoRequirementText(item: ShopItem, onlineWins: number): string | null
   return null;
 }
 
-// Sensibilidade do taco (v2.65): 3 níveis salvos no aparelho e usados
-// pela mira na partida (arraste) e no menu da partida. O padrão
-// "normal" é 0.7 — ~30% mais pesado que o 1.0 antigo, que era o que o
-// dono pediu ("deixa pouca coisa mais pesada"). "baixa" é a antiga
-// "Fina" (0.45); "alta" é o 1.0 de antes.
+// Sensibilidade da mira (v2.65, velocidade recalibrada na v2.82):
+// 3 níveis salvos no aparelho, usados pela mira na partida (arraste)
+// e no menu da partida. Com a taxa nova de 0,016 rad/px (aimDrag.ts):
+// "baixa" 0,45 ≈ 41° num arraste de 100px (precisão), "normal" 0,7
+// ≈ 64°/100px (padrão ágil sem ficar nervoso — antes eram ~44° e o
+// dono relatou que demorava pra virar), "alta" 1,0 ≈ 92°/100px.
 export type AimSensitivity = "baixa" | "normal" | "alta";
 export const AIM_SENSITIVITY_FACTORS: Record<AimSensitivity, number> = {
   baixa: 0.45,
@@ -212,6 +216,7 @@ export function AvatarBadge({
   avatarKey,
   size = 44,
   frame = "transparent",
+  frameArt,
   photoUrl,
   crown = false,
   christmas = false,
@@ -219,6 +224,12 @@ export function AvatarBadge({
   avatarKey: string;
   size?: number;
   frame?: string;
+  /** Arte desenhada da moldura equipada (item.frameArt do catálogo):
+   * anel de diamantes da Dragon, medalha, neon, elite, prisma,
+   * guirlanda de Natal, coroa — desenhada em volta do avatar/foto.
+   * Quando presente, substitui a coroa/guirlanda simples (crown/
+   * christmas), que já fazem parte da arte. */
+  frameArt?: FrameArtKind;
   /** The player's own uploaded photo; when set it replaces the preset
    * avatar art everywhere the badge is shown. */
   photoUrl?: string;
@@ -254,11 +265,12 @@ export function AvatarBadge({
     );
   } else if (AVATAR_IMAGES[avatarKey]) {
     const avatarImg = AVATAR_IMAGES[avatarKey]!;
+    const isGamePhoto = avatarKey.startsWith("foto-");
     badge = (
       <img
         src={avatarImg}
-        alt={tr("Avatar {label}", { label: tr(a.label) })}
-        className="shrink-0 rounded-full object-cover"
+        alt={isGamePhoto ? tr("Foto de perfil do jogo") : tr("Avatar {label}", { label: tr(a.label) })}
+        className={`shrink-0 object-cover ${isGamePhoto ? "rounded-[22%]" : "rounded-full"}`}
         style={{
           width: size,
           height: size,
@@ -285,6 +297,19 @@ export function AvatarBadge({
       </div>
     );
   }
+  if (frameArt && frameArt !== "none") {
+    // arte da moldura em volta do avatar/foto (pente fino B-A5): o
+    // anel desenhado senta sobre a borda do círculo/quadrado, igual
+    // ao harness visual da frente visual (inset -4, size + 8)
+    return (
+      <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
+        {badge}
+        <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
+          <FrameArt kind={frameArt} size={size + 8} />
+        </span>
+      </span>
+    );
+  }
   if (christmas) {
     // guirlanda: anel verde tracejado + 8 bolinhas (vermelho/ouro)
     // sobre o anel do avatar — CSS puro, sem imagem e sem emoji
@@ -294,7 +319,7 @@ export function AvatarBadge({
         {badge}
         <span
           aria-hidden
-          className="pointer-events-none absolute rounded-full"
+          className={`pointer-events-none absolute ${avatarKey.startsWith("foto-") ? "rounded-[24%]" : "rounded-full"}`}
           style={{ inset: -2, border: "3px dashed #16a34a", filter: "drop-shadow(0 0 3px rgba(34,197,94,0.8))" }}
         />
         {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => (
@@ -328,7 +353,7 @@ export function AvatarBadge({
         className="absolute top-0 left-1/2 -translate-x-1/2 text-[#f5c542]"
         fill="#f5c542"
         strokeWidth={2}
-        aria-label={tr("Moldura da Coroa")}
+        aria-label={tr("Moldura Dourada da Coroa")}
       />
     </span>
   );
@@ -375,9 +400,9 @@ function EmptySlot({ size = 18 }: { size?: number }) {
       style={{
         width: size,
         height: size,
-        background: "radial-gradient(circle at 50% 42%, rgba(10,16,34,0.9), rgba(4,7,16,0.95))",
-        border: "1px solid rgba(130,160,255,0.4)",
-        boxShadow: "inset 0 2px 4px rgba(0,0,0,0.75), inset 0 -1px 2px rgba(255,255,255,0.08)",
+        background: "radial-gradient(circle at 50% 38%, rgba(56,72,140,0.55), rgba(4,7,16,0.95) 72%)",
+        border: "1px solid rgba(150,180,255,0.5)",
+        boxShadow: "inset 0 2px 5px rgba(0,0,0,0.8), inset 0 -1px 2px rgba(255,255,255,0.12)",
       }}
       aria-hidden
     />
@@ -524,6 +549,7 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
         )}
         {mode === "login" && (
           <form
+            noValidate
             className="gg-panel gg-pop space-y-3 p-4"
             onSubmit={(e) => {
               e.preventDefault();
@@ -586,7 +612,7 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
                 </button>
               </div>
             </div>
-            {loginError && <p className="text-sm font-semibold text-red-400">{loginError}</p>}
+            {loginError && <p className="rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300" role="alert">{loginError}</p>}
             <button type="submit" className="gg-btn-primary w-full px-4 py-3" disabled={login.isPending}>
               {login.isPending ? tr("Entrando…") : tr("Entrar")}
             </button>
@@ -595,11 +621,16 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
         )}
         {mode === "register" && (
           <form
+            noValidate
             className="gg-panel space-y-4 p-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (name.trim().length < 2) {
                 setRegError(tr("Escolha um nome com pelo menos 2 letras."));
+                return;
+              }
+              if (name.trim().length > 16) {
+                setRegError(tr("O nome pode ter no máximo 16 caracteres."));
                 return;
               }
               if (!emailOk(regEmail)) {
@@ -624,8 +655,9 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
                 id="gg-name"
                 {...FIELDS.createProfile.name}
                 value={name}
+                maxLength={16}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ex.: TiagoPro"
+                placeholder={tr("Ex.: TiagoPro")}
                 className={inputCls}
               />
             </div>
@@ -702,7 +734,7 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
                 </button>
               </div>
             </div>
-            {regError && <p className="text-sm font-semibold text-red-400">{regError}</p>}
+            {regError && <p className="rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300" role="alert">{regError}</p>}
             <button type="submit" className="gg-btn-gold w-full px-4 py-3" disabled={create.isPending}>
               {create.isPending ? tr("Criando…") : tr("Criar conta e ganhar 1.000 moedas")}
             </button>
@@ -714,17 +746,17 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
           <span aria-hidden>•</span>
           <button type="button" onClick={() => setLegal("privacy")} className="py-1">{tr("Política de privacidade")}</button>
         </div>
-        <p className="text-center text-[11px] leading-relaxed text-[var(--dim)]">{tr("Moedas e diamantes são virtuais e valem só dentro do jogo: sem apostas, sem saques e sem valor fora dele.")}</p>
+        <p className="text-center text-[11px] leading-relaxed text-[var(--dim)]">{tr("Moedas e diamantes são virtuais e valem só dentro do jogo: sem saques e sem valor fora dele. Nas partidas online, a aposta é só em moedas do jogo.")}</p>
       </div>
 
       {legal === "google" && (
         <Modal title={tr("Entrar com Google")} onClose={() => setLegal(null)}>
-          <p className="text-sm leading-relaxed text-[var(--dim)]">{tr("O login com Google chega junto com o servidor online do GG Bilhar. Por enquanto, seu progresso fica salvo no seu perfil local deste aparelho — cadastre com nome, e-mail e senha e jogue agora mesmo.")}</p>
+          <p className="text-sm leading-relaxed text-[var(--dim)]">{tr("O login com Google chega em breve. Por enquanto, entre com e-mail e senha — seu progresso fica salvo na sua conta.")}</p>
         </Modal>
       )}
       {legal === "forgot" && (
         <Modal title={tr("Recuperação de acesso")} onClose={() => setLegal(null)}>
-          <p className="text-sm leading-relaxed text-[var(--dim)]">{tr("Nesta versão local ainda não há recuperação automática de senha: ela chega junto com o servidor online do GG Bilhar. Guarde bem a senha do seu cadastro — sem ela, neste aparelho, só criando um cadastro novo.")}</p>
+          <p className="text-sm leading-relaxed text-[var(--dim)]">{tr("Ainda não há recuperação automática de senha por e-mail. Guarde bem a senha do seu cadastro. Se você perdeu o acesso, fale com o suporte ou com o dono do jogo para recuperar a sua conta.")}</p>
         </Modal>
       )}
       {legal === "terms" && (
@@ -732,8 +764,8 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
           <div className="space-y-2 text-sm leading-relaxed text-[var(--dim)]">
             <p>{tr("1. O GG Bilhar é um jogo de sinuca virtual para entretenimento.")}</p>
             <p>{tr("2. As moedas e os diamantes do jogo são itens virtuais: valem apenas dentro do jogo, não podem ser sacados, transferidos entre jogadores nem convertidos de volta em dinheiro ou prêmios.")}</p>
-            <p>{tr("3. Pacotes de moedas/diamantes e o Passe de Elite podem ser comprados com dinheiro real na Área de Recarga; a compra entrega apenas o item virtual descrito, sem qualquer direito a reembolso em dinheiro do saldo virtual já utilizado.")}</p>
-            <p>{tr("4. É proibido usar programas de trapaça. Em partidas online (quando disponíveis), contas infratoras podem ser suspensas.")}</p>
+            <p>{tr("3. Pacotes de moedas/diamantes e o Passe de Elite podem ser comprados com dinheiro real na Recarga; a compra entrega apenas o item virtual descrito, sem qualquer direito a reembolso em dinheiro do saldo virtual já utilizado.")}</p>
+            <p>{tr("4. É proibido usar programas de trapaça. Nas partidas online, contas infratoras podem ser suspensas ou banidas. A aposta das partidas online é só em moedas do jogo: o vencedor leva as moedas apostadas e a revanche dobra a aposta.")}</p>
             <p>{tr("5. Torneios são eventos com jogadores de verdade; a premiação configurada (moedas, diamantes e/ou item) é paga ao campeão.")}</p>
           </div>
         </Modal>
@@ -741,9 +773,9 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
       {legal === "privacy" && (
         <Modal title={tr("Política de privacidade")} onClose={() => setLegal(null)}>
           <div className="space-y-2 text-sm leading-relaxed text-[var(--dim)]">
-            <p>{tr("Seu perfil local (nome de jogador, e-mail de cadastro, senha guardada de forma protegida — nunca em texto puro —, avatar, estatísticas, moedas, diamantes e inventário) fica salvo apenas no banco de dados deste aplicativo.")}</p>
-            <p>{tr("Não coletamos localização nem contatos. Compras na Área de Recarga registram apenas o pedido (pacote, valor e status); dados de cartão e Pix são processados pelo provedor de pagamento, nunca por este aplicativo.")}</p>
-            <p>{tr("Para apagar seus dados, troque de perfil nas configurações e solicite a exclusão ao suporte quando o canal estiver disponível.")}</p>
+            <p>{tr("Sua conta (nome de jogador, e-mail de cadastro, senha guardada de forma protegida — nunca em texto puro —, avatar, estatísticas, moedas, diamantes e inventário) fica salva no servidor do GG Bilhar, para você jogar online e manter seu progresso em qualquer aparelho.")}</p>
+            <p>{tr("Não coletamos localização nem contatos. Compras na Recarga registram apenas o pedido (pacote, valor e status); dados de cartão e Pix são processados pelo provedor de pagamento, nunca por este aplicativo.")}</p>
+            <p>{tr("Para apagar seus dados, solicite a exclusão da conta ao suporte ou ao dono do jogo.")}</p>
           </div>
         </Modal>
       )}
@@ -798,7 +830,7 @@ export function StatBars({ stats, compact = false }: { stats: CueStats; compact?
     ...(stats.sorte !== undefined ? [{ label: tr("Sorte"), value: stats.sorte, color: "#f5c542" }] : []),
   ];
   return (
-    <div className={compact ? "space-y-1" : "space-y-1.5"} role="list" aria-label={tr("Status do taco")}>
+    <div className={compact ? "space-y-1" : "space-y-1.5"} role="list" aria-label={tr("Atributos do taco")}>
       {rows.map((r) => (
         <div key={r.label} className="flex items-center gap-2" role="listitem">
           {/* the label column is wide enough for the longest word
@@ -1234,6 +1266,12 @@ function GameScreen({
   // foul (engine.timeoutFoul). The old match clock is gone.
   const [timeLeft, setTimeLeft] = useState(TURN_SECONDS);
   const timeLeftRef = useRef(TURN_SECONDS);
+  // v2.82 (cronômetro vs IA): prazo monotônico do turno local e o
+  // turnSeq que ele cobre — conta posicionando, mirando, na vez da
+  // IA e com as bolas rolando, igual ao online.
+  const localTurnSeqRef = useRef(-1);
+  const localDeadlinePerfRef = useRef(0);
+  const localFoulSeqRef = useRef(-1);
   // quick-chat phrases for the chat button in the side column: the picked
   // phrase takes over the message ribbon for a few seconds
   const [chatOpen, setChatOpen] = useState(false);
@@ -2013,39 +2051,83 @@ function GameScreen({
     return () => clearInterval(iv);
   }, [isLive, myTurn, hud?.aiming, hud?.gameOver, paused, gameKey]);
 
-  // turn timer (Versão 2.25: 30s; v2.68: o dono pediu 45s — "aumenta
-  // o tempo pra 45s"). Every new aim starts a fresh 45 (the reset
-  // effect keys on turn + aiming, so keeping the turn after a pot also
-  // restarts the clock — a new play, a new 45s). The foul is fired
-  // from the interval callback itself — never from inside a state
-  // updater, which React may invoke twice and double-fire the foul.
+  // turn timer local/IA (Versão 2.25: 30s; v2.68: 45s a pedido do
+  // dono). v2.82 (relato: "cronômetro sem funcionar" contra a IA): o
+  // relógio antigo só contava mirando na vez do jogador — posicionando
+  // a branca (bola na mão, inclusive a quebra), na vez da IA e com as
+  // bolas rolando ele congelava no 0:45, e cada troca de fase resetava
+  // para 45. Era o mesmo defeito que o online teve até a v2.77, nunca
+  // corrigido no caminho local. Agora, igual ao online: um prazo
+  // monotônico por turno (hud.turnSeq) cobrindo posicionar + mirar,
+  // contando em todos os estados e dos dois lados; confirmar a
+  // posição não renova; estourar posicionando ou mirando é falta por
+  // tempo (engine.timeoutFoul). Pausar congela o prazo junto.
   // TURN_SECONDS vem de liveClock.ts (45), o mesmo número do servidor.
   useEffect(() => {
-    // ao vivo o relógio é do servidor (v2.65): resetar para 45 aqui
-    // brigava com o prazo que o servidor já estava contando (a vez
-    // começava mostrando 45 e depois pulava para 26, 22…) — por isso
-    // o relógio parecia bugado. Só o jogo local/IA reseta assim.
     if (isLive) return;
+    localTurnSeqRef.current = -1;
+    localDeadlinePerfRef.current = 0;
+    localFoulSeqRef.current = -1;
     timeLeftRef.current = TURN_SECONDS;
     setTimeLeft(TURN_SECONDS);
-  }, [hud?.turn, hud?.aiming, gameKey, isLive]);
+  }, [gameKey, isLive]);
   useEffect(() => {
-    if (!hud?.aiming || hud.gameOver || paused || !myTurn) return;
-    // ao vivo o relógio é do servidor (o poll atualiza timeLeft e
-    // aplica a falta) — o motor local não passa o turno sozinho
+    if (isLive || !hud || hud.gameOver) return;
+    if (hud.turnSeq === localTurnSeqRef.current) return;
+    localTurnSeqRef.current = hud.turnSeq;
+    localDeadlinePerfRef.current = performance.now() + TURN_SECONDS * 1000;
+    timeLeftRef.current = TURN_SECONDS;
+    setTimeLeft(TURN_SECONDS);
+  }, [hud?.turnSeq, hud?.gameOver, isLive, gameKey]);
+  useEffect(() => {
     if (isLive) return;
-    const iv = setInterval(() => {
-      timeLeftRef.current -= 1;
-      if (timeLeftRef.current <= 0) {
-        timeLeftRef.current = TURN_SECONDS;
-        setTimeLeft(TURN_SECONDS);
-        engineRef.current?.timeoutFoul();
-      } else {
-        setTimeLeft(timeLeftRef.current);
+    let lastTickPerf = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      if (paused) {
+        // pausa congela o prazo: empurra o deadline pelo tempo parado
+        if (localDeadlinePerfRef.current > 0) {
+          localDeadlinePerfRef.current += now - lastTickPerf;
+        }
+        lastTickPerf = now;
+        return;
       }
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [hud?.aiming, hud?.gameOver, hud?.turn, paused, myTurn]);
+      lastTickPerf = now;
+      if (!hud || hud.gameOver || localDeadlinePerfRef.current <= 0) return;
+      const secs = localTurnSecondsLeft(localDeadlinePerfRef.current, now);
+      if (secs !== timeLeftRef.current) {
+        timeLeftRef.current = secs;
+        setTimeLeft(secs);
+      }
+      // falta por tempo só com a jogada na mão de quem está na vez
+      // (posicionando ou mirando); bolas rolando não geram falta — o
+      // próximo turno ancora um prazo novo quando assentar.
+      if (
+        secs <= 0 &&
+        (hud.aiming || hud.placing) &&
+        localFoulSeqRef.current !== hud.turnSeq
+      ) {
+        localFoulSeqRef.current = hud.turnSeq;
+        engineRef.current?.timeoutFoul();
+      }
+    };
+    tick();
+    const iv = setInterval(tick, 200);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", tick);
+    window.addEventListener("pageshow", tick);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", tick);
+      window.removeEventListener("pageshow", tick);
+    };
+    // hud entra por referência: o tick lê sempre o estado mais novo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, gameKey, paused, hud]);
 
   // v2.68 (cronômetro travado num aparelho e certo no outro) +
   // v2.77 (amigo do dono: "o cronômetro não se mexe"): a contagem é
@@ -2247,7 +2329,7 @@ function GameScreen({
     // the tray balls are 12px (9 Ball 10px) — 7 × 12 + 6 × 2 = 96px,
     // inside the plate with room to spare — and the name steps start
     // a point lower so even the longest names fit on one line.
-    const ballSize = cfg.mode === "9ball" ? 10 : 11;
+    const ballSize = cfg.mode === "9ball" ? 13 : 16;
     // v2.68 (nome cortado "ADMI..." no vídeo): num celular de 360px a
     // placa tinha ~100px úteis e "ADMIN GG" a 13,5px não cabia ao lado
     // da estrela de nível. A estrela saiu da linha do nome (foi para o
@@ -2256,7 +2338,7 @@ function GameScreen({
     // com o selo ✓ ao lado, desce um degrau para o nome seguir completo
     const nameLen = name.length + (nameBadge !== "player" ? 2 : 0);
     const nameSize =
-      nameLen >= 16 ? 9 : nameLen >= 14 ? 10 : nameLen >= 12 ? 11 : nameLen >= 10 ? 12 : nameLen >= 8 ? 13 : 14.5;
+      nameLen >= 20 ? 6.5 : nameLen >= 18 ? 7 : nameLen >= 16 ? 7.5 : nameLen >= 14 ? 8.5 : nameLen >= 12 ? 10 : nameLen >= 10 ? 11.5 : nameLen >= 8 ? 13.5 : 15.5;
     // level on the gold star: the player's real profile level; an AI
     // opponent shows its difficulty persona's level and an online
     // opponent their own real level
@@ -2279,110 +2361,121 @@ function GameScreen({
     const avatarDef = avatarByKey(avatarKey);
     const AvatarIcon = avatarDef.icon;
     const frameBorder = isP0 && frameCss && frameCss !== "transparent" ? frameCss : "#f5c542";
+    // Cabeçalho redesenhado (pedido do Tiago, pente fino): placa
+    // profissional na identidade GG — preto profundo, roxo neon, azul
+    // elétrico e dourado metálico, cantos arredondados, brilho discreto
+    // no topo e borda dourada acesa na vez do jogador. Avatar/foto
+    // integrado dentro da placa, nome em fonte de jogo (stack do
+    // sistema, peso 900 itálico, sem baixar fonte externa) completo e
+    // centralizado, e as casinhas das bolas MAIORES (16px no 8 Ball,
+    // 13px no 9 Ball) numa faixa própria embaixo do nome.
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
-        {/* square avatar with a gold frame, outside the plate */}
-        <div
-          className="relative flex shrink-0 items-center justify-center text-white"
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 9,
-            background: avatarDef.bg,
-            border: `2.5px solid ${frameBorder}`,
-            boxShadow: "0 0 0 1.5px rgba(110,66,0,0.8), 0 4px 10px rgba(0,0,0,0.55), inset 0 -8px 14px rgba(0,0,0,0.35)",
-          }}
-          role="img"
-          aria-label={tr("Avatar de {name}", { name })}
-        >
-          {plateImg ? (
-            <img src={plateImg} alt="" className="h-full w-full rounded-[7px] object-cover" />
-          ) : (
-            <AvatarIcon size={24} strokeWidth={2.2} aria-hidden />
-          )}
-          {level !== undefined && (
-            <span
-              className="absolute -bottom-1.5 flex items-center justify-center"
-              style={{ [isP0 ? "right" : "left"]: -4 } as React.CSSProperties}
-              role="img"
-              aria-label={tr("Nível {level}", { level })}
-            >
-              <Star size={17} className="text-[#8a5c00]" fill="#f5c542" strokeWidth={1.4} aria-hidden />
-              <span
-                className="absolute leading-none font-black whitespace-nowrap text-[#4a2f04]"
-                style={{ fontSize: level >= 100 ? 6 : level >= 10 ? 7.5 : 8.5 }}
-              >
-                {level}
-              </span>
-            </span>
-          )}
-        </div>
-        {/* the blue plate, slanted toward the centre score — FIXED
-            height (Versão 2.24) so both plates are always the same
-            size; the two rows are centred inside it */}
-        <div
-          className="flex min-w-0 flex-1 flex-col justify-center"
-          style={{
-            height: 58,
-            background: "linear-gradient(180deg, #2e6cd2 0%, #1755ab 55%, #0d3a75 100%)",
-            clipPath: isP0
-              ? "polygon(0 0, 100% 0, calc(100% - 11px) 100%, 0 100%)"
-              : "polygon(11px 0, 100% 0, 100% 100%, 0 100%)",
-            paddingLeft: 3,
-            paddingRight: 3,
-            filter: active
-              ? "drop-shadow(0 0 7px rgba(245,197,66,0.9)) drop-shadow(0 3px 5px rgba(0,0,0,0.45))"
-              : "drop-shadow(0 3px 5px rgba(0,0,0,0.45))",
-          }}
-        >
-          <div className="flex min-w-0 items-center gap-1">
-            {/* min-w-0 + flex-1: as a flex item the name used to refuse
-                to shrink below its full text width, so on the mirrored
-                plate the clip-path ate its FIRST letters ("IA — Apr…"
-                lost the I) — now it can shrink and the stepped font
-                sizes keep the whole name on one line. v2.68: o nome vai
-                CENTRALIZADO no meio do card (pedido do Tiago — encostado
-                na beirada ficava estranho, principalmente o da Maridill);
-                sem margem lateral para o centro ser o centro de verdade. */}
-            <p className="min-w-0 flex-1 text-center leading-tight font-black whitespace-nowrap text-white" style={{ fontSize: nameSize, letterSpacing: "-0.02em", textShadow: "0 1px 3px rgba(0,0,0,0.55)" }} title={name}>
-              <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.round(nameSize)} />
-            </p>
-          </div>
-          {/* ball tray: empty circles while the table is open; once the
-              groups are set it shows every ball that belongs to this
-              player, and each ball leaves the tray as it is pocketed */}
+      <div
+        className="relative min-w-0 flex-1 overflow-hidden"
+        style={{
+          borderRadius: 16,
+          background: active
+            ? "linear-gradient(155deg, rgba(124,58,237,0.55) 0%, rgba(21,11,38,0.97) 42%, rgba(8,20,48,0.97) 100%)"
+            : "linear-gradient(155deg, rgba(88,28,175,0.38) 0%, rgba(13,6,32,0.97) 45%, rgba(5,15,38,0.97) 100%)",
+          border: `1.5px solid ${active ? "rgba(245,197,66,0.95)" : "rgba(168,85,247,0.55)"}`,
+          boxShadow: active
+            ? "0 0 0 1px rgba(0,0,0,0.55), 0 0 16px rgba(245,197,66,0.45), 0 8px 20px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.22)"
+            : "0 0 0 1px rgba(0,0,0,0.55), 0 8px 20px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14)",
+          padding: "6px 7px 7px",
+        }}
+      >
+        {/* filete dourado/roxo no topo da placa */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-full"
+          style={{ background: active ? "linear-gradient(90deg, transparent, #f5c542, transparent)" : "linear-gradient(90deg, transparent, rgba(168,85,247,0.8), transparent)" }}
+        />
+        <div className="flex min-w-0 items-center gap-1.5" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
           <div
-            className="mt-1 flex items-center gap-[2px]"
+            className="relative flex shrink-0 items-center justify-center text-white"
             style={{
-              justifyContent: isP0 ? "flex-start" : "flex-end",
-              // keep the tray clear of the plate's slanted inner corner
-              marginRight: isP0 ? 4 : 0,
-              marginLeft: isP0 ? 0 : 4,
+              width: 36,
+              height: 36,
+              borderRadius: avatarKey.startsWith("foto-") ? 10 : 12,
+              background: avatarDef.bg,
+              border: `2px solid ${frameBorder}`,
+              boxShadow: "0 0 0 1px rgba(0,0,0,0.6), 0 4px 10px rgba(0,0,0,0.55), inset 0 -8px 14px rgba(0,0,0,0.35)",
             }}
             role="img"
-            aria-label={
-              tray.grouped
-                ? tray.showEight
-                  ? tr("{name} limpou o grupo: falta a bola 8", { name })
-                  : tr("Bolas de {name} ainda na mesa: {balls}", { name, balls: tray.shown.join(", ") })
-                : tray.shown.length === 0
-                  ? tr("{name} ainda não encaçapou nenhuma bola", { name })
-                  : tr("Bolas encaçapadas por {name}: {balls}", { name, balls: tray.shown.join(", ") })
-            }
+            aria-label={tr("Avatar de {name}", { name })}
           >
-            {Array.from({ length: tray.slots }, (_, i) => {
-              const n = tray.shown[i];
-              return n === undefined ? <EmptySlot key={i} size={ballSize} /> : <BallDot key={i} n={n} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />;
-            })}
-            {tray.showEight && (
+            {plateImg ? (
+              <img src={plateImg} alt="" className="h-full w-full object-cover" style={{ borderRadius: avatarKey.startsWith("foto-") ? 8 : 10 }} />
+            ) : (
+              <AvatarIcon size={22} strokeWidth={2.2} aria-hidden />
+            )}
+            {level !== undefined && (
               <span
-                className="inline-flex shrink-0 items-center justify-center rounded-full"
-                style={{ boxShadow: "0 0 0 2px var(--gold), 0 0 10px rgba(245,197,66,0.65)", borderRadius: "9999px" }}
+                className="absolute -bottom-1.5 flex items-center justify-center"
+                style={{ [isP0 ? "right" : "left"]: -5 } as React.CSSProperties}
+                role="img"
+                aria-label={tr("Nível {level}", { level })}
               >
-                <BallDot n={8} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />
+                <Star size={18} className="text-[#8a5c00]" fill="#f5c542" strokeWidth={1.4} aria-hidden />
+                <span
+                  className="absolute leading-none font-black whitespace-nowrap text-[#4a2f04]"
+                  style={{ fontSize: level >= 100 ? 6 : level >= 10 ? 7.5 : 8.5 }}
+                >
+                  {level}
+                </span>
               </span>
             )}
           </div>
+          <p
+            className="min-w-0 flex-1 overflow-hidden text-center leading-tight whitespace-nowrap text-ellipsis text-white"
+            style={{
+              fontSize: nameSize,
+              fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
+              fontWeight: 900,
+              fontStyle: "italic",
+              letterSpacing: "-0.01em",
+              textShadow: "0 2px 5px rgba(0,0,0,0.65), 0 0 12px rgba(168,85,247,0.35)",
+            }}
+            title={name}
+          >
+            <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.round(nameSize)} />
+          </p>
+          {active && (
+            <span aria-hidden className="absolute top-2 h-2 w-2 rounded-full" style={{ [isP0 ? "right" : "left"]: 8, background: "#f5c542", boxShadow: "0 0 8px rgba(245,197,66,0.95)" } as React.CSSProperties} />
+          )}
+        </div>
+        {/* casinhas das bolas: vazias na mesa aberta; depois da definição
+            mostram as bolas do grupo e saem ao encaçapar (regra intacta) */}
+        <div
+          className="mt-1.5 flex items-center justify-center gap-[2px] rounded-full px-1 py-[3px]"
+          style={{
+            background: "rgba(0,0,0,0.42)",
+            border: "1px solid rgba(130,160,255,0.22)",
+            boxShadow: "inset 0 2px 6px rgba(0,0,0,0.65), inset 0 -1px 0 rgba(255,255,255,0.06)",
+          }}
+          role="img"
+          aria-label={
+            tray.grouped
+              ? tray.showEight
+                ? tr("{name} limpou o grupo: falta a bola 8", { name })
+                : tr("Bolas de {name} ainda na mesa: {balls}", { name, balls: tray.shown.join(", ") })
+              : tray.shown.length === 0
+                ? tr("{name} ainda não encaçapou nenhuma bola", { name })
+                : tr("Bolas encaçapadas por {name}: {balls}", { name, balls: tray.shown.join(", ") })
+          }
+        >
+          {Array.from({ length: tray.slots }, (_, i) => {
+            const n = tray.shown[i];
+            return n === undefined ? <EmptySlot key={i} size={ballSize} /> : <BallDot key={i} n={n} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />;
+          })}
+          {tray.showEight && (
+            <span
+              className="inline-flex shrink-0 items-center justify-center rounded-full"
+              style={{ boxShadow: "0 0 0 2px var(--gold), 0 0 10px rgba(245,197,66,0.65)", borderRadius: "9999px" }}
+            >
+              <BallDot n={8} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />
+            </span>
+          )}
         </div>
       </div>
     );
@@ -2406,15 +2499,15 @@ function GameScreen({
       {/* top bar copied from the reference screen: round blue back
           button on the left, the golden GG BILHAR logo centred on top,
           and the "…" and "✕" square buttons on the right */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-2 pt-safe">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-2 pt-1 pt-safe">
         <button
           type="button"
           aria-label={tr("Voltar ao lobby")}
-          className="flex h-11 w-11 items-center justify-center justify-self-start rounded-full text-white"
+          className="flex h-10 w-10 items-center justify-center justify-self-start rounded-2xl text-white"
           style={{
-            background: "radial-gradient(circle at 32% 28%, #4d94ff, #1d5fc4 55%, #0d3575)",
-            border: "2px solid rgba(130,180,255,0.75)",
-            boxShadow: "0 4px 12px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.35)",
+            background: "linear-gradient(155deg, rgba(124,58,237,0.65), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+            border: "1.5px solid rgba(168,85,247,0.7)",
+            boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.22)",
           }}
           onClick={exitMatch}
         >
@@ -2423,18 +2516,18 @@ function GameScreen({
         <img
           src={logoImg}
           alt="GG Bilhar"
-          className="h-[64px] w-auto object-contain"
+          className="h-[52px] w-auto object-contain"
           style={{ filter: "drop-shadow(0 3px 8px rgba(0,0,0,0.6))" }}
         />
         <div className="flex items-center gap-1.5 justify-self-end">
           <button
             type="button"
             aria-label={tr("Opções da partida")}
-            className="flex h-10 w-10 items-center justify-center rounded-[10px] text-white"
+            className="flex h-10 w-10 items-center justify-center rounded-2xl text-white"
             style={{
-              background: "linear-gradient(180deg, #1d4e9e, #0d2c5c)",
-              border: "1.5px solid rgba(110,170,255,0.6)",
-              boxShadow: "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.25)",
+              background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+              border: "1.5px solid rgba(168,85,247,0.65)",
+              boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
             }}
             onClick={openMenu}
           >
@@ -2442,34 +2535,42 @@ function GameScreen({
           </button>
           <button
             type="button"
-            aria-label={tr("Encerrar partida e voltar ao lobby")}
-            className="flex h-10 w-10 items-center justify-center rounded-[10px] text-white"
+            aria-label={tr("Pausar partida")}
+            className="flex h-10 w-10 items-center justify-center rounded-2xl text-white"
             style={{
-              background: "linear-gradient(180deg, #1d4e9e, #0d2c5c)",
-              border: "1.5px solid rgba(110,170,255,0.6)",
-              boxShadow: "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.25)",
+              background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+              border: "1.5px solid rgba(168,85,247,0.65)",
+              boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
             }}
-            onClick={exitMatch}
+            onClick={openMenu}
           >
-            <X size={20} strokeWidth={2.6} aria-hidden />
+            <Pause size={20} fill="currentColor" aria-hidden />
           </button>
         </div>
       </div>
 
       {/* player plates with the 0-0 score between them, like the
           reference: avatar + name + level star + ball tray per side */}
-      <div className="flex items-center gap-1 px-2 pt-1">
+      <div className="flex items-stretch gap-1.5 px-2 pt-1">
         {plate(0)}
         {/* the centre carries ONLY the score, exactly like the
             reference — the 45s turn clock (Versão 2.25, 45s na v2.68) lives in the
             side column, where the decorative match clock used to be */}
-        <div className="flex w-[36px] shrink-0 items-center justify-center">
+        <div className="flex w-[46px] shrink-0 items-center justify-center">
           <span
-            className="text-[21px] leading-none font-black whitespace-nowrap text-white tabular-nums"
-            style={{ textShadow: "0 2px 6px rgba(0,0,0,0.65)" }}
+            className="flex items-center justify-center rounded-2xl px-1.5 py-2 text-[19px] leading-none whitespace-nowrap text-white tabular-nums"
+            style={{
+              fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
+              fontWeight: 900,
+              fontStyle: "italic",
+              background: "linear-gradient(160deg, rgba(245,197,66,0.32), rgba(21,11,38,0.97) 48%, rgba(8,20,48,0.97))",
+              border: "1.5px solid rgba(245,197,66,0.8)",
+              boxShadow: "0 0 14px rgba(245,197,66,0.28), 0 8px 18px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.25)",
+              textShadow: "0 2px 6px rgba(0,0,0,0.65)",
+            }}
             aria-label={tr("Placar: você {a}, adversário {b}. Tempo da vez: {t} segundos.", { a: scoreFor(0), b: scoreFor(1), t: timeLeft })}
           >
-            {scoreFor(0)}-{scoreFor(1)}
+            {scoreFor(0)}<span className="mx-0.5 text-[var(--gold)]">–</span>{scoreFor(1)}
           </span>
         </div>
         {plate(1)}
@@ -2481,9 +2582,9 @@ function GameScreen({
           tem aposta: mostra o torneio e a fase. */}
       {isLive && liveView && (liveView.wager || liveView.tournament) && !gameOver && (
         <div className="flex justify-center px-2 pt-1">
-          <span className="rounded-full border border-[rgba(245,197,66,0.55)] bg-black/55 px-3 py-1 text-[11px] leading-none font-black whitespace-nowrap text-[var(--gold)]">
+          <span className="flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.75)] px-3 py-1.5 text-[11px] leading-none font-black whitespace-nowrap text-[var(--gold)]" style={{ background: "linear-gradient(155deg, rgba(245,197,66,0.22), rgba(13,6,32,0.96) 55%)", boxShadow: "0 6px 16px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.18)" }}><Coins size={13} aria-hidden />
             {liveView.wager
-              ? tr("Aposta: {n} fichas • Jogo {g} de 3", { n: fmt(liveView.wager.amount), g: liveView.wager.game })
+              ? tr("Aposta: {n} moedas • Jogo {g} de 3", { n: fmt(liveView.wager.amount), g: liveView.wager.game })
               : tr("Torneio • {stage}", { stage: tr(STAGE_LABELS[liveView.tournament!.stage] ?? "Fase do torneio") })}
           </span>
         </div>
@@ -2498,16 +2599,17 @@ function GameScreen({
       {hud && !gameOver && (
         <div className="flex px-2 pt-1">
           <div
-            className="flex min-w-0 items-center rounded-md px-2 py-[3px]"
+            className="flex min-w-0 items-center rounded-full px-3 py-1.5"
             style={{
-              background: "linear-gradient(180deg, #2f7fe0, #1663c7)",
-              boxShadow: "0 2px 6px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.3)",
+              background: "linear-gradient(155deg, rgba(37,99,235,0.55), rgba(13,6,32,0.96) 58%)",
+              border: "1px solid rgba(96,165,250,0.65)",
+              boxShadow: "0 6px 16px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.2)",
             }}
             role="status"
           >
             <p className="overflow-hidden text-[11px] leading-tight font-bold whitespace-nowrap text-ellipsis text-white" style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}>
               {chatPhrase ??
-                (hud.message ||
+                (tr(hud.message) ||
                   // v2.65: numa partida ONLINE o adversário é uma pessoa
                   // real — o texto reserva não pode dizer "A IA está
                   // pensando…" quando é a vez dele. Mostra o nome dele.
@@ -2516,7 +2618,7 @@ function GameScreen({
                     : isLive
                       ? tr("Vez de {name}", { name: cfg.opponentName })
                       : tr("A IA está pensando…"))) +
-                  (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 42 ? ` · ${hud.subMessage}` : "")}
+                  (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 42 ? ` · ${tr(hud.subMessage)}` : "")}
             </p>
           </div>
         </div>
@@ -2544,20 +2646,30 @@ function GameScreen({
               placeFromEvent(e);
               return;
             }
-            const dx = e.clientX - dragRef.current.lastX;
-            const dy = e.clientY - dragRef.current.lastY;
-            dragRef.current.lastX = e.clientX;
-            dragRef.current.lastY = e.clientY;
             const eng = engineRef.current;
             if (!eng) return;
-            // dragging only aims: the cue turns around the cue ball while
-            // the table stays fixed vertical (reference layout). The
-            // Configurações → Controle sensitivity scales the drag:
-            // "Baixa" turns the cue at 45% speed for precise shots;
-            // "Normal" (0.7) is the default — ~30% heavier than the old
-            // 1.0, which the owner asked to be a bit heavier (v2.65).
+            // Arrastar só mira: o taco pivota na ponta junto à branca,
+            // com a mesa fixa vertical, e o CORPO do taco acompanha o
+            // dedo (aimDrag.ts — antes virava ao contrário e devagar,
+            // relato do dono na v2.82). Sensibilidade em
+            // Configurações → Controle: Baixa 0,45 (precisão),
+            // Normal 0,7 (padrão, ~64° num arraste de 100px),
+            // Alta 1,0. Os eventos coalescidos do dedo são aplicados
+            // um a um para nenhum pedaço do arraste se perder entre
+            // frames — a mira acompanha sem atraso perceptível.
             const sens = AIM_SENSITIVITY_FACTORS[aimSens];
-            eng.setAimFromDrag(dx * sens, dy * sens);
+            const native = e.nativeEvent as PointerEvent & {
+              getCoalescedEvents?: () => PointerEvent[];
+            };
+            const points = native.getCoalescedEvents?.() ?? [];
+            const moves = points.length > 0 ? points : [e];
+            for (const m of moves) {
+              const dx = m.clientX - dragRef.current.lastX;
+              const dy = m.clientY - dragRef.current.lastY;
+              dragRef.current.lastX = m.clientX;
+              dragRef.current.lastY = m.clientY;
+              if (dx !== 0 || dy !== 0) eng.setAimFromDrag(dx * sens, dy * sens);
+            }
           }}
           onPointerUp={() => {
             dragRef.current = null;
@@ -2598,27 +2710,27 @@ function GameScreen({
               seconds the pill turns red so the player sees the time
               running out. */}
           <div
-            className="flex w-full items-center justify-center gap-0.5 rounded-full px-0.5 py-1"
+            className="flex w-full items-center justify-center gap-1 rounded-full px-1 py-1.5"
             style={{
-              background: "rgba(4,10,24,0.88)",
-              border: `1.5px solid ${timeLeft <= 5 && hud?.aiming && myTurn && !gameOver ? "rgba(248,113,113,0.95)" : "rgba(245,197,66,0.8)"}`,
-              boxShadow: "0 3px 8px rgba(0,0,0,0.5)",
+              background: "linear-gradient(155deg, rgba(124,58,237,0.45), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+              border: `1.5px solid ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && myTurn && !gameOver ? "rgba(248,113,113,0.95)" : "rgba(245,197,66,0.85)"}`,
+              boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
             }}
             role="timer"
             aria-label={tr("Tempo da jogada: {t} segundos restantes", { t: timeLeft })}
           >
-            <Clock size={11} className={`shrink-0 ${timeLeft <= 5 && hud?.aiming && myTurn && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
-            <span className={`text-[11px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && hud?.aiming && myTurn && !gameOver ? "text-red-400" : "text-white"}`}>
+            <Clock size={13} className={`shrink-0 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && myTurn && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
+            <span className={`text-[13px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && myTurn && !gameOver ? "text-red-400" : "text-white"}`}>
               0:{String(timeLeft).padStart(2, "0")}
             </span>
           </div>
           <button
             type="button"
             aria-label={tr("Pausar partida")}
-            className="flex h-11 w-11 items-center justify-center rounded-[10px] text-white"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
             style={{
-              background: "linear-gradient(180deg, #2b6cd4, #144a94)",
-              border: "1.5px solid rgba(120,180,255,0.65)",
+              background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+              border: "1.5px solid rgba(168,85,247,0.65)",
               boxShadow: "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.3)",
             }}
             onClick={openMenu}
@@ -2629,7 +2741,7 @@ function GameScreen({
             <button
               type="button"
               aria-label={tr("Habilidade ativa: {name}. {desc} Usos restantes: {a} de {b}.", { name: abilityName(cfg.cueAbility), desc: abilityDesc(cfg.cueAbility), a: abilityUi?.usesLeft ?? cfg.cueAbility.uses, b: cfg.cueAbility.uses })}
-              className="flex h-11 w-11 flex-col items-center justify-center rounded-[10px] text-white disabled:opacity-40"
+              className="flex h-11 w-11 flex-col items-center justify-center rounded-2xl text-white disabled:opacity-40"
               style={{
                 background:
                   abilityUi?.armed || (abilityUi?.activeLeft ?? 0) > 0
@@ -2674,10 +2786,10 @@ function GameScreen({
               type="button"
               aria-label={tr("Alternar zoom da câmera")}
               aria-pressed={zoomed}
-              className="flex h-11 w-11 items-center justify-center rounded-[10px] text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
               style={{
-                background: "linear-gradient(180deg, #2b6cd4, #144a94)",
-                border: "1.5px solid rgba(120,180,255,0.65)",
+                background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+                border: "1.5px solid rgba(168,85,247,0.65)",
                 boxShadow: "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.3)",
               }}
               onClick={() => {
@@ -2696,10 +2808,10 @@ function GameScreen({
               type="button"
               aria-label={tr("Mensagens rápidas")}
               aria-expanded={chatOpen}
-              className="flex h-11 w-11 items-center justify-center rounded-[10px] text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
               style={{
-                background: "linear-gradient(180deg, #2b6cd4, #144a94)",
-                border: "1.5px solid rgba(120,180,255,0.65)",
+                background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+                border: "1.5px solid rgba(168,85,247,0.65)",
                 boxShadow: "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.3)",
               }}
               onClick={() => setChatOpen((o) => !o)}
@@ -2830,7 +2942,7 @@ function GameScreen({
                 className="text-[22px] font-black text-white italic"
                 style={{ textShadow: "0 2px 0 rgba(3,44,99,0.9), 0 3px 8px rgba(0,0,0,0.45)" }}
               >
-                {menuView === "main" ? tr("Configurações") : menuView === "lingua" ? tr("Língua") : menuView === "controle" ? tr("Controle") : tr("Regras")}
+                {menuView === "main" ? tr("Configurações") : menuView === "lingua" ? tr("Idioma") : menuView === "controle" ? tr("Controle") : tr("Regras")}
               </h2>
               <button
                 type="button"
@@ -2851,7 +2963,7 @@ function GameScreen({
               <div className="px-4 pt-2 pb-4">
                 <div className="grid grid-cols-3 gap-2">
                   <CfgToggle label={tr("Música")} icon={<Music size={20} />} on={musicOn} onToggle={toggleMusic} />
-                  <CfgToggle label={tr("SXF")} icon={<Volume2 size={20} />} on={!muted} onToggle={toggleSfx} />
+                  <CfgToggle label={tr("Efeitos")} icon={<Volume2 size={20} />} on={!muted} onToggle={toggleSfx} />
                   <CfgToggle label={tr("Vibração")} icon={<Vibrate size={20} />} on={vibOn} onToggle={toggleVib} />
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2">
@@ -2870,7 +2982,7 @@ function GameScreen({
                       textShadow: "0 1px 2px rgba(3,44,99,0.6)",
                     }}
                   >
-                    <Languages size={19} aria-hidden />{tr("Língua")}</button>
+                    <Languages size={19} aria-hidden />{tr("Idioma")}</button>
                   <button
                     type="button"
                     onClick={() => setMenuView("controle")}
@@ -2976,7 +3088,7 @@ function GameScreen({
                     </button>
                   ))}
                 </div>
-                <p className="mt-2.5 text-xs leading-relaxed font-semibold text-sky-200/90">{tr("Arraste o dedo na mesa para girar a mira em volta da bola branca. Na barra de Força, puxe de cima para baixo e solte para tacar — a mira Baixa gira o taco mais devagar, pra ajustar o ângulo nos detalhes.")}</p>
+                <p className="mt-2.5 text-xs leading-relaxed font-semibold text-sky-200/90">{tr("Arraste o dedo na mesa para girar a mira em volta da bola branca. Na barra de Força, puxe de cima para baixo e solte para tacar — a mira Baixa gira o taco mais devagar, para ajustar o ângulo nos detalhes.")}</p>
                 <div className="my-3.5 border-t border-white/25" aria-hidden />
                 {!isLive && (
                   <button
@@ -3036,7 +3148,7 @@ function GameScreen({
             <h2 className="gg-gold-text mt-2 text-3xl font-black italic">
               {winner === 0 ? tr("VITÓRIA!") : cfg.opponent === "local" ? tr("JOGADOR 2 VENCEU!") : tr("DERROTA")}
             </h2>
-            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{hud?.winReason || tr("Fim de partida.")}</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{hud?.winReason ? tr(hud.winReason) : tr("Fim de partida.")}</p>
             {rewards ? (
               <div className="mt-4 space-y-1 text-sm font-bold">
                 <p className="flex items-center justify-center gap-1.5 text-[var(--gold)]">
@@ -3044,7 +3156,7 @@ function GameScreen({
                 </p>
                 {rewards.gemsEarned > 0 && (
                   <p className="flex items-center justify-center gap-1.5 text-sky-300">
-                    <Gem size={16} /> +{fmt(rewards.gemsEarned)} {tr("gemas")} — {tr("bônus de nível!")}
+                    <Gem size={16} /> +{fmt(rewards.gemsEarned)} {tr("diamantes")} — {tr("bônus de nível!")}
                   </p>
                 )}
                 <p className="flex items-center justify-center gap-1.5 text-[var(--accent)]">
@@ -3056,21 +3168,21 @@ function GameScreen({
                     quem perdeu; 0 quando não houve aposta. */}
                 {isLive && liveWagerNet !== 0 && (
                   <p className="flex items-center justify-center gap-1.5 text-[var(--gold)]">
-                    <Coins size={16} /> Aposta: {liveWagerNet > 0 ? "+" : ""}
-                    {fmt(liveWagerNet)} fichas
+                    <Coins size={16} /> {tr("Aposta:")} {liveWagerNet > 0 ? "+" : ""}
+                    {fmt(liveWagerNet)} {tr("moedas")}
                   </p>
                 )}
                 {rewards.unlocked.map((id) => {
                   const def = ACHIEVEMENTS.find((a) => a.id === id);
                   return def ? (
                     <p key={id} className="flex items-center justify-center gap-1.5 text-green-400">
-                      <Award size={16} /> Conquista: {def.title}
+                      <Award size={16} /> {tr("Conquista: {title}", { title: tr(def.title) })}
                     </p>
                   ) : null;
                 })}
               </div>
             ) : (
-              <p className="mt-4 text-sm font-semibold text-[var(--dim)]">Salvando resultado…</p>
+              <p className="mt-4 text-sm font-semibold text-[var(--dim)]">{tr("Salvando resultado…")}</p>
             )}
             {/* Versão 2.48 (revanche): ao fim da partida com aposta e
                 com jogo sobrando na série (Jogo 1 ou 2 de 3), um dos
@@ -3083,7 +3195,7 @@ function GameScreen({
                   <>
                     <p className="text-sm font-black text-[var(--gold)]">{tr("Revanche — aposta dobra!")}</p>
                     <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
-                      O próximo jogo vale {fmt(liveView.wager.amount * 2)} fichas (Jogo {liveView.wager.game + 1} de 3).
+                      {tr("O próximo jogo vale {n} moedas (Jogo {g} de 3).", { n: fmt(liveView.wager.amount * 2), g: liveView.wager.game + 1 })}
                     </p>
                     <button
                       type="button"
@@ -3091,7 +3203,7 @@ function GameScreen({
                       onClick={() => void requestRematch()}
                       disabled={rematchBusy}
                     >
-                      {rematchBusy ? tr("Pedindo…") : tr("Pedir revanche — {n} fichas", { n: fmt(liveView.wager.amount * 2) })}
+                      {rematchBusy ? tr("Pedindo…") : tr("Pedir revanche — {n} moedas", { n: fmt(liveView.wager.amount * 2) })}
                     </button>
                   </>
                 )}
@@ -3099,19 +3211,17 @@ function GameScreen({
                   <>
                     <p className="text-sm font-black text-[var(--gold)]">{tr("Revanche pedida — aguardando o adversário…")}</p>
                     <p className="mt-0.5 text-xs font-semibold text-[var(--dim)] tabular-nums">
-                      Aposta do próximo jogo: {fmt(liveView.wager.amount * 2)} fichas • expira em{" "}
-                      {Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000))}s
+                      {tr("Aposta do próximo jogo: {n} moedas • expira em {s}s", { n: fmt(liveView.wager.amount * 2), s: Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000)) })}
                     </p>
                   </>
                 )}
                 {liveView.wager.offerBySeat !== null && liveView.wager.offerBySeat !== liveView.mySeat && (
                   <>
                     <p className="text-sm font-black text-[var(--gold)]">
-                      {tr("Adversário pediu revanche (aposta {n} fichas)", { n: fmt(liveView.wager.amount * 2) })}
+                      {tr("Adversário pediu revanche (aposta {n} moedas)", { n: fmt(liveView.wager.amount * 2) })}
                     </p>
                     <p className="mt-0.5 text-xs font-semibold text-[var(--dim)] tabular-nums">
-                      Responda em {Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000))}s — se
-                      expirar, a série termina.
+                      {tr("Responda em {s}s — se expirar, a série termina.", { s: Math.max(0, Math.ceil((liveView.wager.offerExpiresAt - nowMs) / 1000)) })}
                     </p>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <button
@@ -3120,7 +3230,7 @@ function GameScreen({
                         onClick={() => void respondRematch(true)}
                         disabled={rematchBusy}
                       >
-                        {rematchBusy ? "Aceitando…" : "Aceitar"}
+                        {rematchBusy ? tr("Aceitando…") : tr("Aceitar")}
                       </button>
                       <button
                         type="button"
@@ -3128,7 +3238,7 @@ function GameScreen({
                         onClick={() => void respondRematch(false)}
                         disabled={rematchBusy}
                       >
-                        Recusar
+                        {tr("Recusar")}
                       </button>
                     </div>
                   </>
@@ -3140,7 +3250,7 @@ function GameScreen({
             )}
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button type="button" className="gg-btn-ghost px-4 py-3" onClick={exitMatch}>
-                {launch.tournament ? tr("Ver torneio") : "Lobby"}
+                {launch.tournament ? tr("Ver torneio") : tr("Voltar ao lobby")}
               </button>
               {!launch.tournament && !isLive && (
                 <button
@@ -3186,7 +3296,7 @@ function buildMatchConfig(
     opponentName: opponent === "ai" ? tr(AI_NAMES[difficulty] ?? tr("IA")) : tr("Jogador 2"),
     feltColor: table.felt ?? "#1577d2",
     railColor: table.rail ?? "#3a2a1c",
-    feltPattern: table.feltPattern,
+    feltPattern: feltPatternOf(table),
     ballColors: ballSetColors(profile.equippedBalls),
     ballDisc: ballSetDisc(profile.equippedBalls),
     ballGlow: ballSetGlow(profile.equippedBalls),
@@ -3195,6 +3305,7 @@ function buildMatchConfig(
     cueShape: cue.cueShape,
     cueDesign: cue.cueDesign,
     fxColor: fx.fxColor ?? "",
+    fxKind: fxKindOf(fx),
     cueStats: cue.stats,
     cueAbility: cue.ability,
   };
@@ -3471,6 +3582,7 @@ function Lobby({
 
   const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, profile.xpNext)) * 100));
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
+  const frameArt = itemById(profile.equippedFrame).frameArt;
   const frameCrown = itemById(profile.equippedFrame).crown ?? false;
   const frameChristmas = itemById(profile.equippedFrame).christmas ?? false;
   const pendingMissions = state.missions.filter((m) => m.progress >= m.target && !m.claimed).length;
@@ -3530,7 +3642,7 @@ function Lobby({
   ) => (
     <button type="button" className="gg-panel relative flex flex-col items-center gap-1.5 px-2 py-3" onClick={onClick}>
       <span className="text-[var(--gold)]">{icon}</span>
-      <span className="text-xs font-bold">{label}</span>
+      <span className={`max-w-full text-center leading-tight font-bold break-words ${label.length > 10 ? "text-[10px]" : "text-xs"}`}>{label}</span>
       {badge !== undefined && badge > 0 && (
         <span className={`absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black text-white ${badgeTone === "green" ? "bg-green-500" : "bg-red-500"}`}>
           {badge}
@@ -3560,8 +3672,8 @@ function Lobby({
           <Logo inline />
         </div>
         <div className="flex items-center gap-3">
-          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
-          <p className="min-w-0 flex-1 truncate text-lg leading-tight font-black"><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} /></p>
+          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} frameArt={frameArt} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
+          <p className="min-w-0 flex-1 truncate leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 13 : profile.name.length > 11 ? 15 : 18 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} /></p>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
               round buttons with 16px icons inside a single fitted capsule
@@ -3606,7 +3718,7 @@ function Lobby({
           </span>
         </div>
         {/* wallet bar: both balances side by side, each one a wide tap
-            target into the Área de Recarga. Kept deliberately subtle —
+            target into the Recarga. Kept deliberately subtle —
             small icon disc, compact number (81,5K) — so the header stays
             light and leaves room for the game cards below. */}
         <div className="mt-2.5 grid grid-cols-2 gap-2">
@@ -3614,7 +3726,7 @@ function Lobby({
             type="button"
             className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
             onClick={() => go("recarga")}
-            aria-label={tr("Saldo: {n} moedas. Abrir a área de recarga.", { n: fmt(profile.coins) })}
+            aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmt(profile.coins) })}
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
               <Coins size={13} className="text-[#5c3d05]" />
@@ -3626,7 +3738,7 @@ function Lobby({
             type="button"
             className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
             onClick={() => go("recarga")}
-            aria-label={tr("Saldo: {n} diamantes. Abrir a área de recarga.", { n: fmt(profile.gems) })}
+            aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmt(profile.gems) })}
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
               <Gem size={13} className="text-[#082f49]" />
@@ -3638,7 +3750,7 @@ function Lobby({
         {profile.trialCueUntil > Date.now() && (
           <p className="mt-2 flex items-center gap-1.5 text-xs font-black text-[var(--gold)]">
             <Sparkles size={13} aria-hidden />
-            {tr("Teste do Taco Dourado Lendário ativo — {n} min restantes", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
+            {tr("Teste do Taco Dourado ativo — {n} min restantes", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
           </p>
         )}
       </header>
@@ -3838,7 +3950,7 @@ function Lobby({
               >
                 <Trophy size={20} className="text-[#5c3d05]" fill="#f5c542" aria-hidden />
               </span>
-              <span className="gg-gold-text block text-base leading-none font-black tracking-wide whitespace-nowrap">{tr("TORNEIO")}</span>
+              <span className="gg-gold-text block min-w-0 text-[13px] leading-none font-black tracking-normal whitespace-nowrap min-[380px]:text-base min-[380px]:tracking-wide">{tr("TORNEIO")}</span>
             </span>
             <span className="block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Semanal · prêmio de 5.000 moedas")}</span>
           </span>
@@ -3936,7 +4048,7 @@ function Lobby({
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-black">{itemName(cue)}</span>
+                <span className="min-w-0 text-sm leading-tight font-black break-words">{itemName(cue)}</span>
                 <span
                   className="shrink-0 rounded px-1 py-px text-[9px] font-black uppercase"
                   style={{ color: RARITY_COLORS[cue.rarity], border: `1px solid ${RARITY_COLORS[cue.rarity]}` }}
@@ -3947,7 +4059,7 @@ function Lobby({
                   Rank {rankOf(cue)}
                 </span>
               </span>
-              <span className="mt-0.5 block truncate text-[11px] font-bold text-[var(--dim)]">
+              <span className="mt-0.5 block text-[11px] leading-snug font-bold break-words text-[var(--dim)]">
                 {cue.stats
                   ? tr("Precisão {p} · Força {f} · Efeito {e} · Controle {c}", { p: cue.stats.precisao, f: cue.stats.forca, e: cue.stats.efeito, c: cue.stats.controle })
                   : itemBlurb(cue)}
@@ -3983,7 +4095,7 @@ function Lobby({
           className="mt-4 flex items-center justify-center gap-1.5 text-center text-[11px] font-bold text-[var(--dim)] opacity-70"
           aria-label={tr("Baixar o aplicativo GG Bilhar para Android. Jogando no app você ganha 30 diamantes.")}
         >
-          <Download size={12} aria-hidden />{tr("Baixar o app para Android · jogue no app e ganhe 30 diamantes")}</a>
+          <Download size={12} className="shrink-0" aria-hidden /><span className="leading-tight">{tr("Baixar o app para Android · jogue no app e ganhe 30 diamantes")}</span></a>
       )}
 
       {/* match setup sheet */}
@@ -4008,8 +4120,8 @@ function Lobby({
                     {d === "facil" ? tr("Para aquecer: a IA erra bastante.") : d === "medio" ? tr("Calcula ângulos e procura a caçapa.") : tr("Planeja sequências e joga posicional.")}
                   </span>
                 </span>
-                <span className="flex items-center gap-1 text-xs font-black text-[var(--gold)]">
-                  <Coins size={13} /> {d === "facil" ? 150 : d === "medio" ? 210 : 270}
+                <span className="flex shrink-0 items-center gap-1 text-xs font-black whitespace-nowrap text-[var(--gold)]">
+                  <Coins size={13} /> {tr("Prêmio: {n}", { n: d === "facil" ? 150 : d === "medio" ? 210 : 270 })}
                 </span>
               </button>
             ))}
@@ -4024,7 +4136,7 @@ function Lobby({
               <Users size={22} className="text-[var(--accent)]" aria-hidden />
               <span className="flex-1">
                 <span className="block font-black">{tr("2 jogadores (local)")}</span>
-                <span className="block text-xs font-semibold text-[var(--dim)]">{tr("Passa e joga no mesmo aparelho, sem moedas.")}</span>
+                <span className="block text-xs font-semibold text-[var(--dim)]">{tr("Revezem no mesmo aparelho, sem moedas.")}</span>
               </span>
             </button>
           </div>
@@ -4092,9 +4204,11 @@ function Lobby({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(245,197,66,0.16)] text-[var(--gold)]">
                   <CalendarCheck size={16} />
                 </span>
-                <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Recompensa diária")}</span>
-                <span className="shrink-0 rounded-full border border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] px-2.5 py-1 text-xs font-black whitespace-nowrap text-[var(--gold)]">
-                  +{fmt(state.dailyStreak.nextCoins)} {tr("moedas")}{state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}
+                <span className={`min-w-0 flex-1 text-[15px] font-bold ${state.canClaimDaily ? "" : "opacity-55"}`}>{tr("Recompensa diária")}</span>
+                <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-black whitespace-nowrap ${state.canClaimDaily ? "border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] text-[var(--gold)]" : "border-[var(--border)] bg-black/30 text-[var(--dim)] opacity-70"}`}>
+                  {state.canClaimDaily
+                    ? `+${fmt(state.dailyStreak.nextCoins)} ${tr("moedas")}${state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}`
+                    : tr("Coletada hoje · amanhã +{n}", { n: fmt(state.dailyStreak.nextCoins) })}
                 </span>
               </button>
               <div className="px-3.5 py-2.5">
@@ -4127,9 +4241,9 @@ function Lobby({
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(168,85,247,0.2)] text-[var(--accent)]">
                     <Target size={16} />
                   </span>
-                  <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Sensibilidade do taco")}</span>
+                  <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Sensibilidade da mira")}</span>
                 </div>
-                <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-black/40 p-1" role="group" aria-label={tr("Sensibilidade do taco")}>
+                <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-black/40 p-1" role="group" aria-label={tr("Sensibilidade da mira")}>
                   {(
                     [
                       { id: "baixa", label: tr("Baixa") },
@@ -4170,7 +4284,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.81</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.82</p>
         </Modal>
       )}
     </div>
@@ -4263,6 +4377,10 @@ function OnlineScreen({
     refetchInterval: phase === "matched" ? 5000 : false,
   });
   const matchedWager = liveHeartbeatQ.data?.session?.wager ?? null;
+  // Aposta online (pente fino A3): fórmula do servidor — nível² + 40×nível
+  // arredondada à centena, mínimo 100, pelo MENOR nível dos dois. Aqui é a
+  // estimativa pelo nível do jogador; o valor final aparece ao parear.
+  const wagerEstimate = Math.max(100, Math.round((profile.level * profile.level + 40 * profile.level) / 100) * 100);
 
   // leaving the screen while in the queue cancels the search for real —
   // the server frees the partner (if any) back to waiting
@@ -4434,9 +4552,9 @@ function OnlineScreen({
   const copyInvite = async () => {
     try {
       await navigator.clipboard.writeText(inviteText);
-      toast(tr("Convite copiado! Agora é só colar e mandar pro seu amigo."));
+      toast(tr("Convite copiado! Agora é só colar e mandar para o seu amigo."));
     } catch {
-      toast(tr("Não deu pra copiar sozinho — segure o texto do convite e copie manualmente."));
+      toast(tr("Não foi possível copiar sozinho — segure o texto do convite e copie manualmente."));
     }
   };
 
@@ -4457,7 +4575,10 @@ function OnlineScreen({
           {tr("A busca só aceita jogadores do")} <strong className="text-white">{tr("nível {min} ao {max}", { min: band.min, max: band.max })}</strong>{" "}
           {tr("— no máximo 10 níveis de diferença, sempre.")}
         </p>
-        <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed font-semibold text-[var(--dim)]">{tr("O pareamento é entre jogadores reais e a partida é ao vivo: cada um joga no seu celular, com as tacadas sincronizadas em tempo real.")}</p>
+        <p className="mx-auto mt-2 flex max-w-md items-center justify-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.55)] bg-black/40 px-3 py-1.5 text-xs font-black text-[var(--gold)]">
+          <Coins size={14} aria-hidden /> {tr("Aposta da partida: {n} moedas — o vencedor leva, a revanche dobra.", { n: fmt(wagerEstimate) })}
+        </p>
+        <p className="mx-auto mt-1.5 max-w-md text-[11px] leading-relaxed font-semibold text-[var(--dim)]">{tr("A aposta vale pelo menor nível dos dois jogadores. Partida ao vivo, cada um no seu celular.")}</p>
 
         {/* mode picker — locked while a search or a pair is in progress */}
         <div className="mx-auto mt-4 grid max-w-xs grid-cols-2 gap-2" role="group" aria-label={tr("Modo de jogo")}>
@@ -4488,9 +4609,9 @@ function OnlineScreen({
               onClick={() => join.mutate(mode)}
               disabled={join.isPending}
             >
-              <Globe size={19} aria-hidden /> {join.isPending ? "Entrando na fila…" : tr("Buscar partida")}
+              <Globe size={19} aria-hidden /> {join.isPending ? tr("Entrando na fila…") : tr("Buscar partida")}
             </button>
-            <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">{tr("A partida começa quando outro jogador do seu nível estiver buscando ao mesmo tempo.")}</p>
+            <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">{tr("A partida começa quando outro jogador do seu nível estiver buscando.")}</p>
           </>
         )}
 
@@ -4499,10 +4620,10 @@ function OnlineScreen({
             <Loader2 size={40} className="mx-auto animate-spin text-sky-300" aria-hidden />
             <p className="mt-2 font-black">{tr("Procurando oponente…")}</p>
             <p className="mt-1 text-xs font-bold text-[var(--dim)] tabular-nums">
-              Buscando há {elapsed}s · níveis {band.min}–{band.max} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
+              {tr("Buscando há {n}s · níveis {a}–{b}", { n: elapsed, a: band.min, b: band.max })} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
             </p>
             <button type="button" className="gg-btn-ghost mt-3 px-4 py-2 text-sm" onClick={cancelSearch}>
-              Cancelar busca
+              {tr("Cancelar busca")}
             </button>
           </div>
         )}
@@ -4535,7 +4656,7 @@ function OnlineScreen({
             </div>
             {matchedWager && (
               <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.55)] bg-black/40 px-3 py-1 text-xs font-black text-[var(--gold)]">
-                <Coins size={13} aria-hidden /> Aposta: {fmt(matchedWager.amount)} fichas • Jogo {matchedWager.game} de 3
+                <Coins size={13} aria-hidden /> {tr("Aposta: {n} moedas • Jogo {g} de 3", { n: fmt(matchedWager.amount), g: matchedWager.game })}
               </p>
             )}
           </div>
@@ -4547,11 +4668,13 @@ function OnlineScreen({
         <p className="flex items-center justify-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
           <UserPlus size={17} className="text-[var(--gold)]" aria-hidden />{challengeFor ? tr("Desafiar {name}", { name: challengeFor }) : tr("Jogar com amigo")}</p>
         <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed font-semibold text-[var(--dim)]">
-          {tr("Crie um código de convite e mande pro seu amigo: ele abre o jogo, entra em")}{" "}
-          <strong className="text-white">{tr("Jogar Online")}</strong> {tr("e digita o código pra jogar contra você.")}{" "}
+          {tr("Crie um código de convite e mande para o seu amigo: ele abre o jogo, entra em")}{" "}
+          <strong className="text-white">{tr("Jogar Online")}</strong> {tr("e digita o código para jogar contra você.")}{" "}
           <strong className="text-white">{tr("Convite de amigo não tem limite de nível.")}</strong>
         </p>
-        <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed font-semibold text-[var(--dim)]">{tr("A partida é ao vivo: cada um joga no seu celular, com as tacadas sincronizadas em tempo real.")}</p>
+        <p className="mx-auto mt-2 flex max-w-md items-center justify-center gap-1.5 text-xs font-black text-[var(--gold)]">
+          <Coins size={14} aria-hidden /> {tr("Vale aposta em moedas — o vencedor leva, a revanche dobra.")}
+        </p>
 
         {!invite && (
           <>
@@ -4665,7 +4788,7 @@ function OnlineScreen({
           <div className="mt-4">
             <p className="font-black text-amber-300">{tr("O convite expirou sem ninguém entrar.")}</p>
             <button type="button" className="gg-btn-gold mt-3 px-5 py-2.5 text-sm" onClick={() => setInvite(null)}>
-              Criar novo convite
+              {tr("Criar novo convite")}
             </button>
           </div>
         )}
@@ -4674,7 +4797,7 @@ function OnlineScreen({
           <div className="mt-4">
             <p className="font-black text-[var(--dim)]">{tr("Convite encerrado.")}</p>
             <button type="button" className="gg-btn-gold mt-3 px-5 py-2.5 text-sm" onClick={() => setInvite(null)}>
-              Criar novo convite
+              {tr("Criar novo convite")}
             </button>
           </div>
         )}
@@ -4701,7 +4824,7 @@ function OnlineScreen({
               {...FIELDS.acceptInvite.code}
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              placeholder="Ex.: K7QX2M"
+              placeholder={tr("Ex.: K7QX2M")}
               autoComplete="off"
               autoCapitalize="characters"
               className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-black/40 px-3 py-2.5 text-center text-lg font-black tracking-[0.2em] uppercase placeholder:text-sm placeholder:font-bold placeholder:tracking-normal placeholder:normal-case placeholder:text-[var(--dim)]"
@@ -4987,7 +5110,7 @@ function FriendsScreen({
         <span className="min-w-0 flex-1">
           <span className="block leading-tight font-black break-words"><PlayerName name={f.name} badgeRole={f.badgeRole} /></span>
           <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
-            {tr("Nível {level}", { level: f.level })} • {fmt(f.wins)} {tr("vitórias")}
+            {tr("Nível {level}", { level: f.level })} • {fmt(f.wins)} {f.wins === 1 ? tr("vitória") : tr("vitórias")}
           </span>
           <span className={`mt-0.5 flex items-center gap-1.5 text-xs font-black ${f.online ? "text-green-400" : "text-zinc-400"}`}>
             <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${f.online ? "bg-green-400" : "bg-zinc-500"}`} />
@@ -5014,7 +5137,7 @@ function FriendsScreen({
           type="button"
           className={`${f.online ? "gg-btn-primary" : "gg-btn-ghost"} flex items-center justify-center gap-1 px-2 py-2.5 text-[13px]`}
           onClick={() => onChallenge(f.name)}
-          aria-label={tr("Desafiar {name} pra jogar online", { name: f.name })}
+          aria-label={tr("Desafiar {name} para jogar online", { name: f.name })}
         >
           <Swords size={15} aria-hidden />{f.online ? tr("Desafiar") : tr("Convidar")}
         </button>
@@ -5042,7 +5165,7 @@ function FriendsScreen({
         <span className="min-w-0 flex-1">
           <span className="block leading-tight font-black break-words"><PlayerName name={p.name} badgeRole={p.badgeRole} /></span>
           <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
-            {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {tr("vitórias")}
+            {tr("Nível {level}", { level: p.level })} • {fmt(p.wins)} {p.wins === 1 ? tr("vitória") : tr("vitórias")}
           </span>
         </span>
       </button>
@@ -5145,7 +5268,7 @@ function FriendsScreen({
           </span>
           <p className="mt-3 font-black">{tr("Nenhum amigo ainda")}</p>
           <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed font-semibold text-[var(--dim)]">
-            {tr("Busque um jogador pelo nome aqui embaixo e toque em Adicionar. Depois você vê quem está online, abre o perfil dele e desafia pra jogar.")}
+            {tr("Busque um jogador pelo nome aqui embaixo e toque em Adicionar. Depois você vê quem está online, abre o perfil dele e desafia para jogar.")}
           </p>
         </div>
       )}
@@ -5207,7 +5330,7 @@ function ScreenHeader({ title, onBack, right }: { title: string; onBack: () => v
 
 // Full-width wallet row for the sub-screen headers: both balances side by
 // side on their own row under the title, each one a wide tap target into
-// the Área de Recarga. (The old design squeezed the title and both chips
+// the Recarga. (The old design squeezed the title and both chips
 // into the header row itself — wider than a phone screen, so the balances
 // were cut off at the right edge.)
 function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => void }) {
@@ -5218,7 +5341,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
         type="button"
         className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
         onClick={goRecharge}
-        aria-label={tr("Saldo: {n} moedas. Abrir a área de recarga.", { n: fmt(profile.coins) })}
+        aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmt(profile.coins) })}
       >
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
           <Coins size={13} className="text-[#5c3d05]" />
@@ -5230,7 +5353,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
         type="button"
         className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
         onClick={goRecharge}
-        aria-label={tr("Saldo: {n} diamantes. Abrir a área de recarga.", { n: fmt(profile.gems) })}
+        aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmt(profile.gems) })}
       >
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" }}>
           <Gem size={13} className="text-[#082f49]" />
@@ -5258,7 +5381,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         style={{ color: active ? "var(--gold)" : "var(--dim)" }}
       >
         {icon}
-        <span className="text-[10px] font-black whitespace-nowrap">{label}</span>
+        <span className={`font-black whitespace-nowrap ${label.length > 11 ? "text-[9px]" : "text-[10px]"}`}>{label}</span>
         {badge > 0 && (
           <span className="absolute top-0.5 right-1/2 flex h-4.5 min-w-4.5 translate-x-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-black text-white">
             {badge}
@@ -5277,7 +5400,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         {tab("lobby", tr("Início"), <Home size={22} />)}
         {tab("shop", tr("Loja"), <ShoppingCart size={22} />)}
         {tab("recarga", tr("Recarga"), <Wallet size={22} />)}
-        {tab("passe", tr("Passe Elite"), <Crown size={22} />)}
+        {tab("passe", tr("Passe de Elite"), <Crown size={22} />)}
         {tab("missions", tr("Missões"), <Target size={22} />, missionsBadge)}
       </div>
     </nav>
@@ -5299,7 +5422,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   // what you own (to equip it) took a full scroll of the tab.
   const [filter, setFilter] = useState<"todas" | "meus" | Rarity>("todas");
   const owned = new Set(state.ownedItems);
-  // temporary prize items (Rank Global podium): owned, but with an
+  // temporary prize items (Ranking Global podium): owned, but with an
   // expiry the card must show so the player is never surprised
   const tempById = new Map(state.tempItems.map((t) => [t.itemId, t.expiresAt]));
   const tempDaysLeft = (itemId: string) => {
@@ -5348,11 +5471,22 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   // (e equipando) no inventário.
   const christmasActive = state.christmas.active && state.christmas.theme === "natal";
   const visibleItem = (i: ShopItem) => !i.christmas || christmasActive || owned.has(i.id);
+  const FOTO_ORDER = ["foto-campeao-gg", "foto-vice-campeao-gg", "foto-3-lugar-gg", "foto-veterano-gg", "foto-mestre-gg", "foto-lenda-gg", "foto-moderador-gg", "foto-dono-gg"];
   const tabItems = getShopItems()
     .filter((i) => visibleItem(i) && i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
-    .sort((a, b) => RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] || a.price - b.price);
+    .sort((a, b) =>
+      tab === "fotos"
+        ? FOTO_ORDER.indexOf(a.id) - FOTO_ORDER.indexOf(b.id)
+        : RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] || a.price - b.price,
+    );
   const items = tabItems.filter((i) =>
-    filter === "todas" ? true : filter === "meus" ? owned.has(i.id) : i.rarity === filter,
+    filter === "todas"
+      ? true
+      : filter === "meus"
+        ? tab === "fotos"
+          ? (state.unlockedPhotos ?? []).includes(i.id)
+          : owned.has(i.id)
+        : i.rarity === filter,
   );
   const tabs: Array<{ id: ShopItem["category"]; label: string }> = [
     { id: "tacos", label: tr("Tacos") },
@@ -5364,8 +5498,10 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     { id: "efeitos", label: tr("Efeitos") },
     { id: "molduras", label: tr("Molduras") },
   ];
-  const coinsCount = getShopItems().filter((i) => visibleItem(i) && i.currency !== "gems").length;
-  const gemsCount = getShopItems().filter((i) => visibleItem(i) && i.currency === "gems").length;
+  // Fotos não têm preço: fora dos contadores de moeda. Assim a soma das
+  // abas (sem Fotos) bate com o total da parte Moedas/Diamantes.
+  const coinsCount = getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency !== "gems").length;
+  const gemsCount = getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency === "gems").length;
 
   const preview = (item: ShopItem) => {
     // ONLY the cues in the Tacos tab spin: they use the live rotating 3D
@@ -5428,18 +5564,20 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         </div>
       );
     if (img) {
+      const isSkin = item.category === "peles";
       return (
-        // object-contain on a letterbox backdrop: the whole cue art is
-        // visible in the card — object-cover cropped the ends off, which
-        // is exactly what the player reported ("não aparece o taco todo")
+        // object-contain: a arte inteira aparece (object-cover cortava as
+        // pontas). Skins têm a mesma altura das skins sem arte (170px) e a
+        // borda da arte estática esmaece no fundo do card — sem emenda preta.
         <div
-          className="flex h-[140px] w-full items-center justify-center"
+          className={`flex w-full items-center justify-center ${isSkin ? "h-[170px]" : "h-[140px]"}`}
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         >
           <img
             src={img}
             alt={tr("Arte de {name}", { name: itemName(item) })}
             className="h-full w-full object-contain"
+            style={isSkin ? { maskImage: "radial-gradient(ellipse 72% 92% at 50% 50%, black 62%, transparent 98%)", WebkitMaskImage: "radial-gradient(ellipse 72% 92% at 50% 50%, black 62%, transparent 98%)" } : undefined}
             loading="lazy"
           />
         </div>
@@ -5456,22 +5594,18 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       );
     }
     if (item.category === "efeitos") {
+      // preview do efeito = a bola branca com o rastro atrás dela, na
+      // forma do efeito (chama, floco, neve, raio, estrela, diamante);
+      // "Sem Efeito" mostra o caminho vazio com selo de desligado
       return (
-        <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          {item.fxColor ? (
-            <span className="relative flex h-16 w-16 items-center justify-center">
-              <span className="absolute inset-0 animate-ping rounded-full" style={{ background: item.fxColor, opacity: 0.35 }} />
-              <span className="h-12 w-12 rounded-full" style={{ background: `radial-gradient(circle at 34% 30%, #fff, ${item.fxColor})`, boxShadow: `0 0 24px ${item.fxColor}` }} />
-            </span>
-          ) : (
-            <span className="h-12 w-12 rounded-full" style={{ background: "radial-gradient(circle at 34% 30%, #fff, #cfcfd6)" }} />
-          )}
+        <div className="flex h-[140px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <FxTrailPreview item={item} height={140} />
         </div>
       );
     }
     return (
       <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
+        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
   };
@@ -5514,7 +5648,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       </div>
       {/* tabs wrap into full rows instead of one scrollable strip:
           every category is visible at once, nothing cut at the right edge */}
-      <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={tr("Categorias da loja")}>
+      <div className="mt-3 grid grid-cols-4 gap-2" role="tablist" aria-label={tr("Categorias da loja")}>
         {tabs.map((t) => {
           // contador da aba = o que a aba realmente lista na parte atual
           // (moedas/diamantes): antes o botão "Diamantes (18)" contava
@@ -5522,14 +5656,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           // a aba Tacos só lista os tacos dessa parte — agora o número
           // da aba bate com a lista. A aba Fotos ignora a parte
           // (fotos travadas não têm preço — Versão 2.59).
-          const count = getShopItems().filter((i) => i.category === t.id && (t.id === "fotos" ? true : inCurrency(i))).length;
+          const count = getShopItems().filter((i) => visibleItem(i) && i.category === t.id && (t.id === "fotos" ? true : inCurrency(i))).length;
           return (
             <button
               key={t.id}
               type="button"
               role="tab"
               aria-selected={tab === t.id}
-              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " grow basis-[calc(25%-6px)] px-2 py-2 text-[13px] whitespace-nowrap"}
+              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " min-w-0 px-1 py-2 text-[11px] whitespace-nowrap min-[380px]:text-[13px]"}
               onClick={() => {
                 setTab(t.id);
                 setSelected(null);
@@ -5577,14 +5711,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             }}
           >
             {f.label}
-            {f.id === "meus" ? ` (${tabItems.filter((i) => owned.has(i.id)).length})` : ""}
+            {f.id === "meus" ? ` (${tab === "fotos" ? tabItems.filter((i) => (state.unlockedPhotos ?? []).includes(i.id)).length : tabItems.filter((i) => owned.has(i.id)).length})` : ""}
           </button>
         ))}
       </div>
 
       {currency === "gems" && tab !== "fotos" && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-sky-300/40 bg-sky-500/10 px-3 py-2.5">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed font-semibold text-sky-100">{tr("Itens premium pagos com diamantes. Sem diamantes? Troque moedas por diamantes ou compre pacotes de moedas na Recarga.")}</p>
+          <p className="min-w-0 flex-1 text-xs leading-relaxed font-semibold text-sky-100">{tr("Itens premium pagos com diamantes. Sem diamantes? Troque moedas por diamantes ou compre pacotes de diamantes na Recarga.")}</p>
           <button type="button" className="gg-btn-primary shrink-0 px-3 py-2 text-xs" onClick={goRecharge}>{tr("Ir para a Recarga")}</button>
         </div>
       )}
@@ -5602,7 +5736,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
       {profile.trialCueUntil > Date.now() && (
         <p className="mt-3 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2 text-xs leading-relaxed font-semibold text-[var(--gold)]">
           {tr("Teste do Taco Dourado ativo por mais {n} min:", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
-          {tr("ele aparece na partida apenas enquanto o Taco Clássico estiver equipado. Equipar qualquer outro taco ou pele usa a sua escolha na partida, na hora.")}
+          {tr("ele aparece na partida apenas enquanto o Taco Clássico estiver equipado. Equipar qualquer outro taco ou skin usa a sua escolha na partida, na hora.")}
         </p>
       )}
 
@@ -5634,10 +5768,24 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </p>
         </div>
       )}
+      {selected && selected.category === "molduras" && (
+        <div className="gg-panel gg-pop mt-3 flex flex-col items-center p-4" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <AvatarBadge avatarKey={profile.avatar} size={110} frame={selected.frameCss ?? "transparent"} frameArt={selected.frameArt} crown={selected.crown ?? false} christmas={selected.christmas ?? false} photoUrl={profile.photoUrl} />
+          <p className="mt-2 text-center text-sm font-black">{itemName(selected)}</p>
+        </div>
+      )}
+      {selected && selected.category === "efeitos" && (
+        <div className="gg-panel gg-pop mt-3 overflow-hidden">
+          <div style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+            <FxTrailPreview item={selected} height={170} />
+          </div>
+          <p className="p-3 text-center text-sm font-black">{itemName(selected)}</p>
+        </div>
+      )}
       {selected && selected.category === "bolas" && (
         <div className="gg-panel mt-3 p-3">
           <p className="mb-1 text-center text-xs font-black tracking-wide text-[var(--dim)] uppercase">
-            Pré-visualização — {itemName(selected)}
+            {tr("Pré-visualização")} — {itemName(selected)}
           </p>
           <BallSetDots item={selected} size={30} />
         </div>
@@ -5709,7 +5857,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           {(owned.has(selected.id) || isEquippedFor(selected) || selected.locked) && !isEquippedFor(selected) && (
             selected.locked && !(state.unlockedPhotos ?? []).includes(selected.id) ? (
               <p className="mt-3 text-sm font-black text-[var(--gold)]">
-                Foto travada — {photoRequirementText(selected, state.onlineWins ?? 0) ?? tr("requisito não cumprido")}.
+                {tr("Foto travada — {req}.", { req: photoRequirementText(selected, state.onlineWins ?? 0) ?? tr("requisito não cumprido") })}
               </p>
             ) : (
               <button
@@ -5793,7 +5941,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </p>
         </div>
       )}
-      <div className="mt-4 grid grid-cols-1 items-stretch gap-3 min-[420px]:grid-cols-2">
+      <div className={`mt-4 grid items-stretch gap-3 ${tab === "fotos" ? "grid-cols-2" : "grid-cols-1 min-[420px]:grid-cols-2"}`}>
         {items.map((item) => {
           const has = owned.has(item.id);
           const isEquipped = isEquippedFor(item);
@@ -5821,7 +5969,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 )}
                 {item.id === "cue-gold" && profile.trialCueUntil > Date.now() && (
                   <span className="absolute right-2 bottom-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-black text-[var(--gold)]">
-                    Teste ativo: {Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000))} min
+                    {tr("Teste ativo: {n} min", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
                   </span>
                 )}
               </button>
@@ -5838,8 +5986,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{itemBlurb(item)}</p>
                 {tempById.has(item.id) && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-black text-[var(--gold)]">
-                    <Trophy size={11} aria-hidden /> Prêmio temporário do Rank Global — expira em {tempDaysLeft(item.id)}{" "}
-                    {tempDaysLeft(item.id) === 1 ? tr("dia") : tr("dias")}
+                    <Trophy size={11} aria-hidden /> {tr("Prêmio temporário do Ranking Global — expira em {n} {unit}", { n: tempDaysLeft(item.id), unit: tempDaysLeft(item.id) === 1 ? tr("dia") : tr("dias") })}
                   </p>
                 )}
                 {item.stats && (
@@ -5906,7 +6053,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                       disabled={buy.isPending || profile.gems < item.price}
                     >
                       <Gem size={15} className="text-sky-300" /> {fmt(item.price)}
-                      {profile.gems < item.price ? " — gemas insuficientes" : ""}
+                      {profile.gems < item.price ? tr(" — diamantes insuficientes") : ""}
                     </button>
                   ) : (
                     <button
@@ -5926,14 +6073,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         })}
       </div>
       <p className="mt-4 text-center text-xs font-semibold text-[var(--dim)]">
-        {tr("Cada taco e pele tem status e habilidade ativa próprios: forte numa coisa, fraco em outra — nenhum é imbatível.")}
+        {tr("Cada taco e skin tem atributos e habilidade ativa próprios: forte numa coisa, fraco em outra — nenhum é imbatível.")}{" "}
         {tr("Mesas, avatares, efeitos e molduras são cosméticos.")}
       </p>
     </div>
   );
 }
 
-// ------------------------------------------- Anúncio Premiado (prévia web) --
+// ------------------------------------------- Anúncio premiado (prévia web) --
 // Versão 2.38: the rewarded-ad overlay shared by the Roleta Premiada
 // and the Assistir e Ganhar. In the APK the real rewarded video opens
 // through the native SDK (AdMob first, Unity Ads as the second
@@ -6011,7 +6158,7 @@ function RewardedAdOverlay({
           </span>
           <div className="flex flex-col items-center px-5 pt-12 pb-9 text-center">
             <Logo inline />
-            <p className="mt-4 max-w-xs text-base leading-snug font-black">{tr("Torneios toda semana, peles de taco rank S e a mesa preta premium.")}</p>
+            <p className="mt-4 max-w-xs text-base leading-snug font-black">{tr("Torneios toda semana, skins de taco rank S e a mesa preta premium.")}</p>
             <p className="mt-1.5 text-sm font-black text-[var(--gold)]">{tr("Jogue agora no GG Bilhar.")}</p>
             <p className="mt-3 max-w-xs text-xs leading-relaxed font-semibold text-[var(--dim)]">{rewardText}</p>
             {/* M-06 (v2.47): o link do anunciante só renderiza se for um
@@ -6174,13 +6321,13 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       }),
     onSuccess: (r) => {
       setAdOpen(false);
-      toast(tr("Anúncio Premiado assistido! Visualizações: {n} de 30", { n: r.adViews }));
+      toast(tr("Anúncio premiado assistido! Visualizações: {n} de 30", { n: r.adViews }));
       invalidate();
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao registrar a visualização.")),
   });
 
-  // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
+  // Assistir: no APK tenta primeiro o anúncio premiado REAL do
   // AdMob com o bloco do Assistir e Ganhar (unit id vindo do
   // servidor, diferente do bloco da roleta); se o AdMob não
   // carregar, tenta o Unity Ads (segunda rede, Game ID + placement
@@ -6217,7 +6364,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       // inventário): No ad config.") para distinguir falta de
       // inventário (lado das contas) de erro de plugin.
       toast(
-        `O anúncio premiado não carregou agora. AdMob: ${rAdMob.error ?? tr("sem inventário")}. Unity: ${rUnity.error ?? tr("sem inventário")}. Tente de novo em instantes.`,
+        tr("O anúncio premiado não carregou agora. AdMob: {a}. Unity: {u}. Tente de novo em instantes.", { a: rAdMob.error ?? tr("sem inventário"), u: rUnity.error ?? tr("sem inventário") }),
       );
       return;
     }
@@ -6241,7 +6388,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
     mutationFn: async (tier: number) => api.claimAdReward({ profileId: profile.id, tier }),
     onSuccess: (_r, tier) => {
       const def = AD_TIERS.find((t) => t.views === tier);
-      toast(tr("Recompensa resgatada: {label}", { label: def?.label ?? "" }));
+      toast(tr("Recompensa resgatada: {label}", { label: def ? tr(def.label) : "" }));
       invalidate();
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
@@ -6284,7 +6431,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
         <span className="text-xs leading-tight font-black">{tr(tier.label)}</span>
         {isClaimed ? (
           <span className="flex items-center gap-1 text-xs font-black text-green-400">
-            <Check size={14} /> Resgatado
+            <Check size={14} /> {tr("Resgatado")}
           </span>
         ) : reached ? (
           <button
@@ -6296,7 +6443,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
           >{tr("Resgatar")}</button>
         ) : (
           <span className="flex items-center gap-1 text-xs font-bold text-[var(--dim)]">
-            <Lock size={13} /> Faltam {tier.views - views}
+            <Lock size={13} /> {tr("Faltam {n}", { n: tier.views - views })}
           </span>
         )}
       </div>
@@ -6316,19 +6463,19 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
           <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#f5c542]" style={{ width: `${pct}%` }} />
         </div>
         <p className="mt-1.5 text-xs font-bold text-[var(--dim)]">
-          {finalClaimed ? tr("Trilha completa — parabéns!") : `Faltam ${Math.max(0, 30 - views)} visualizações para a recompensa final`}
+          {finalClaimed ? tr("Trilha completa — parabéns!") : tr("Faltam {n} visualizações para a recompensa final", { n: Math.max(0, 30 - views) })}
         </p>
         <button
           type="button"
           className="gg-btn-gold mt-3 inline-flex items-center gap-2 px-5 py-3 text-base disabled:opacity-50"
           onClick={() => void startAd()}
           disabled={nativeAdBusy || watch.isPending}
-          aria-label={tr("Assistir ao anúncio Premiado {name} e contar 1 visualização", { name: admobName })}
+          aria-label={tr("Assistir ao anúncio premiado {name} e contar 1 visualização", { name: admobName })}
         >
           <Play size={19} fill="currentColor" aria-hidden /> {nativeAdBusy ? tr("Carregando anúncio…") : tr("Assistir anúncio")}
         </button>
         <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">
-          {tr("Anúncio Premiado: assista até o fim — cada um conta 1 visualização na trilha, que paga em moedas e diamantes virtuais e termina na Pele do Dragão do Fogo.")}
+          {tr("Anúncio premiado: assista até o fim — cada um conta 1 visualização na trilha, que paga em moedas e diamantes virtuais e termina na Pele do Dragão do Fogo.")}
           {adLink ? tr(" A página do anunciante também pode abrir em uma nova guia.") : ""}
         </p>
         <p className="mx-auto mt-3 max-w-sm text-[11px] leading-relaxed font-semibold text-[var(--dim)]">{tr("Aqui na prévia web o anúncio é simulado; no aplicativo, o anúncio de vídeo de verdade abre na hora de assistir — e a visualização só conta quando ele termina.")}</p>
@@ -6355,7 +6502,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
         <div className="flex flex-wrap items-center gap-3 p-3">
           <div className="min-w-0 flex-1">
             <p className="font-black">{itemName(itemById("skin-dragao-fogo"))}</p>
-            <p className="text-xs font-semibold text-[var(--dim)]">{tr("Para sempre — a pele rank S do GG Bilhar.")}</p>
+            <p className="text-xs font-semibold text-[var(--dim)]">{tr("Para sempre — a skin rank S do GG Bilhar.")}</p>
           </div>
           {finalClaimed ? (
             <span className="flex items-center gap-1.5 text-sm font-black text-green-400">
@@ -6919,13 +7066,13 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       }),
     onSuccess: (r) => {
       setAdOpen(false);
-      toast(tr("Anúncio Premiado assistido: +{n} rodadas! ({a}/{b} anúncios nesta janela)", { n: spinsPerAd, a: r.adsUsed, b: r.adsLimit }));
+      toast(tr("Anúncio premiado assistido: +{n} rodadas! ({a}/{b} anúncios nesta janela)", { n: spinsPerAd, a: r.adsUsed, b: r.adsLimit }));
       invalidate();
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao registrar o anúncio.")),
   });
 
-  // Assistir: no APK tenta primeiro o anúncio Premiado REAL do
+  // Assistir: no APK tenta primeiro o anúncio premiado REAL do
   // AdMob (bloco "Roleta Premiada", unit id vindo do servidor); se
   // o AdMob não carregar, tenta o Unity Ads (segunda rede, Game ID
   // + placement vindos do servidor). Versão 2.49: sem anúncio real
@@ -6962,7 +7109,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       // inventário): No ad config.") para distinguir falta de
       // inventário (lado das contas) de erro de plugin.
       toast(
-        `O anúncio premiado não carregou agora. AdMob: ${rAdMob.error ?? tr("sem inventário")}. Unity: ${rUnity.error ?? tr("sem inventário")}. Tente de novo em instantes.`,
+        tr("O anúncio premiado não carregou agora. AdMob: {a}. Unity: {u}. Tente de novo em instantes.", { a: rAdMob.error ?? tr("sem inventário"), u: rUnity.error ?? tr("sem inventário") }),
       );
       return;
     }
@@ -7080,11 +7227,11 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
                       dominantBaseline="middle"
                       transform={`rotate(${mid + flip} ${up.x} ${up.y})`}
                       fill="#ffffff"
-                      fontSize="8.5"
+                      fontSize={p.kind === "coins" ? 8.5 : 6.2}
                       fontWeight="800"
                       style={{ paintOrder: "stroke", stroke: "rgba(0,0,0,0.5)", strokeWidth: 2.5 }}
                     >
-                      {p.kind === "coins" ? tr("MOEDAS") : "DIMA"}
+                      {p.kind === "coins" ? tr("MOEDAS") : tr("DIAMANTES")}
                     </text>
                   </g>
                 );
@@ -7098,7 +7245,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
             className="gg-btn-gold absolute top-1/2 left-1/2 flex h-[52px] w-[52px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[13px] disabled:opacity-50"
             onClick={() => spin.mutate()}
             disabled={spinning || spin.isPending || spins <= 0}
-            aria-label={spins > 0 ? `Girar a roleta (${spins} rodadas disponíveis)` : tr("Girar a roleta (sem rodadas disponíveis)")}
+            aria-label={spins > 0 ? tr("Girar a roleta ({n} rodadas disponíveis)", { n: spins }) : tr("Girar a roleta (sem rodadas disponíveis)")}
           >
             {spinning ? "…" : tr("GIRAR")}
           </button>
@@ -7113,7 +7260,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
           </div>
         )}
         {spins <= 0 && !spinning && (
-          <p className="mt-3 text-center text-xs font-bold text-[var(--dim)]">{tr("Sem rodadas agora — colete a grátis do dia, jogue por 1h ou assista a um anúncio aqui embaixo.")}</p>
+          <p className="mt-3 text-center text-xs font-bold text-[var(--dim)]">{tr("Sem rodadas agora — colete a rodada grátis do dia, jogue por 1h ou assista a um anúncio aqui embaixo.")}</p>
         )}
       </div>
 
@@ -7129,15 +7276,15 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
             <div className="min-w-0 flex-1">
               <p className="text-sm font-black">{tr("Grátis do dia — +1 rodada")}</p>
               <p className="text-xs font-semibold text-[var(--dim)]">
-                {data?.canClaimDaily ? tr("A de hoje está esperando por você.") : tr("Coletada hoje. A próxima chega amanhã.")}
+                {data?.canClaimDaily ? tr("A rodada grátis de hoje está esperando por você.") : tr("Coletada hoje. A próxima chega amanhã.")}
               </p>
             </div>
             <button
               type="button"
-              className="gg-btn-gold shrink-0 px-3 py-2 text-xs"
+              className="gg-btn-gold shrink-0 px-3 py-2 text-xs disabled:opacity-40 disabled:saturate-50"
               onClick={() => claimDaily.mutate()}
               disabled={!data?.canClaimDaily || claimDaily.isPending}
-            >{tr("Coletar")}</button>
+            >{data?.canClaimDaily ? tr("Coletar") : tr("Coletada")}</button>
           </div>
 
           <div className="flex items-center gap-3">
@@ -7160,9 +7307,9 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
               <Clapperboard size={19} aria-hidden />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-black">{tr("Anúncio Premiado — +{n} rodadas por anúncio", { n: spinsPerAd })}</p>
+              <p className="text-sm font-black">{tr("Anúncio premiado — +{n} rodadas por anúncio", { n: spinsPerAd })}</p>
               <p className="text-xs font-semibold text-[var(--dim)]">
-                {tr("Bloco “{name}” • assista até o fim para ganhar {n} Rodadas", { name: admobName, n: spinsPerAd })}
+                {tr("Bloco “{name}” • assista até o fim para ganhar {n} rodadas", { name: admobName, n: spinsPerAd })}
               </p>
               <p className="text-xs font-semibold text-[var(--dim)]">
                 {tr("{a} de {b} anúncios nesta janela de 12h", { a: data?.adsUsed ?? 0, b: data?.adsLimit ?? 15 })}
@@ -7174,9 +7321,9 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
               className="gg-btn-primary shrink-0 px-3 py-2 text-xs disabled:opacity-50"
               onClick={() => void startAd()}
               disabled={adsLeft <= 0 || nativeAdBusy || watchAd.isPending}
-              aria-label={tr("Assistir ao anúncio Premiado {name} e ganhar {n} rodadas", { name: admobName, n: spinsPerAd })}
+              aria-label={tr("Assistir ao anúncio premiado {name} e ganhar {n} rodadas", { name: admobName, n: spinsPerAd })}
             >
-              {nativeAdBusy ? "Carregando…" : tr("Assistir")}
+              {nativeAdBusy ? tr("Carregando…") : tr("Assistir")}
             </button>
           </div>
         </div>
@@ -7213,7 +7360,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       {adOpen && (
         <RewardedAdOverlay
           blockName={admobName}
-          rewardText={tr("Prêmio deste bloco: {n} Rodadas, só ao assistir até o fim.", { n: spinsPerAd })}
+          rewardText={tr("Prêmio deste bloco: {n} rodadas, só ao assistir até o fim.", { n: spinsPerAd })}
           secs={adSecs}
           totalSecs={5}
           countingText={tr("Suas {n} rodadas chegam em {s}s…", { n: spinsPerAd, s: adSecs })}
@@ -7230,7 +7377,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
 }
 
 // ------------------------------------------------------------ Recarga ------
-// Área de Recarga: the wallet hub. BRL-priced packs (owner-priced in the
+// Recarga: the wallet hub. BRL-priced packs (owner-priced in the
 // Painel Admin) create real-money orders that credit only on payment
 // confirmation; exchange packs convert between the two virtual
 // currencies at fixed rates; free sources (daily, ads, missions, pass)
@@ -7321,7 +7468,7 @@ function RechargeScreen({
     <div key={pack.id} className="gg-panel relative flex h-full flex-col items-center gap-1 p-3 text-center">
       {pack.tag && (
         <span className="gg-btn-gold absolute -top-2 left-1/2 z-10 -translate-x-1/2 px-2 py-0.5 text-[10px] whitespace-nowrap uppercase">
-          {tr(pack.tag)}
+          {pack.tag === "MELHOR VALOR" ? tr(pack.kind === "gemas" ? "MELHOR VALOR · DIAMANTES" : "MELHOR VALOR · MOEDAS") : tr(pack.tag)}
         </span>
       )}
       {pack.kind === "gemas" ? (
@@ -7371,7 +7518,7 @@ function RechargeScreen({
       <div key={pack.id} className="gg-panel relative flex h-full flex-col items-center gap-1 p-3 text-center">
         {pack.tag && (
           <span className="gg-btn-gold absolute -top-2 left-1/2 z-10 -translate-x-1/2 px-2 py-0.5 text-[10px] whitespace-nowrap uppercase">
-            {tr(pack.tag)}
+            {pack.tag === "MELHOR VALOR" ? tr(pack.getCurrency === "gems" ? "MELHOR VALOR · DIAMANTES" : "MELHOR VALOR · MOEDAS") : tr(pack.tag)}
           </span>
         )}
         {pack.getCurrency === "coins" ? (
@@ -7599,7 +7746,7 @@ function RechargeScreen({
         {freeRow(
           <Clapperboard size={22} aria-hidden />,
           tr("Assistir e Ganhar"),
-          tr("Anúncios simulados que pagam moedas, diamantes e a Pele do Dragão do Fogo."),
+          tr("Anúncios premiados que pagam moedas, diamantes e a Pele do Dragão do Fogo."),
           <button type="button" className="gg-btn-primary shrink-0 px-3 py-2 text-sm" onClick={() => go("ads")}>{tr("Assistir")}</button>,
         )}
         {freeRow(
@@ -7718,6 +7865,12 @@ function PassScreen({
           </span>
         ) : item.category === "avatares" && item.avatarKey ? (
           <AvatarBadge key="item" avatarKey={item.avatarKey} size={44} />
+        ) : item.category === "molduras" ? (
+          <AvatarBadge key="item" avatarKey={profile.avatar} size={44} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
+        ) : item.category === "efeitos" ? (
+          <span key="item" className="block h-12 w-[74px] shrink-0 overflow-hidden rounded-xl border border-[var(--border)]" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+            <FxTrailPreview item={item} height={48} />
+          </span>
         ) : (
           <span key="item" className="block h-12 w-[74px] shrink-0 overflow-hidden rounded-xl border border-[var(--border)]">
             <ItemPreviewLazy item={item} height={48} spin={false} />
@@ -7727,14 +7880,14 @@ function PassScreen({
     }
     if (r.coins) {
       parts.push(
-        <span key="coins" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={`${fmt(r.coins)} moedas`}>
+        <span key="coins" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={tr("{n} moedas", { n: fmt(r.coins) })}>
           <Coins size={19} className="text-[var(--gold)]" aria-hidden />
         </span>,
       );
     }
     if (r.gems) {
       parts.push(
-        <span key="gems" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={`${fmt(r.gems)} diamantes`}>
+        <span key="gems" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/40" title={tr("{n} diamantes", { n: fmt(r.gems) })}>
           <Gem size={19} className="text-sky-300" aria-hidden />
         </span>,
       );
@@ -7782,11 +7935,11 @@ function PassScreen({
         <span className="text-[11px] leading-tight font-black">{rewardLabel(reward)}</span>
         {isClaimed ? (
           <span className="flex items-center gap-1 text-[11px] font-black text-green-400">
-            <Check size={12} /> Resgatado
+            <Check size={12} /> {tr("Resgatado")}
           </span>
         ) : lockedByPass ? (
           <span className="flex items-center gap-1 text-[11px] font-bold text-[var(--dim)]">
-            <Lock size={11} />{tr("Passe Elite")}</span>
+            <Lock size={11} />{tr("Passe de Elite")}</span>
         ) : unlocked ? (
           <button
             type="button"
@@ -7810,11 +7963,18 @@ function PassScreen({
       <WalletRow state={state} goRecharge={goRecharge} />
 
       {pass?.banner === "dragon" && (
-        <img
-          src={PASSE_DRAGON_BANNER}
-          alt={`${passName} — ${seasonLabel}`}
-          className="mt-4 w-full rounded-2xl border border-[rgba(245,197,66,0.45)] object-cover shadow-[0_10px_32px_rgba(0,0,0,0.5)]"
-        />
+        <div className="relative mt-4">
+          <img
+            src={PASSE_DRAGON_BANNER}
+            alt={`${passName} — ${tr(seasonLabel)}`}
+            className="w-full rounded-2xl border border-[rgba(245,197,66,0.45)] object-cover shadow-[0_10px_32px_rgba(0,0,0,0.5)]"
+          />
+          {getLang() === "en" && (
+            <span className="absolute bottom-2 left-2 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-black tracking-wide text-[var(--gold)] uppercase">
+              {passName} — {tr(seasonLabel)}
+            </span>
+          )}
+        </div>
       )}
 
       <div className="gg-panel gg-glow mt-4 p-4" style={{ borderColor: "rgba(245,197,66,0.55)" }}>
@@ -7858,7 +8018,7 @@ function PassScreen({
           <div className="mt-3 rounded-xl border border-amber-300/50 bg-amber-400/10 px-3 py-2.5 text-left">
             <p className="text-sm font-bold text-amber-200">
               {tr("Pedido #{id} — Passe de Elite por {price}: aguardando pagamento.", { id: eliteOrder.id, price: fmtBrl(eliteOrder.amountCents) })}
-              O passe ativa assim que o pagamento for confirmado.
+              {tr("O passe ativa assim que o pagamento for confirmado.")}
             </p>
             {/* M-06 (v2.47): o link de pagamento só renderiza se a origem
                 for confiável (InfinitePay / jogo). */}
@@ -7927,7 +8087,7 @@ function PassScreen({
 // Cartões bem redondos (gg-card-round), avatar com coroa e louros
 // dourados, bola 8 decorativa, barra de moedas/gemas com "+", taco
 // usado, medalhas | troféus, estatísticas — na mesma ordem da foto.
-// Os componentes abaixo são compartilhados entre o "Meu Perfil" e o
+// Os componentes abaixo são compartilhados entre o "Meu perfil" e o
 // card de outro jogador (PlayerCardModal), para os dois terem o mesmo
 /** Avatar do perfil (Versão 2.57): o dono achou a coroa e os louros
  * dourados feios em volta da foto — removidos por completo, junto com o
@@ -7939,11 +8099,14 @@ function ProfileAvatar({
   avatarKey,
   photoUrl,
   frame,
+  frameArt,
   size = 76,
 }: {
   avatarKey: string;
   photoUrl?: string;
   frame?: string;
+  /** Arte desenhada da moldura equipada, em volta da foto/avatar. */
+  frameArt?: FrameArtKind;
   size?: number;
 }) {
   const hasFrame = frame !== undefined && frame !== "transparent";
@@ -7978,6 +8141,11 @@ function ProfileAvatar({
           <AvatarBadge avatarKey={avatarKey} photoUrl={photoUrl} frame="transparent" size={size} />
         )}
       </span>
+      {frameArt && frameArt !== "none" && (
+        <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
+          <FrameArt kind={frameArt} size={size + 14} />
+        </span>
+      )}
     </span>
   );
 }
@@ -8039,7 +8207,7 @@ function LikeButton({
       className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-black/35 px-3 py-1.5 text-sm font-black"
       disabled={isOwn || busy}
       onClick={onToggle}
-      aria-label={isOwn ? tr("{n} curtidas recebidas", { n: fmt(count) }) : liked ? "Remover curtida" : tr("Curtir este perfil")}
+      aria-label={isOwn ? tr("{n} curtidas recebidas", { n: fmt(count) }) : liked ? tr("Remover curtida") : tr("Curtir este perfil")}
       title={isOwn ? tr("Sua popularidade — outros jogadores curtem seu perfil") : liked ? tr("Você já curtiu — toque para remover") : tr("Curtir este perfil")}
     >
       <Heart size={17} className={active ? "text-[#f5c542]" : "text-[var(--dim)]"} fill={active ? "#f5c542" : "none"} aria-hidden />
@@ -8054,6 +8222,7 @@ type HeroProfileData = {
   avatarKey: string;
   photoUrl?: string;
   frameCss: string;
+  frameArt?: FrameArtKind;
   level: number;
   xp: number;
   xpNext: number;
@@ -8110,7 +8279,7 @@ function ProfileHeroCard({
   return (
     <div className="gg-card-round relative overflow-hidden p-3.5">
       <div className="flex items-center gap-3.5">
-        <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} size={76} />
+        <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} frameArt={data.frameArt} size={76} />
         <div className="min-w-0 flex-1">
           {editingName ? (
             <div className="min-w-0">
@@ -8118,16 +8287,17 @@ function ProfileHeroCard({
                 {...FIELDS.renameProfile.name}
                 className="w-full min-w-0 rounded-xl border border-[var(--border)] bg-black/40 px-2.5 py-1.5 text-[15px] font-bold text-[var(--text)]"
                 value={nameDraft}
+                maxLength={16}
                 onChange={(e) => onNameDraftChange?.(e.target.value)}
                 aria-label={tr("Novo nome de jogador")}
                 autoFocus
               />
               <div className="mt-1.5 flex gap-1.5">
                 <button type="button" className="gg-btn-gold px-3 py-1 text-xs" disabled={renamePending} onClick={onSaveName}>
-                  Salvar
+                  {tr("Salvar")}
                 </button>
                 <button type="button" className="gg-btn-ghost px-3 py-1 text-xs" onClick={onCancelRename}>
-                  Cancelar
+                  {tr("Cancelar")}
                 </button>
               </div>
               {nameError && <p className="mt-1 text-xs font-semibold text-red-400">{nameError}</p>}
@@ -8200,8 +8370,9 @@ function ProfileSectionTitle({
 function fmtWallet(n: number): string {
   const s = fmt(n);
   if (s.length <= 7) return s;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} mi`;
-  return `${(n / 1_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  const en = getLocale() === "en-US";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString(getLocale(), { maximumFractionDigits: 2 })}${en ? "M" : " mi"}`;
+  return `${(n / 1_000).toLocaleString(getLocale(), { maximumFractionDigits: 1 })}${en ? "K" : " mil"}`;
 }
 
 /** Tamanho da fonte conforme o tamanho do valor — o número nunca
@@ -8249,7 +8420,7 @@ function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; o
         coinStr,
         "text-[var(--gold)]",
         { background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" },
-        tr("Saldo: {n} moedas. Abrir a área de recarga.", { n: fmt(coins) }),
+        tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmt(coins) }),
       )}
       <span className="mx-2 h-6 w-px shrink-0 bg-[var(--border)]" aria-hidden />
       {side(
@@ -8257,14 +8428,14 @@ function WalletBar({ coins, gems, onRecharge }: { coins: number; gems: number; o
         gemStr,
         "text-sky-300",
         { background: "radial-gradient(circle at 34% 30%, #bae6fd, #38bdf8 55%, #0369a1)", boxShadow: "inset 0 -3px 6px rgba(0,0,0,0.35)" },
-        tr("Saldo: {n} diamantes. Abrir a área de recarga.", { n: fmt(gems) }),
+        tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmt(gems) }),
       )}
     </div>
   );
 }
 
-/** Cartão "Taco Usado" da foto: arte do taco equipado + "Ver Detalhes".
- * Versão 2.56: o botão "Ver Detalhes" era absoluto sobre a arte e o
+/** Cartão "Taco equipado" da foto: arte do taco equipado + "Ver detalhes".
+ * Versão 2.56: o botão "Ver detalhes" era absoluto sobre a arte e o
  * cartão tinha 76px de área vazia porque a arte do taco do Gohan
  * (modelo GLB) nunca carregava — a CSP bloqueava o decodificador
  * Meshopt (WASM) e não havia arte de reserva (ver ItemPreview). Agora
@@ -8276,22 +8447,33 @@ function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => voi
     <div className="gg-card-round relative mt-3 overflow-hidden px-3.5 py-3">
       <div className="flex items-center justify-between gap-2">
         <p className="flex min-w-0 items-center gap-2 text-[15px] font-black whitespace-nowrap">
-          <span className="inline-block h-1.5 w-7 shrink-0 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden />{tr("Taco Usado")}</p>
+          <span className="inline-block h-1.5 w-7 shrink-0 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden />{tr("Taco equipado")}</p>
         <button
           type="button"
           className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--accent)] bg-black/65 px-2.5 py-1 text-[13px] font-black whitespace-nowrap"
           onClick={onDetails}
           aria-label={tr("Ver detalhes do taco {name}", { name: itemName(cue) })}
-        >{tr("Ver Detalhes")}<ChevronRight size={14} aria-hidden />
+        >{tr("Ver detalhes")}<ChevronRight size={14} aria-hidden />
         </button>
       </div>
-      <div className="mt-1.5 h-[72px]">
-        <ItemPreviewLazy item={cue} height={72} spin />
+      <div className="mt-1.5 h-[132px] overflow-hidden rounded-xl" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <ItemPreviewLazy item={cue} height={132} spin />
       </div>
-      <p className="mt-1 text-center text-sm font-black whitespace-nowrap text-[var(--text)]">{itemName(cue)}</p>
+      <p className="mt-2 text-center text-sm font-black break-words text-[var(--text)]">{itemName(cue)}</p>
       <p className="text-center text-[11px] font-bold tracking-wide uppercase" style={{ color: RARITY_COLORS[cue.rarity] }}>
         {tr(RARITY_LABELS[cue.rarity])}
       </p>
+      {cue.stats && (
+        <div className="mx-auto mt-2 max-w-xs">
+          <StatBars stats={cue.stats} compact />
+        </div>
+      )}
+      {cue.ability && (
+        <p className="mt-2 flex items-start justify-center gap-1.5 text-center text-[11px] leading-snug font-semibold text-sky-100/85">
+          <Zap size={12} className="mt-0.5 shrink-0" style={{ color: cue.ability.color }} aria-hidden />
+          <span><strong className="text-white">{abilityName(cue.ability)}</strong> — {abilityDesc(cue.ability)}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -8421,7 +8603,7 @@ function RareCueShowcase({
         <div className="gg-card-round p-3.5 text-center">
           <p className="text-sm font-bold text-[var(--dim)]">{tr("Nenhum taco raro ainda — os lendários te esperam na loja.")}</p>
           <button type="button" className="gg-btn-gold mt-2 px-3 py-1.5 text-sm" onClick={onShop}>
-            Ver tacos na loja
+            {tr("Ver tacos na loja")}
           </button>
         </div>
       ) : (
@@ -8516,8 +8698,8 @@ function AchievementsGrid({ achievements }: { achievements: string[] }) {
 
 
 /** Card de perfil de outro jogador (Versão 2.55): modal aberto a partir
- * do Rank Global (tocar no nome) ou do histórico de partidas (tocar no
- * nome do adversário). Mesmo layout do "Meu Perfil", só visualização —
+ * do Ranking Global (tocar no nome) ou do histórico de partidas (tocar no
+ * nome do adversário). Mesmo layout do "Meu perfil", só visualização —
  * sem saldos, sem edição, sem nenhuma ação sobre a conta dele. */
 function PlayerCardModal({
   targetProfileId,
@@ -8586,6 +8768,7 @@ function PlayerCardModal({
                   avatarKey: data.avatar,
                   photoUrl: data.photoUrl || undefined,
                   frameCss: itemById(data.equippedFrame).frameCss ?? "transparent",
+                  frameArt: itemById(data.equippedFrame).frameArt,
                   level: data.level,
                   xp: data.xp,
                   xpNext: data.xpNext,
@@ -8656,6 +8839,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   // seletor de avatar/foto no perfil.
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const frameCss = itemById(profile.equippedFrame).frameCss ?? "transparent";
+  const frameArt = itemById(profile.equippedFrame).frameArt;
 
   // Versão 2.59: o envio de foto foi retirado — não há mais
   // uploadPhoto/removePhoto, inputs de arquivo nem botões de foto no
@@ -8676,6 +8860,10 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       setNameError(tr("O nome precisa de pelo menos 2 caracteres."));
       return;
     }
+    if (name.length > 16) {
+      setNameError(tr("O nome pode ter no máximo 16 caracteres."));
+      return;
+    }
     setNameError("");
     rename.mutate(name);
   };
@@ -8686,7 +8874,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         <button type="button" onClick={back} aria-label={tr("Voltar ao lobby")} className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
           <ChevronLeft size={22} aria-hidden />
         </button>
-        <h1 className="flex-1 text-center text-2xl font-black tracking-wide">{tr("Meu Perfil")}</h1>
+        <h1 className="flex-1 text-center text-2xl font-black tracking-wide">{tr("Meu perfil")}</h1>
         {/* Versão 2.61 (continuação): a engrenagem rolava para a
             Personalização, que foi removida — o botão saiu junto e
             ficou um espaçador para o título continuar centralizado. */}
@@ -8700,6 +8888,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
             avatarKey: profile.avatar,
             photoUrl: profile.photoUrl,
             frameCss,
+            frameArt,
             level: profile.level,
             xp: profile.xp,
             xpNext: profile.xpNext,
@@ -8761,7 +8950,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
                 )}
               </p>
               <p className="text-[11px] font-semibold text-[var(--dim)]">
-                {new Date(m.createdAt).toLocaleDateString("pt-BR")} • {fmt(m.ballsPotted)}{" "}
+                {new Date(m.createdAt).toLocaleDateString(getLocale())} • {fmt(m.ballsPotted)}{" "}
                 {m.ballsPotted === 1 ? tr("bola encaçapada") : tr("bolas encaçapadas")} • +{fmt(m.xpEarned)} XP •{" "}
                 {m.origin === "online" ? tr("Online") : m.origin === "local" ? tr("Local") : tr("IA")}
               </p>
@@ -9016,7 +9205,7 @@ function ChristmasScreen({
                   </span>
                 ) : item.category === "molduras" ? (
                   <span className="flex h-[110px] items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-                    <AvatarBadge avatarKey={profile.avatar} size={64} frame={item.frameCss ?? "transparent"} christmas photoUrl={profile.photoUrl} />
+                    <AvatarBadge avatarKey={profile.avatar} size={64} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} christmas photoUrl={profile.photoUrl} />
                   </span>
                 ) : (
                   <span className="block" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
@@ -9164,7 +9353,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
   // Card de perfil (Versão 2.55): tocar no nome de um jogador do rank
   // abre o card público dele.
   const [viewProfileId, setViewProfileId] = useState<number | null>(null);
-  // Rank Global (Versão 2.31): REAL boards from the server — every row
+  // Ranking Global (Versão 2.31): REAL boards from the server — every row
   // is a registered profile with matches recorded THIS season (the
   // calendar month). No demo rivals: when a month ends, the next read
   // settles it and the top 3 of each board get a medal, coins and a
@@ -9177,12 +9366,12 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
   const resetDate = lb ? new Date(lb.nextResetAt) : null;
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
-      <ScreenHeader title="Rank Global" onBack={back} />
+      <ScreenHeader title={tr("Ranking Global")} onBack={back} />
       <div className="gg-panel mt-4 p-4 text-center">
         <p className="flex items-center justify-center gap-2 text-sm font-black tracking-wide text-[var(--dim)] uppercase">
           <Trophy size={16} className="text-[var(--gold)]" aria-hidden /> {tr("Temporada de {label}", { label: seasonLabel(lb?.seasonLabel ?? "…") })}
         </p>
-        <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("Só contam as partidas desta temporada. O rank reseta sozinho no dia 1º de cada mês — e o top 3 de cada quadro ganha medalha, moedas e um taco premium temporário por 30 dias, sem ninguém precisar fazer nada.")}</p>
+        <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("Só partidas online contam nesta temporada — partidas contra a IA não entram. O ranking reseta sozinho no dia 1º de cada mês e o top 3 de cada quadro ganha medalha, moedas e um taco premium temporário por 30 dias.")}</p>
         {resetDate && (
           <p className="mt-2 text-xs font-black text-[var(--gold)]">
             {tr("Próximo reset: {date}", { date: resetDate.toLocaleDateString(getLocale(), { day: "numeric", month: "long" }) })}
@@ -9194,7 +9383,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
         <Crown size={16} aria-hidden /> {tr("Ver Liga")}
       </button>
 
-      <div className="mt-3 grid grid-cols-2 gap-2" role="tablist" aria-label={tr("Quadro do Rank Global")}>
+      <div className="mt-3 grid grid-cols-2 gap-2" role="tablist" aria-label={tr("Quadro do Ranking Global")}>
         {(
           [
             { id: "nivel", label: tr("Top 100 — Nível") },
@@ -9226,9 +9415,9 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
             {lb.prizes.map((p) => (
               <p key={p.place} className="flex items-center gap-2 text-sm font-bold">
                 <Medal size={16} style={{ color: medalColors[p.place - 1] }} aria-hidden />
-                <span className="font-black">{tr("{n}º lugar:", { n: p.place })}</span>
+                <span className="shrink-0 font-black whitespace-nowrap">{tr("{n}º lugar:", { n: p.place })}</span>
                 <span className="text-[var(--dim)]">
-                  {tr("medalha")} + {fmt(p.coins)} {tr("moedas")} + {itemName(itemById(p.tempItemId))} {tr("por {n} dias", { n: p.tempDays })}
+                  {tr("Medalha")} + {fmt(p.coins)} {tr("moedas")} + {itemName(itemById(p.tempItemId))} {tr("por {n} dias", { n: p.tempDays })}
                 </span>
               </p>
             ))}
@@ -9237,11 +9426,11 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
       )}
 
       {lbQ.isPending ? (
-        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]">{tr("Carregando o Rank Global…")}</p>
+        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]">{tr("Carregando o Ranking Global…")}</p>
       ) : rows.length === 0 ? (
         <div className="gg-panel mt-4 p-5 text-center">
           <p className="font-black">{tr("Ninguém pontuou nesta temporada ainda")}</p>
-          <p className="mt-1 text-xs font-semibold text-[var(--dim)]">{tr("Jogue uma partida de 8 Ball ou 9 Ball e você inaugura o quadro deste mês.")}</p>
+          <p className="mt-1 text-xs font-semibold text-[var(--dim)]">{tr("Jogue uma partida online de 8 Ball ou 9 Ball e você inaugura o quadro deste mês.")}</p>
         </div>
       ) : (
         <div className="gg-panel mt-3 divide-y divide-[var(--border)]">
@@ -9282,7 +9471,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
               {myPlace > 100 ? tr(" — jogue mais partidas nesta temporada para entrar no top 100.") : ""}
             </>
           ) : (
-            tr("Você ainda não pontuou neste quadro nesta temporada — jogue uma partida para entrar.")
+            tr("Você ainda não pontuou neste quadro nesta temporada — jogue uma partida online para entrar.")
           )}
         </p>
       )}
@@ -9297,7 +9486,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
                 className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-black"
                 style={{ borderColor: medalColors[m.place - 1] ?? "var(--border)", color: medalColors[m.place - 1] ?? "var(--text)" }}
               >
-                <Medal size={13} aria-hidden /> {m.place}º — {m.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(m.seasonLabel)}
+                <Medal size={13} aria-hidden /> {tr("{n}º", { n: m.place })} — {m.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(m.seasonLabel)}
               </span>
             ))}
           </div>
@@ -9356,7 +9545,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
               </div>
               {claimed ? (
                 <span className="flex shrink-0 items-center gap-1 text-sm font-black text-green-400">
-                  <Check size={16} /> Coletado
+                  <Check size={16} /> {tr("Coletado")}
                 </span>
               ) : (
                 <button
@@ -9365,7 +9554,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
                   disabled={!done || claim.isPending}
                   onClick={() => claim.mutate(m.id)}
                 >
-                  {prog?.rewardCurrency === "gems" ? <Gem size={14} /> : <Coins size={14} />} {fmt(prog?.reward ?? 0)}
+                  {done ? <>{tr("Coletar")} · </> : null}{prog?.rewardCurrency === "gems" ? <Gem size={14} /> : <Coins size={14} />} {fmt(prog?.reward ?? 0)}
                 </button>
               )}
             </div>
@@ -9453,11 +9642,11 @@ function AchievementsScreen({ state, back }: { state: GameState; back: () => voi
                 <p className="font-black">{tr(a.title)}</p>
                 <p className="text-xs font-semibold text-[var(--dim)]">{tr(a.desc)}</p>
                 {has ? (
-                  <p className="mt-0.5 text-xs font-black text-green-400">Desbloqueada</p>
+                  <p className="mt-0.5 text-xs font-black text-green-400">{tr("Desbloqueada")}</p>
                 ) : (
                   (() => {
                     const prog = progressFor(a.id);
-                    if (!prog) return <p className="mt-0.5 text-xs font-black text-[var(--dim)]">Bloqueada</p>;
+                    if (!prog) return <p className="mt-0.5 text-xs font-black text-[var(--dim)]">{tr("Bloqueada")}</p>;
                     const pct = Math.min(100, Math.round((Math.min(prog.cur, prog.target) / prog.target) * 100));
                     return (
                       <>

@@ -234,17 +234,33 @@ describe("Sessão longa com renovação deslizante (v2.78)", () => {
     ).rejects.toThrow("PIN incorreto");
     await call("getState", { profileId: ownerId, callerProfileId: ownerId, sessionToken: token });
 
-    // PIN certo (padrão de fábrica neste banco de teste): painel abre
-    await call("adminVerifyPin", { callerProfileId: ownerId, sessionToken: token, pin: "1234" });
+    // PIN certo mas ainda o de fábrica: sinaliza mustChangePin e as
+    // ações de dono ficam bloqueadas até trocar (sem trancar fora:
+    // a troca vale com sessão do dono + PIN atual)
+    const verify = (await call("adminVerifyPin", {
+      callerProfileId: ownerId, sessionToken: token, pin: "1234",
+    })) as { ok: boolean; pinIsDefault: boolean; mustChangePin: boolean };
+    expect(verify.pinIsDefault).toBe(true);
+    expect(verify.mustChangePin).toBe(true);
+    await expect(
+      call("adminListProfiles", { callerProfileId: ownerId, sessionToken: token, pin: "1234" }),
+    ).rejects.toThrow(/Troque o PIN/);
+    await call("adminChangePin", {
+      callerProfileId: ownerId, sessionToken: token, pin: "1234", newPin: "4321",
+    });
+    const verify2 = (await call("adminVerifyPin", {
+      callerProfileId: ownerId, sessionToken: token, pin: "4321",
+    })) as { pinIsDefault: boolean; mustChangePin: boolean };
+    expect(verify2.mustChangePin).toBe(false);
     const list = (await call("adminListProfiles", {
       callerProfileId: ownerId,
       sessionToken: token,
-      pin: "1234",
+      pin: "4321",
     })) as { profiles: unknown[] };
     expect(list.profiles.length).toBeGreaterThan(0);
 
     // aba Cargos/Equipe
-    await call("adminGetTeam", { callerProfileId: ownerId, sessionToken: token, pin: "1234" });
+    await call("adminGetTeam", { callerProfileId: ownerId, sessionToken: token, pin: "4321" });
 
     // voltar para o jogo: continua logado
     await call("getState", { profileId: ownerId, callerProfileId: ownerId, sessionToken: token });

@@ -1,0 +1,29 @@
+// Giro de vitrine dos tacos da aba Tacos (pedido do dono, v2.82):
+// "quando gira ele demora e gira ao contrário, tem que ficar girando
+// pela ponta pra girar certo".
+//
+// Antes: uma volta a cada ~6,9s (t/1100) no sentido positivo do eixo
+// Y — lento e, visto da ponta do taco, anti-horário. O Black Anime
+// nem girava: só balançava ±22° em torno do eixo vertical da tela,
+// com a ponta passeando de um lado para o outro.
+//
+// Agora: volta completa em 3,6s, no sentido horário visto da ponta
+// (ângulo negativo em torno do eixo longitudinal que passa pela
+// ponta), e o ItemPreview aplica esse ângulo em torno do EIXO DO
+// PRÓPRIO TACO — a linha ponta→base — para todos os tacos que giram,
+// Black Anime inclusive. A ponta fica ancorada no lugar; quem gira
+// em volta dela é o corpo do taco (asa, aletas, cerdas, gorro...).
+// Skins (aba Skins) continuam paradas, como sempre.
+
+/** Tempo de uma volta completa do taco na vitrine. */
+export const CUE_SPIN_PERIOD_MS = 3600;
+
+/**
+ * Ângulo do giro no instante t (ms, relógio do requestAnimationFrame).
+ * Negativo = horário visto da ponta do taco; magnitude cresce uma
+ * volta inteira a cada CUE_SPIN_PERIOD_MS.
+ */
+export function cueSpinAngle(tMs: number): number {
+  const turns = tMs / CUE_SPIN_PERIOD_MS;
+  return -turns * Math.PI * 2;
+}

@@ -81,6 +81,22 @@ export function clockSecondsLeft(anchor: LiveClockAnchor | null, nowPerfMs: numb
 }
 
 /**
+ * v2.82 — cronômetro da partida local/contra a IA. O defeito: ele só
+ * contava mirando na vez do jogador; posicionando a branca (bola na
+ * mão, inclusive a quebra), na vez da IA e com as bolas rolando ele
+ * congelava no 0:45 — o mesmo defeito que o online teve até a v2.77,
+ * nunca corrigido no caminho local. Agora o App ancora um prazo
+ * monotônico por turno (HudState.turnSeq) e conta em todos os
+ * estados, igual ao online: 45 s cobrem posicionar + mirar, e
+ * confirmar a posição não renova o prazo.
+ */
+export function localTurnSecondsLeft(deadlinePerfMs: number, nowPerfMs: number): number {
+  if (deadlinePerfMs <= 0) return TURN_SECONDS;
+  const left = Math.ceil((deadlinePerfMs - nowPerfMs) / 1000);
+  return Math.max(0, Math.min(TURN_SECONDS, left));
+}
+
+/**
  * Reancora sem fazer o número pular para trás/para frente à toa: se o
  * prazo é o MESMO (mesmo turno) e a nova leitura difere da extrapolada
  * por no máximo 1 s, mantém a âncora atual (a contagem segue lisa);

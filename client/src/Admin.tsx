@@ -236,7 +236,7 @@ function ProfileEditor({
     mutationFn: async () =>
       api.adminSetWallet({ ...adminAuth(callerId), profileId: profile.id, coins: intOf(coinsSet), gems: intOf(gemsSet) }),
     onSuccess: (r) => {
-      toast(`Saldo de ${profile.name} definido: ${fmt(r.coins)} moedas e ${fmt(r.gems)} gemas.`);
+      toast(`Saldo de ${profile.name} definido: ${fmt(r.coins)} moedas e ${fmt(r.gems)} diamantes.`);
       refresh();
     },
     onError: fail,
@@ -250,7 +250,7 @@ function ProfileEditor({
         gemsDelta: sign * Math.abs(intOf(adjGems)),
       }),
     onSuccess: (r) => {
-      toast(`Saldo atualizado: ${fmt(r.coins)} moedas e ${fmt(r.gems)} gemas.`);
+      toast(`Saldo atualizado: ${fmt(r.coins)} moedas e ${fmt(r.gems)} diamantes.`);
       refresh();
     },
     onError: fail,
@@ -328,7 +328,7 @@ function ProfileEditor({
 
       {/* wallet */}
       <p className="mt-4 flex items-center gap-1.5 text-sm font-black">
-        <Wallet size={15} className="text-[var(--gold)]" aria-hidden /> Carteira — moedas e gemas (diamantes)
+        <Wallet size={15} className="text-[var(--gold)]" aria-hidden /> Carteira — moedas e diamantes
       </p>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <label className="block">
@@ -336,8 +336,8 @@ function ProfileEditor({
           <input {...FIELDS.adminSetWallet.coins} type="number" inputMode="numeric" value={coinsSet} onChange={(e) => setCoinsSet(e.target.value)} className={inputCls} aria-label="Definir moedas" />
         </label>
         <label className="block">
-          <span className={labelCls}>Gemas (definir)</span>
-          <input {...FIELDS.adminSetWallet.gems} type="number" inputMode="numeric" value={gemsSet} onChange={(e) => setGemsSet(e.target.value)} className={inputCls} aria-label="Definir gemas" />
+          <span className={labelCls}>Diamantes (definir)</span>
+          <input {...FIELDS.adminSetWallet.gems} type="number" inputMode="numeric" value={gemsSet} onChange={(e) => setGemsSet(e.target.value)} className={inputCls} aria-label="Definir diamantes" />
         </label>
       </div>
       <button type="button" className="gg-btn-gold mt-2 w-full px-3 py-2 text-sm" onClick={() => setWallet.mutate()} disabled={setWallet.isPending}>
@@ -345,7 +345,7 @@ function ProfileEditor({
       </button>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <NumField label="Adicionar/remover moedas" value={adjCoins} onChange={setAdjCoins} />
-        <NumField label="Adicionar/remover gemas" value={adjGems} onChange={setAdjGems} />
+        <NumField label="Adicionar/remover diamantes" value={adjGems} onChange={setAdjGems} />
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <button type="button" className="gg-btn-primary px-3 py-2 text-sm" onClick={() => adjust.mutate(1)} disabled={adjust.isPending}>
@@ -381,7 +381,7 @@ function ProfileEditor({
             onClick={() =>
               void api.adminAdjustWallet({ ...adminAuth(callerId), profileId: profile.id, coinsDelta: 0, gemsDelta: v })
                 .then(() => {
-                  toast(`+${fmt(v)} gemas para ${profile.name}.`);
+                  toast(`+${fmt(v)} diamantes para ${profile.name}.`);
                   refresh();
                 })
                 .catch(fail)
@@ -633,17 +633,24 @@ function ItemEditor({
       if (item.category === "mesas") {
         payload.felt = item.felt ?? "#1577d2";
         payload.rail = item.rail ?? "#3a2a1c";
+        if (item.feltPattern) payload.feltPattern = item.feltPattern;
       }
       if (item.category === "bolas") {
         payload.ballColors = item.ballColors ?? {};
         if (item.ballDisc) payload.ballDisc = item.ballDisc;
+        if (item.ballGlow) payload.ballGlow = true;
       }
+      // selo/arte de Natal sobrevive à edição (mesa, bolas, moldura...)
+      if (item.christmas) payload.christmas = true;
       if (item.category === "avatares") payload.avatarKey = item.avatarKey ?? "astro";
       if (item.category === "efeitos") payload.fxColor = item.fxColor ?? "";
       if (item.category === "molduras") {
         payload.frameCss = item.frameCss ?? "transparent";
         if (item.crown) payload.crown = true;
         if (item.modelKey) payload.modelKey = item.modelKey;
+        // arte desenhada da moldura (anel de diamantes, medalha, neon):
+        // sem mandar, salvar no Admin apagava a arte dela na loja
+        if (item.frameArt) payload.frameArt = item.frameArt;
       }
       return api.adminUpsertItem({ ...adminAuth(callerId), item: payload });
     },
@@ -781,8 +788,8 @@ function ItemEditor({
         </label>
         {item.category === "peles" && (
           <label className="block">
-            <span className={labelCls}>Rank da pele</span>
-            <select value={item.rank ?? ""} onChange={(e) => set({ rank: (e.target.value || undefined) as SkinRank | undefined })} className={inputCls} aria-label="Rank da pele">
+            <span className={labelCls}>Rank da skin</span>
+            <select value={item.rank ?? ""} onChange={(e) => set({ rank: (e.target.value || undefined) as SkinRank | undefined })} className={inputCls} aria-label="Rank da skin">
               <option value="">Sem rank</option>
               {(["S", "A", "B", "C"] as SkinRank[]).map((r) => (
                 <option key={r} value={r}>
@@ -797,7 +804,7 @@ function ItemEditor({
           <span className={labelCls}>Moeda do preço</span>
           <select value={item.currency ?? "coins"} onChange={(e) => set({ currency: e.target.value === "gems" ? "gems" : undefined })} className={inputCls} aria-label="Moeda do preço">
             <option value="coins">Moedas</option>
-            <option value="gems">Gemas (diamantes)</option>
+            <option value="gems">Diamantes</option>
           </select>
         </label>
       </div>
@@ -825,7 +832,7 @@ function ItemEditor({
 
       {isCue && (
         <>
-          <p className="mt-5 text-sm font-black">Status do taco (0–100)</p>
+          <p className="mt-5 text-sm font-black">Atributos do taco (0–100)</p>
           {stats ? (
             <div className="mt-2 grid grid-cols-2 gap-2">
               <NumField label="Precisão" value={String(stats.precisao)} onChange={(v) => setStat("precisao", v)} min={0} max={100} />
@@ -976,7 +983,7 @@ function ItemEditor({
               aria-label="Modelo 3D da prévia da moldura"
             >
               <option value="">Nenhum (só a cor do anel)</option>
-              <option value="gemframe">Moldura de gemas do Passe Dragon (modelo 3D)</option>
+              <option value="gemframe">Moldura de diamantes do Passe Dragon (modelo 3D)</option>
               <option value="saiyanicon">Medalha Super Saiyajin do Passe Dragon (modelo 3D)</option>
             </select>
           </label>
@@ -1036,7 +1043,7 @@ function ItemsTab({ toast, catalog, callerId }: { toast: (m: string) => void; ca
       <button type="button" className="gg-btn-gold flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm" onClick={() => setEditing({ item: newDraft(), isNew: true })}>
         <Plus size={16} aria-hidden /> Criar item novo
       </button>
-      <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Categorias de itens">
+      <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Categorias de itens">
         {(["todos", "tacos", "peles", "mesas", "bolas", "avatares", "efeitos", "molduras"] as const).map((c) => (
           <button
             key={c}
@@ -1079,10 +1086,10 @@ function ItemsTab({ toast, catalog, callerId }: { toast: (m: string) => void; ca
                 </span>
               )}
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-black">{item.name}</span>
+                <span className="block leading-tight font-black break-words [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden">{item.name}</span>
                 <span className="block text-xs font-bold text-[var(--dim)]">
                   {CATEGORY_LABELS[item.category]} • {RARITY_LABELS[item.rarity]}
-                  {item.price > 0 ? ` • ${fmt(item.price)} ${item.currency === "gems" ? "gemas" : "moedas"}` : " • grátis"}
+                  {item.price > 0 ? ` • ${fmt(item.price)} ${item.currency === "gems" ? "diamantes" : "moedas"}` : " • grátis"}
                   {item.eventOnly ? " • só em eventos" : ""}
                   {item.rewardOnly ? " • recompensa de anúncios" : ""}
                 </span>
@@ -1102,7 +1109,7 @@ function ItemsTab({ toast, catalog, callerId }: { toast: (m: string) => void; ca
             {removedBuiltins.map((item) => (
               <li key={item.id} className="gg-panel flex items-center gap-3 p-3 opacity-70">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-black">{item.name}</span>
+                  <span className="block leading-tight font-black break-words [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden">{item.name}</span>
                   <span className="block text-xs font-bold text-[var(--dim)]">{CATEGORY_LABELS[item.category]}</span>
                 </span>
                 <button type="button" className="gg-btn-ghost flex shrink-0 items-center gap-1 px-2.5 py-1.5 text-xs" onClick={() => restore.mutate(item)} disabled={restore.isPending}>
@@ -1644,7 +1651,7 @@ function PassEditor({ toast, callerId }: { toast: (m: string) => void; callerId:
                 {t.tier}
               </span>
               <label className="block w-32">
-                <span className={labelCls}>Pontos p/ desbloquear</span>
+                <span className={labelCls}>Pontos para desbloquear</span>
                 <input
                   type="number"
                   inputMode="numeric"
@@ -1701,7 +1708,7 @@ function InfinitePayPanel({ toast, callerId }: { toast: (m: string) => void; cal
         infinitePayRedirectUrl: (redirectUrl ?? data?.redirectUrl ?? "").trim(),
       }),
     onSuccess: () => {
-      toast("Configuração da InfinitePay salva — vale pros pedidos novos.");
+      toast("Configuração da InfinitePay salva — vale para os pedidos novos.");
       setHandle(null);
       setWebhookUrl(null);
       setRedirectUrl(null);
@@ -2012,7 +2019,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
                       <input
                         type="url"
                         inputMode="url"
-                        placeholder="https://link.mercadopago.com.br/seu-pacote"
+                        placeholder="https://link.infinitepay.io/seu-pacote"
                         value={r.payLink}
                         onChange={(e) => setRow(i, { payLink: e.target.value })}
                         className={inputCls}
@@ -2095,7 +2102,7 @@ function RechargeTab({ toast, callerId }: { toast: (m: string) => void; callerId
             {...FIELDS.adminUpdateSettings.elitePassPayLink}
             type="url"
             inputMode="url"
-            placeholder="https://link.mercadopago.com.br/passe-elite"
+            placeholder="https://link.infinitepay.io/passe-elite"
             value={elitePayLink ?? settingsQ.data?.elitePassPayLink ?? ""}
             onChange={(e) => setElitePayLink(e.target.value)}
             className={inputCls}
@@ -2323,7 +2330,7 @@ function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId:
     <div className="gg-panel mt-3 p-4">
       <p className="text-sm leading-relaxed font-semibold text-[var(--dim)]">
         Estes números valem para o jogo inteiro: bônus de perfil novo, recompensa diária, prêmio base de
-        vitória (antes dos bônus de dificuldade) e gemas pagas a cada nível novo.
+        vitória (antes dos bônus de dificuldade) e diamantes pagos a cada nível novo.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <label className="block">
@@ -2339,8 +2346,8 @@ function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId:
           <input {...FIELDS.adminUpdateSettings.winCoins} type="number" inputMode="numeric" value={v(winCoins, data.winCoins)} onChange={(e) => setWinCoins(e.target.value)} className={inputCls} aria-label="Prêmio base da vitória em moedas" />
         </label>
         <label className="block">
-          <span className={labelCls}>Gemas por nível novo</span>
-          <input {...FIELDS.adminUpdateSettings.levelUpGems} type="number" inputMode="numeric" value={v(levelUpGems, data.levelUpGems)} onChange={(e) => setLevelUpGems(e.target.value)} className={inputCls} aria-label="Gemas por nível novo" />
+          <span className={labelCls}>Diamantes por nível novo</span>
+          <input {...FIELDS.adminUpdateSettings.levelUpGems} type="number" inputMode="numeric" value={v(levelUpGems, data.levelUpGems)} onChange={(e) => setLevelUpGems(e.target.value)} className={inputCls} aria-label="Diamantes por nível novo" />
         </label>
         <label className="block">
           <span className={labelCls}>Preço do Passe de Elite (diamantes)</span>
@@ -2368,7 +2375,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
   const configQ = useQuery({ queryKey: ["admin-roulette"], queryFn: () => api.adminGetRoulette({ ...adminAuth(callerId) }) });
   // Unity Ads (Versão 2.43): só leitura nesta aba — os IDs são
   // editados na aba Recarga; aqui o dono confere que a segunda rede
-  // está com os IDs certos pro anúncio da roleta.
+  // está com os IDs certos para o anúncio da roleta.
   const unityQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
   const unityGameId = unityQ.data?.unityGameId ?? "800494368";
   const unityPlacementId = unityQ.data?.unityPlacementId ?? "BP_Rewarded_Android";
@@ -2451,7 +2458,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
             <div className="flex items-center gap-2">
               <span className="h-6 w-6 shrink-0 rounded-full border border-white/30" style={{ background: p.color }} aria-hidden />
               <p className="min-w-0 flex-1 truncate text-sm font-black">
-                {p.kind === "coins" ? `${p.amount} moedas` : `${p.amount} diamantes`}
+                {p.kind === "coins" ? `${p.amount} ${p.amount === 1 ? "moeda" : "moedas"}` : `${p.amount} ${p.amount === 1 ? "diamante" : "diamantes"}`}
                 <span className="ml-2 text-xs font-bold text-[var(--dim)]">chance real ≈ {share}%</span>
               </p>
               <button
@@ -2505,7 +2512,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
                 />
               </label>
               <label className="block">
-                <span className={labelCls}>Cor do pedaço</span>
+                <span className={labelCls}>Cor da fatia</span>
                 <span className="flex items-center gap-2">
                   <input
                     type="color"
@@ -2544,8 +2551,8 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
         <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
           IDs reais do Google AdMob do GG Bilhar. O ID do app vai também no AndroidManifest.xml do
           APK (meta-data <span className="font-mono text-xs">com.google.android.gms.ads.APPLICATION_ID</span>) —
-          é o mesmo arquivo pro APK de teste e pra publicação na Play Store. O ID do bloco é o que o
-          jogo usa pra carregar o anúncio Premiado da roleta. Prêmio do bloco: 2 Rodadas por anúncio
+          é o mesmo arquivo para o APK de teste e para a publicação na Play Store. O ID do bloco é o que o
+          jogo usa para carregar o anúncio premiado da roleta. Prêmio do bloco: 2 rodadas por anúncio
           assistido até o fim (igual ao crédito do servidor), com limite de 15 anúncios a cada 12h por conta.
         </p>
         <label className="mt-3 block">
@@ -2590,7 +2597,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
         <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
           Unity Ads (segunda rede, reserva do AdMob no aplicativo): Game ID{" "}
           <span className="font-mono break-all">{unityGameId}</span> • Placement{" "}
-          <span className="font-mono break-all">{unityPlacementId}</span> — pra editar, vá na aba Recarga →
+          <span className="font-mono break-all">{unityPlacementId}</span> — para editar, vá na aba Recarga →
           Unity Ads.
         </p>
       </div>
@@ -2640,8 +2647,8 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
 const ANTIXIT_KIND_LABELS: Record<string, string> = {
   partida_rapida_ou_concorrente: "Partida rápida demais ou registro concorrente",
   partida_rapida_demais: "Partida registrada rápida demais",
-  bolas_impossiveis: "Bolas impossíveis pro modo",
-  tacada_invalida: "Tacada com parâmetros impossíveis pro motor",
+  bolas_impossiveis: "Bolas impossíveis para o modo",
+  tacada_invalida: "Tacada com parâmetros impossíveis para o motor",
   bonus_torneio_invalido: "Bônus de torneio inválido",
   anuncio_rapido_demais: "Anúncio registrado rápido demais",
   diario_repetido: "Recompensa diária repetida",
@@ -2675,9 +2682,9 @@ function AntiXitTab({ callerId, isOwner }: { callerId: number; isOwner: boolean 
           uma vez e o título de campeão exige a vitória na final gravada no chaveamento. Desde a
           Versão 2.22, cada partida registrada traz a telemetria das tacadas do jogador e os
           parâmetros de cada tacada são julgados pela regra evaluateShot: força, ângulo ou efeito
-          impossíveis pro motor viram o alerta "Tacada com parâmetros impossíveis" abaixo. Toda
+          impossíveis para o motor viram o alerta "Tacada com parâmetros impossíveis" abaixo. Toda
           tentativa bloqueada aparece no registro, com a pontuação de risco dos sinais —
-          a pontuação só marca pra revisão, nunca bane sozinha.
+          a pontuação só marca para revisão, nunca bane sozinha.
         </p>
         <p className="mt-2 text-sm font-black">
           Tentativas bloqueadas até agora: <span className="text-[var(--gold)]">{eventsQ.data?.total ?? 0}</span>
@@ -2803,10 +2810,10 @@ function BancoTab({ callerId }: { callerId: number }) {
       {statusQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Conferindo o projeto Supabase…</p>}
       {statusQ.isError && (
         <div className="gg-panel p-3">
-          <p className="text-sm font-black text-red-300">Não deu pra conferir o status agora.</p>
+          <p className="text-sm font-black text-red-300">Não foi possível conferir o status agora.</p>
           <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
             {statusQ.error instanceof Error ? statusQ.error.message : "Erro desconhecido."} Toque em "Testar
-            conexão" pra tentar de novo.
+            conexão" para tentar de novo.
           </p>
         </div>
       )}
@@ -3306,8 +3313,8 @@ function TournamentsTab({ toast, callerId, isOwner }: { toast: (m: string) => vo
   );
 }
 
-function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: string) => void }) {
-  const [open, setOpen] = useState(false);
+function PinChangeSection({ callerId, toast, forceOpen = false, onChanged }: { callerId: number; toast: (m: string) => void; forceOpen?: boolean; onChanged?: () => void }) {
+  const [open, setOpen] = useState(forceOpen);
   const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
@@ -3333,8 +3340,9 @@ function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: st
       setConfirmPin("");
       setOpen(false);
       toast("PIN de segurança trocado!");
+      onChanged?.();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Não deu pra trocar o PIN.");
+      setMsg(e instanceof Error ? e.message : "Não foi possível trocar o PIN.");
     } finally {
       setSaving(false);
     }
@@ -3342,11 +3350,16 @@ function PinChangeSection({ callerId, toast }: { callerId: number; toast: (m: st
 
   return (
     <div className="gg-panel mt-3 p-3">
-      <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => { if (!forceOpen) setOpen(!open); }} aria-expanded={open}>
         <Shield size={17} className="shrink-0 text-[var(--gold)]" aria-hidden />
-        <span className="flex-1 text-sm font-black">PIN de segurança do Painel Admin</span>
-        <span className="text-xs font-black text-[var(--dim)]">{open ? "Fechar" : "Trocar PIN"}</span>
+        <span className="flex-1 text-sm font-black">{forceOpen ? "Troque o PIN para continuar" : "PIN de segurança do Painel Admin"}</span>
+        {!forceOpen && <span className="text-xs font-black text-[var(--dim)]">{open ? "Fechar" : "Trocar PIN"}</span>}
       </button>
+      {forceOpen && (
+        <p className="mt-2 rounded-xl border border-amber-300/50 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed font-bold text-amber-200">
+          Este PIN ainda é o inicial de fábrica. Por segurança, crie um PIN novo agora — o painel só abre depois da troca.
+        </p>
+      )}
       {open && (
         <div className="mt-3 space-y-2">
           <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">
@@ -3614,7 +3627,7 @@ function TestCleanupPanel({ toast, callerId }: { toast: (m: string) => void; cal
             </div>
           )}
           {preview.test.length === 0 && (
-            <p className="text-sm font-bold text-green-300">Nenhuma conta de teste para apagar. 🎉</p>
+            <p className="text-sm font-bold text-green-300">Nenhuma conta de teste para apagar.</p>
           )}
         </div>
       )}
@@ -3798,6 +3811,9 @@ export function AdminScreen({
   const [pinInput, setPinInput] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [mustChangePin, setMustChangePin] = useState(false);
+  const [playerQuery, setPlayerQuery] = useState("");
+  const [playerPage, setPlayerPage] = useState(0);
   const [verifyingPin, setVerifyingPin] = useState(false);
   useEffect(() => () => { setAdminPin(""); }, []);
   // O acesso é verificado no servidor antes de carregar qualquer dado de Admin.
@@ -3807,15 +3823,49 @@ export function AdminScreen({
   // pelo cargo + sessão, no painel limitado de moderação.
   const isOwner = accessQ.data?.isOwner === true;
   const panelOpen = isAdmin && (unlocked || !isOwner);
-  const profilesQ = useQuery({ queryKey: ["admin-profiles"], queryFn: () => api.adminListProfiles({ ...adminAuth(currentProfileId) }), enabled: panelOpen });
+  const PAGE_SIZE = 20;
+  // Busca + paginação de Jogadores (pente fino D-01): manda query/offset/limit
+  // para a API nova do servidor. Defensivo: se o servidor ainda responder no
+  // formato antigo (só profiles, sem totais), filtra e pagina no cliente.
+  const profilesQ = useQuery({
+    queryKey: ["admin-profiles", playerQuery, playerPage],
+    queryFn: () =>
+      api.adminListProfiles({
+        ...adminAuth(currentProfileId),
+        query: playerQuery.trim() || undefined,
+        offset: playerPage * PAGE_SIZE,
+        limit: PAGE_SIZE,
+      } as Parameters<typeof api.adminListProfiles>[0]),
+    enabled: panelOpen,
+  });
+  const cargosProfilesQ = useQuery({
+    queryKey: ["admin-profiles-cargos"],
+    queryFn: () =>
+      api.adminListProfiles({ ...adminAuth(currentProfileId), offset: 0, limit: 100 } as Parameters<typeof api.adminListProfiles>[0]),
+    enabled: panelOpen && tab === "cargos",
+  });
   const catalogQ = useQuery({ queryKey: ["catalog"], queryFn: () => api.getCatalogSync({}) });
   const securityQ = useQuery({ queryKey: ["admin-security"], queryFn: () => api.adminSecurityEvents({ ...adminAuth(currentProfileId) }), enabled: panelOpen });
-  const profiles = profilesQ.data?.profiles ?? [];
-  const selected = profiles.find((p) => p.id === selectedId) ?? null;
-  const totalCoins = profiles.reduce((s, p) => s + p.coins, 0);
-  const totalGems = profiles.reduce((s, p) => s + p.gems, 0);
-  const totalMatches = profiles.reduce((s, p) => s + p.matches, 0);
-  const totalWins = profiles.reduce((s, p) => s + p.wins, 0);
+  const profilesData = profilesQ.data as
+    | (NonNullable<typeof profilesQ.data> & {
+        total?: number;
+        totalCount?: number;
+        totals?: { players?: number; coins?: number; gems?: number; matches?: number; wins?: number };
+      })
+    | undefined;
+  const serverPaged = profilesData?.total !== undefined || profilesData?.totalCount !== undefined || profilesData?.totals !== undefined;
+  const allReturned = profilesData?.profiles ?? [];
+  const filteredLocal = serverPaged
+    ? allReturned
+    : allReturned.filter((x) => x.name.toLowerCase().includes(playerQuery.trim().toLowerCase()));
+  const profiles = serverPaged ? allReturned : filteredLocal.slice(playerPage * PAGE_SIZE, playerPage * PAGE_SIZE + PAGE_SIZE);
+  const totalPlayers = profilesData?.totals?.players ?? profilesData?.total ?? profilesData?.totalCount ?? filteredLocal.length;
+  const totalPages = Math.max(1, Math.ceil(totalPlayers / PAGE_SIZE));
+  const selected = profiles.find((p) => p.id === selectedId) ?? allReturned.find((p) => p.id === selectedId) ?? null;
+  const totalCoins = profilesData?.totals?.coins ?? allReturned.reduce((s, x) => s + x.coins, 0);
+  const totalGems = profilesData?.totals?.gems ?? allReturned.reduce((s, x) => s + x.gems, 0);
+  const totalMatches = profilesData?.totals?.matches ?? allReturned.reduce((s, x) => s + x.matches, 0);
+  const totalWins = profilesData?.totals?.wins ?? allReturned.reduce((s, x) => s + x.wins, 0);
 
   const tabBtn = (id: typeof tab, label: string, icon: React.ReactNode) => (
     <button
@@ -3839,7 +3889,7 @@ export function AdminScreen({
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
     evento: { title: "Central de Eventos", desc: "Trocar o evento ativo, criar eventos novos (Ano Novo, Carnaval, Páscoa) e editar nome, datas, presente diário e missões." },
-    economia: { title: "Economia do jogo", desc: "Moedas iniciais, recompensa diária, prêmio de vitória e gemas por nível." },
+    economia: { title: "Economia do jogo", desc: "Moedas iniciais, recompensa diária, prêmio de vitória e diamantes por nível." },
     torneios: { title: "Torneios", desc: "Crie torneios de evento, edite a premiação e libere as inscrições." },
     roleta: { title: "Roleta de Prêmios", desc: "Prêmios da roleta, chances de cada um e anúncios premiados." },
     seguranca: { title: "Segurança / AntiXit", desc: "Alertas de trapaça do GG AntiXit e troca do PIN do painel." },
@@ -3882,9 +3932,10 @@ export function AdminScreen({
       setVerifyingPin(true);
       setPinError(null);
       try {
-        await api.adminVerifyPin({ callerProfileId: currentProfileId, sessionToken: localStorage.getItem("gg-session") ?? "", pin: pinInput });
+        const r = (await api.adminVerifyPin({ callerProfileId: currentProfileId, sessionToken: localStorage.getItem("gg-session") ?? "", pin: pinInput })) as { ok: true; mustChangePin?: boolean; pinIsDefault?: boolean };
         setAdminPin(pinInput);
         setPinInput("");
+        setMustChangePin(r.mustChangePin === true || r.pinIsDefault === true);
         setUnlocked(true);
       } catch (e) {
         setPinError(e instanceof Error ? e.message : "PIN incorreto — tente de novo.");
@@ -3932,6 +3983,22 @@ export function AdminScreen({
     );
   }
 
+  if (panelOpen && isOwner && mustChangePin) {
+    return (
+      <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+        <div className="flex items-center gap-3 pt-4 pt-safe">
+          <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
+            <ChevronLeft size={22} />
+          </button>
+          <h1 className="flex flex-1 items-center gap-2 text-xl font-black tracking-wide">
+            <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
+          </h1>
+        </div>
+        <PinChangeSection callerId={currentProfileId} toast={toast} forceOpen onChanged={() => setMustChangePin(false)} />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <div className="flex items-center gap-3 pt-4 pt-safe">
@@ -3954,7 +4021,7 @@ export function AdminScreen({
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         <div className="gg-panel p-3">
-          <p className="text-lg font-black">{profiles.length}</p>
+          <p className="text-lg font-black">{fmt(totalPlayers)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Jogadores</p>
         </div>
         {isOwner ? (
@@ -3969,7 +4036,7 @@ export function AdminScreen({
               <p className="flex items-center justify-center gap-1 text-lg font-black text-sky-200">
                 <Gem size={16} aria-hidden /> {fmt(totalGems)}
               </p>
-              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Gemas no jogo</p>
+              <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Diamantes no jogo</p>
             </div>
           </>
         ) : (
@@ -4010,7 +4077,8 @@ export function AdminScreen({
         </button>
       </div>
 
-      <div className="mt-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Seções do Painel Admin">
+      <div className="relative mt-4">
+      <div className="flex gap-2 overflow-x-auto pb-1 pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Seções do Painel Admin">
         {tabBtn("jogadores", "Jogadores", <Users size={16} aria-hidden />)}
         {isOwner && tabBtn("cargos", "Cargos / Equipe", <Shield size={16} aria-hidden />)}
         {isOwner && tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
@@ -4024,6 +4092,8 @@ export function AdminScreen({
         {tabBtn("seguranca", "Segurança", <Shield size={16} aria-hidden />)}
         {isOwner && tabBtn("banco", "Banco de dados", <Database size={16} aria-hidden />)}
       </div>
+      <span aria-hidden className="pointer-events-none absolute top-0 right-0 flex h-full w-9 items-center justify-end bg-gradient-to-l from-[#0d061a] via-[#0d061a]/85 to-transparent pr-0.5 text-lg font-black text-[var(--gold)]">›</span>
+      </div>
 
       <div className="mt-3">
         <h2 className="font-black">{TAB_INFO[tab].title}</h2>
@@ -4032,7 +4102,20 @@ export function AdminScreen({
 
       {tab === "jogadores" && (
         <div className="mt-3">
-          {profilesQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Carregando jogadores…</p>}
+          <label className="sr-only" htmlFor="admin-player-search">Buscar jogador pelo nome</label>
+          <input
+            id="admin-player-search"
+            type="search"
+            value={playerQuery}
+            onChange={(e) => { setPlayerQuery(e.target.value); setPlayerPage(0); setSelectedId(null); }}
+            placeholder="Buscar jogador pelo nome…"
+            className={inputCls}
+            autoComplete="off"
+          />
+          <p className="mt-2 text-xs font-bold text-[var(--dim)]">
+            {fmt(totalPlayers)} {totalPlayers === 1 ? "jogador" : "jogadores"}{playerQuery.trim() ? ` para “${playerQuery.trim()}”` : ""} · página {Math.min(playerPage + 1, totalPages)} de {totalPages}
+          </p>
+          {profilesQ.isPending && <p className="mt-2 text-sm font-bold text-[var(--dim)]">Carregando jogadores…</p>}
           <ul className="space-y-2">
             {profiles.map((p) => (
               <li key={p.id}>
@@ -4046,13 +4129,17 @@ export function AdminScreen({
                 >
                   <AvatarMini avatarKey={p.avatar} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-black">
+                    <span className="block leading-tight font-black break-words">
                       <PlayerName name={p.name} badgeRole={badgeRoleOfProfile(p)} />
-                      {p.id === currentProfileId && <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black">VOCÊ</span>}
-                      {p.isOwner && <span className="ml-2 rounded bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black text-black">DONO</span>}
-                      {!p.isOwner && p.role === "admin" && <span className="ml-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black text-white">ADMIN</span>}
-                      {(p.bannedPermanent > 0 || p.bannedUntil > Date.now()) && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black text-white">BANIDO</span>}
                     </span>
+                    {(p.id === currentProfileId || p.isOwner || p.role === "admin" || p.bannedPermanent > 0 || p.bannedUntil > Date.now()) && (
+                      <span className="mt-1 flex flex-wrap gap-1">
+                        {p.id === currentProfileId && <span className="shrink-0 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap">VOCÊ</span>}
+                        {p.isOwner && <span className="shrink-0 rounded bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap text-black">DONO</span>}
+                        {!p.isOwner && p.role === "admin" && <span className="shrink-0 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap text-white">ADMIN</span>}
+                        {(p.bannedPermanent > 0 || p.bannedUntil > Date.now()) && <span className="shrink-0 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap text-white">BANIDO</span>}
+                      </span>
+                    )}
                     <span className="block text-xs font-bold text-[var(--dim)]">Nv. {p.level} • {fmt(p.wins)} vitórias • {fmt(p.matches)} partidas</span>
                   </span>
                   {isOwner && (
@@ -4085,12 +4172,23 @@ export function AdminScreen({
             ))}
           </ul>
           {!profilesQ.isPending && profiles.length === 0 && (
-            <p className="text-sm font-bold text-[var(--dim)]">Nenhum jogador cadastrado ainda.</p>
+            <p className="mt-2 text-sm font-bold text-[var(--dim)]">{playerQuery.trim() ? "Nenhum jogador com esse nome." : "Nenhum jogador cadastrado ainda."}</p>
+          )}
+          {totalPages > 1 && (
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <button type="button" className="gg-btn-ghost px-4 py-2 text-sm disabled:opacity-40" disabled={playerPage <= 0} onClick={() => { setPlayerPage((x) => Math.max(0, x - 1)); setSelectedId(null); }}>
+                Anterior
+              </button>
+              <span className="text-xs font-black text-[var(--dim)] tabular-nums">{Math.min(playerPage + 1, totalPages)} / {totalPages}</span>
+              <button type="button" className="gg-btn-ghost px-4 py-2 text-sm disabled:opacity-40" disabled={playerPage + 1 >= totalPages} onClick={() => { setPlayerPage((x) => x + 1); setSelectedId(null); }}>
+                Próxima
+              </button>
+            </div>
           )}
         </div>
       )}
 
-      {isOwner && tab === "cargos" && <CargosTab toast={toast} callerId={currentProfileId} profiles={profiles} />}
+      {isOwner && tab === "cargos" && <CargosTab toast={toast} callerId={currentProfileId} profiles={cargosProfilesQ.data?.profiles ?? profiles} />}
       {isOwner && tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
       {isOwner && tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
@@ -4111,7 +4209,7 @@ export function AdminScreen({
       <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
         <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />
         {isOwner
-          ? "Tudo que você salvar aqui vale na hora: preços e itens novos aparecem na loja, status e habilidades novos valem na próxima partida, moedas/diamantes entram direto na carteira do jogador e os preços da Recarga R$ e do Passe de Elite passam a valer para os pedidos novos. Moedas e diamantes continuam virtuais: sem saques — as apostas das partidas ao vivo são em fichas virtuais."
+          ? "Tudo o que você salvar aqui vale na hora: preços e itens novos aparecem na loja, atributos e habilidades novos valem na próxima partida, moedas/diamantes entram direto na carteira do jogador e os preços da Recarga R$ e do Passe de Elite passam a valer para os pedidos novos. Moedas e diamantes continuam virtuais: sem saques — as apostas das partidas ao vivo são em moedas do jogo."
           : "Toda ação sua aqui (banir, desbanir, liberar ou fechar torneio) entra no registro de ações e o dono pode ver. Use o cargo com responsabilidade."}
       </p>
     </div>

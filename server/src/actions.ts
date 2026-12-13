@@ -89,7 +89,7 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "table-neon": { price: 5000, slot: "table" },
   "table-green": { price: 1500, slot: "table" },
   // Lote 2026-12-08: mesas e bolas desenhadas fora do jogo + 2 tacos.
-  // A Neon Roxa é item novo, distinto da "Mesa Roxo Neon" (table-neon)
+  // A Neon Roxa é item novo, distinto da "Mesa Violeta Neon" (table-neon)
   // que já existia; a Moldura Dourada da Coroa é distinta da Moldura
   // Dourada simples (frame-gold) — a desenhada tem coroa.
   "table-neon-roxa": { price: 5500, slot: "table" },
@@ -626,17 +626,21 @@ const MISSION_DEFS: Record<string, { target: number; reward: number; rewardCurre
   "weekly-pot-40": { target: 40, reward: 900 },
 };
 
-const ACHIEVEMENT_DEFS: Record<string, { reward: number }> = {
-  "first-win": { reward: 200 },
-  "wins-10": { reward: 800 },
-  "wins-50": { reward: 3000 },
-  "pot-100": { reward: 1000 },
-  "pot-500": { reward: 4000 },
-  "win-hard": { reward: 600 },
-  "win-9ball": { reward: 500 },
-  "champion": { reward: 2500 },
-  "rich-5000": { reward: 1000 },
-  "collector-5": { reward: 1500 },
+// Conquistas conhecidas do servidor. Sem recompensa em moeda: o
+// cliente nunca anunciou valor nenhum, então pagar agora mudaria a
+// economia sem promessa — os antigos campos `reward` (definidos e
+// nunca pagos nem mostrados) foram removidos como código morto.
+const ACHIEVEMENT_DEFS: Record<string, true> = {
+  "first-win": true,
+  "wins-10": true,
+  "wins-50": true,
+  "pot-100": true,
+  "pot-500": true,
+  "win-hard": true,
+  "win-9ball": true,
+  "champion": true,
+  "rich-5000": true,
+  "collector-5": true,
 };
 
 const STARTING_COINS = 1000;
@@ -1107,6 +1111,12 @@ async function tryPairQueue(ctx: Ctx, mine: QueueRow): Promise<QueueRow | null> 
   // se a criação falhar (ex.: saldo insuficiente), o par é desfeito
   // para os dois voltarem a procurar — sem sessão não há partida.
   try {
+    // A1: entrar nesta partida abandona qualquer outra sessão ativa
+    // dos dois (liquida a aposta antiga para quem ficou) — sem
+    // sessão órfã por trás do par novo.
+    const pairKey = livePairKey(mine.profileId, partner.profileId, mine.mode);
+    await settleOtherLiveSessions(ctx, mine.profileId, { exceptPairKey: pairKey });
+    await settleOtherLiveSessions(ctx, partner.profileId, { exceptPairKey: pairKey });
     await createLiveSessionForPair(ctx, mine.profileId, partner.profileId, mine.mode, partner.profileId);
   } catch (e) {
     console.error(
@@ -1353,6 +1363,11 @@ const shopItemSchema = z.object({
   christmas: z.boolean().optional(),
   feltPattern: z.enum(["natal"]).optional(),
   modelKey: z.enum(["saiyanicon", "gemframe"]).optional(),
+  // arte desenhada da moldura (pente fino B-A5): sem isto, salvar a
+  // moldura no Admin apagava o anel de diamantes/medalha/neon dela
+  frameArt: z
+    .enum(["none", "neon", "elite", "gold", "crown", "diamond", "prism", "gems", "medal", "christmas"])
+    .optional(),
 });
 
 type ShopItemData = z.infer<typeof shopItemSchema>;
@@ -1407,14 +1422,29 @@ function xpForNextLevel(level: number): number {
   return level * 400;
 }
 
-function todayKey(): string {
-  return new Date().toISOString().slice(0, 10);
+/** Dia do jogador em America/Sao_Paulo (UTC-3 fixo, sem horário de
+ * verão): missões diárias, sequência de login e rodada grátis viram
+ * à meia-noite de Brasília, igual ao presente do evento — antes era
+ * UTC e tudo resetava às 21h de Brasília, contra o texto da tela
+ * ("renovam à meia-noite"). Transição: quem coletou na véspera pelo
+ * relógio antigo (data UTC) pode ter lastDaily um dia à frente do dia
+ * de Brasília nas primeiras horas; streakAfter/dailyStreakView tratam
+ * "amanhã" como já coletado sem zerar a sequência (ver abaixo). */
+export function brasiliaDayKey(nowMs: number = Date.now()): string {
+  return new Date(nowMs - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-function yesterdayKey(): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
+export function todayKey(nowMs: number = Date.now()): string {
+  return brasiliaDayKey(nowMs);
+}
+
+export function yesterdayKey(nowMs: number = Date.now()): string {
+  return brasiliaDayKey(nowMs - 24 * 60 * 60 * 1000);
+}
+
+/** Amanhã em Brasília — só para a transição do relógio antigo (UTC). */
+function tomorrowKey(nowMs: number = Date.now()): string {
+  return brasiliaDayKey(nowMs + 24 * 60 * 60 * 1000);
 }
 
 // ------------------------------------------------- sequência de login ----
@@ -1443,9 +1473,14 @@ export function streakReward(base: number, streak: number): { day: number; coins
 }
 
 /** Sequência resultante de um claim hoje, a partir da última coleta. */
-export function streakAfter(lastDaily: string, streak: number): number {
-  if (lastDaily === todayKey()) return streak;
-  if (lastDaily === yesterdayKey()) return streak + 1;
+export function streakAfter(lastDaily: string, streak: number, nowMs: number = Date.now()): number {
+  if (lastDaily === todayKey(nowMs)) return streak;
+  if (lastDaily === yesterdayKey(nowMs)) return streak + 1;
+  // Transição UTC→Brasília: coleta feita entre 21h e 24h de Brasília
+  // pelo relógio antigo gravou a data UTC (um dia à frente). Quando o
+  // dia de Brasília alcança essa data ela vira "hoje"; no dia
+  // seguinte é "ontem" e a sequência continua — nunca zera por isso.
+  if (lastDaily === tomorrowKey(nowMs)) return streak;
   return 1;
 }
 
@@ -1464,7 +1499,7 @@ export function dailyStreakView(
   nextGems: number;
   track: Array<{ day: number; coins: number; gems: number }>;
 } {
-  const collectedToday = lastDaily === todayKey();
+  const collectedToday = lastDaily === todayKey() || lastDaily === tomorrowKey();
   const current = collectedToday || lastDaily === yesterdayKey() ? streak : 0;
   const next = streakReward(base, current + 1);
   // A trilha do ciclo: os 7 valores do ciclo, sempre a partir do dia 1,
@@ -1905,7 +1940,7 @@ export function christmasActiveAt(config: ChristmasConfig, nowMs: number): boole
 /** Data de hoje em Brasília (YYYY-MM-DD) e o dia do mês — o presente
  * diário vira à meia-noite de Brasília, não em UTC. */
 export function christmasLocalDay(nowMs: number): { key: string; dayOfMonth: number } {
-  const key = new Date(nowMs - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const key = brasiliaDayKey(nowMs);
   return { key, dayOfMonth: Number(key.slice(8, 10)) };
 }
 
@@ -2052,8 +2087,10 @@ async function christmasView(ctx: Ctx, profileId: number) {
   };
 }
 
-function weekKey(): string {
-  const d = new Date();
+/** Semana das missões semanais: segunda-feira em Brasília (mesmo
+ * relógio do dia do jogador — antes virava domingo 21h de Brasília). */
+export function weekKey(nowMs: number = Date.now()): string {
+  const d = new Date(nowMs - 3 * 60 * 60 * 1000);
   const day = (d.getUTCDay() + 6) % 7;
   d.setUTCDate(d.getUTCDate() - day);
   return `w-${d.toISOString().slice(0, 10)}`;
@@ -2295,29 +2332,86 @@ function isOnlineAt(lastSeenAt: number, now: number): boolean {
   return lastSeenAt > 0 && now - lastSeenAt <= PRESENCE_ONLINE_MS;
 }
 
-// Chat entre amigos (v2.77): conversa 1 a 1 fora da partida. Só quem
-// é amigo pode ler/mandar — a lista de amigos é direcionada (A
-// adicionou B), então vale qualquer direção: quem foi adicionado
-// consegue responder mesmo sem ter adicionado de volta. Estranho
-// (nenhuma direção) não lê nem manda. Limites anti-spam básicos:
-// texto até 500 caracteres e no máximo 20 mensagens por minuto.
+// Chat entre amigos (v2.77): conversa 1 a 1 fora da partida. Só
+// amigos MÚTUOS leem/mandam: adicionar cria a relação nos dois
+// sentidos (ver addFriend) e relações antigas unilaterais são
+// completadas na leitura (ensureReciprocalFriendships), então quem
+// foi adicionado antes da reciprocidade passa a ver o amigo e a
+// conversar — sem migration, só a linha inversa na mesma tabela.
+// Limites anti-spam básicos: texto até 500 caracteres e no máximo
+// 20 mensagens por minuto.
 const CHAT_MAX_BODY = 500;
 const CHAT_RATE_LIMIT = 20;
 const CHAT_RATE_WINDOW_MS = 60_000;
 
+/** Insere a linha de amizade se ainda não existir (índice único). */
+async function insertFriendRow(ctx: Ctx, profileId: number, friendProfileId: number): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db
+    .insert(schema.friends)
+    .values({ profileId, friendProfileId })
+    .onConflictDoNothing();
+}
+
+/** Amizade recíproca: garante as DUAS linhas (a→b e b→a). */
+async function ensureMutualFriendship(ctx: Ctx, a: number, b: number): Promise<void> {
+  await insertFriendRow(ctx, a, b);
+  await insertFriendRow(ctx, b, a);
+}
+
+/**
+ * Completa relações antigas unilaterais que envolvem o perfil:
+ * quem adicionou o perfil antes da reciprocidade ganha a linha
+ * inversa, e quem o perfil adicionou também. Idempotente e barato
+ * (duas leituras por índice + inserts só do que falta); chamado em
+ * getFriends/getChatOverview/requireChatFriend para a correção
+ * valer sem migration nem varredura global.
+ */
+async function ensureReciprocalFriendships(ctx: Ctx, profileId: number): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const [mine, theirs] = await Promise.all([
+    db.select({ friendProfileId: schema.friends.friendProfileId }).from(schema.friends)
+      .where(eq(schema.friends.profileId, profileId)),
+    db.select({ profileId: schema.friends.profileId }).from(schema.friends)
+      .where(eq(schema.friends.friendProfileId, profileId)),
+  ]);
+  const myIds = new Set(mine.map((r) => r.friendProfileId));
+  const theirIds = new Set(theirs.map((r) => r.profileId));
+  for (const id of theirIds) {
+    if (id !== profileId && !myIds.has(id)) await insertFriendRow(ctx, profileId, id);
+  }
+  for (const id of myIds) {
+    if (id !== profileId && !theirIds.has(id)) await insertFriendRow(ctx, id, profileId);
+  }
+}
+
+/** Amigos mútuos de verdade: as duas linhas existem. Relações
+ * antigas unilaterais são completadas antes da conferência. */
 async function areFriends(ctx: Ctx, a: number, b: number): Promise<boolean> {
+  await ensureReciprocalFriendships(ctx, a);
   const db = ctx.db<typeof schema>();
   const rows = await db
     .select({ id: schema.friends.id })
     .from(schema.friends)
     .where(
-      or(
-        and(eq(schema.friends.profileId, a), eq(schema.friends.friendProfileId, b)),
-        and(eq(schema.friends.profileId, b), eq(schema.friends.friendProfileId, a)),
+      and(
+        eq(schema.friends.profileId, a),
+        eq(schema.friends.friendProfileId, b),
       ),
     )
     .limit(1);
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+  const back = await db
+    .select({ id: schema.friends.id })
+    .from(schema.friends)
+    .where(
+      and(
+        eq(schema.friends.profileId, b),
+        eq(schema.friends.friendProfileId, a),
+      ),
+    )
+    .limit(1);
+  return back.length > 0;
 }
 
 async function requireChatFriend(ctx: Ctx, me: number, other: number): Promise<void> {
@@ -2931,8 +3025,8 @@ function hashSessionToken(token: string): string {
 // PIN de segurança do Painel Admin (Versão 2.47): segunda camada além de
 // dono + sessão válida — o PIN é pedido toda vez que o Admin abre e em
 // TODA ação de Admin. Só vive o hash SHA-256 dele no game_settings
-// (chave admin_pin_hash); sem linha guardada, vale o PIN inicial
-// "1234". O PIN em texto claro nunca é guardado, nunca viaja para
+// (chave admin_pin_hash); sem linha guardada, vale o PIN inicial de
+// fábrica. O PIN em texto claro nunca é guardado, nunca viaja para
 // outro lugar e nunca aparece em log.
 const ADMIN_PIN_KEY = "admin_pin_hash";
 const DEFAULT_ADMIN_PIN = "1234";
@@ -2945,6 +3039,14 @@ function hashAdminPin(pin: string): string {
 async function getAdminPinHash(ctx: Ctx): Promise<string> {
   const stored = await getTextSetting(ctx, ADMIN_PIN_KEY);
   return stored ?? hashAdminPin(DEFAULT_ADMIN_PIN);
+}
+
+/** O PIN do dono ainda é o de fábrica? (nunca trocado, ou trocado
+ * para o mesmo valor). Só o booleano sai daqui — o valor do PIN
+ * nunca é registrado nem devolvido. */
+async function adminPinIsDefault(ctx: Ctx): Promise<boolean> {
+  const stored = await getTextSetting(ctx, ADMIN_PIN_KEY);
+  return stored === null || stored === hashAdminPin(DEFAULT_ADMIN_PIN);
 }
 
 async function verifyAdminPin(ctx: Ctx, pin: string | undefined): Promise<boolean> {
@@ -3421,6 +3523,7 @@ async function requireAdmin(
   callerProfileId: number,
   sessionToken?: string,
   pin?: string,
+  opts?: { allowDefaultPin?: boolean },
 ): Promise<void> {
   await requireOwnerSession(ctx, callerProfileId, sessionToken);
   if (!(await verifyAdminPinLimited(ctx, callerProfileId, pin))) {
@@ -3431,6 +3534,14 @@ async function requireAdmin(
       "PIN de segurança incorreto ao abrir o Painel Admin.",
     );
     throw new Error("PIN incorreto — tente de novo.");
+  }
+  // PIN ainda de fábrica: nenhuma ação de dono passa (nem leitura do
+  // painel) até trocar — a única exceção é a própria troca
+  // (adminChangePin, com sessão do dono + PIN atual), então o dono
+  // nunca fica trancado fora: ele entra, vê o aviso e troca.
+  // Staff não passa por aqui (painel limitado sem PIN do dono).
+  if (!opts?.allowDefaultPin && (await adminPinIsDefault(ctx))) {
+    throw new Error("Troque o PIN do Painel Admin para continuar — o PIN atual ainda é o de fábrica.");
   }
 }
 
@@ -3811,7 +3922,7 @@ async function buildState(
     missions,
     achievements: ach.map((r) => r.achievementId),
     adClaimed: adCl.map((r) => r.tier),
-    canClaimDaily: profile.lastDaily !== todayKey(),
+    canClaimDaily: profile.lastDaily !== todayKey() && profile.lastDaily !== tomorrowKey(),
     dailyStreak: dailyStreakView(profile.lastDaily, profile.loginStreak ?? 0, await getSetting(ctx, "dailyReward")),
     // Versão 2.66: Liga GG — pontos e divisão atuais, fim da temporada
     // e pontos para a próxima divisão (a leitura liquida a temporada
@@ -3875,7 +3986,7 @@ const MONTH_NAMES_PT = [
 ];
 
 function seasonKeyOf(d: Date): string {
-  return d.toISOString().slice(0, 7); // "YYYY-MM", same UTC basis as todayKey()
+  return d.toISOString().slice(0, 7); // "YYYY-MM" em UTC: temporada mensal do Rank Global (regra própria, não é o dia do jogador)
 }
 
 function currentSeasonKey(): string {
@@ -4517,6 +4628,25 @@ async function findActiveLiveSession(ctx: Ctx, profileId: number): Promise<LiveS
   return rows[0] ?? null;
 }
 
+/** TODAS as sessões ativas do perfil (a mais antiga primeiro) — a
+ * varredura anti-órfã precisa enxergar além da mais nova. */
+async function findActiveLiveSessions(ctx: Ctx, profileId: number): Promise<LiveSessionRow[]> {
+  const db = ctx.db<typeof schema>();
+  return db
+    .select()
+    .from(schema.liveSessions)
+    .where(
+      and(
+        or(
+          eq(schema.liveSessions.playerAId, profileId),
+          eq(schema.liveSessions.playerBId, profileId),
+        ),
+        inArray(schema.liveSessions.status, ["waiting", "playing"]),
+      ),
+    )
+    .orderBy(schema.liveSessions.id);
+}
+
 /** A partida encerrada mais recente do perfil, dentro da janela em
  * que o resultado continua visível. Sem isso, o jogador que perdeu
  * (que só descobre o fim pelo poll) nunca veria o placar nem as
@@ -4764,10 +4894,10 @@ async function createLiveSessionForPair(
     const gone = (seat: LiveSeat): boolean =>
       st.leftAt[seat] > 0 || (st.lastSeen[seat] > 0 && now - st.lastSeen[seat] > LIVE_STALE_MS);
     if (gone(0) && gone(1)) {
-      await db
-        .update(schema.liveSessions)
-        .set({ status: "abandoned", updatedAt: new Date() })
-        .where(eq(schema.liveSessions.id, existing.id));
+      // Os dois sumiram: liquida como abandono de quem sumiu PRIMEIRO
+      // (antes a sessão virava "abandoned" sem vencedor, sem aposta,
+      // sem histórico/liga — a fuga da aposta do achado A1).
+      await settleGoneLiveSession(ctx, existing, st, now);
     } else {
       return existing;
     }
@@ -4783,7 +4913,7 @@ async function createLiveSessionForPair(
   for (const p of [profileA, profileB]) {
     if (wager && p.coins < wager.amount) {
       throw new Error(
-        `Saldo insuficiente para a aposta desta partida (${wager.amount.toLocaleString("pt-BR")} fichas). Junte mais fichas antes de jogar online.`,
+        `Saldo insuficiente para a aposta desta partida (${wager.amount.toLocaleString("pt-BR")} moedas). Junte mais moedas antes de jogar online.`,
       );
     }
   }
@@ -4916,7 +5046,7 @@ async function finishLiveSession(
     // Versão 2.48 (aposta): o perdedor paga a aposta ao vencedor —
     // transferência feita só pelo servidor, nunca confiando em valor
     // enviado pelo cliente. Abandono conta como derrota (quem ficou
-    // leva a aposta). Se o perdedor gastou fichas durante a partida,
+    // leva a aposta). Se o perdedor gastou moedas durante a partida,
     // paga o que tem — o saldo nunca fica negativo.
     let wagerPaid = 0;
     if (state.wager && state.wager.amount > 0) {
@@ -4927,7 +5057,7 @@ async function finishLiveSession(
         // + crédito por incremento, cada perna com a sua linha de
         // ledger. A liquidação só acontece uma vez (state.settled), e
         // o saldo do perdedor nunca fica negativo mesmo que ele tenha
-        // gastado fichas durante a partida.
+        // gastado moedas durante a partida.
         const loserAfter = await debitCoins(ctx, loserId, paid);
         if (loserAfter !== null) {
           const winnerAfter = await creditCoins(ctx, winnerProfileId, paid);
@@ -4956,13 +5086,22 @@ async function finishLiveSession(
       .where(eq(schema.liveSessions.id, row.id));
     claimedRow.state = JSON.stringify(state);
   }
-  // A fila dos dois é liberada para procurarem outra partida.
+  // A fila DO PAR é liberada para procurarem outra partida — só as
+  // linhas emparelhadas um com o outro. Uma linha nova de busca
+  // (waiting, ou matched com um terceiro) de quem já entrou em outra
+  // fila NÃO é apagada pelo encerramento da sessão antiga.
   await db
     .delete(schema.matchmakingQueue)
     .where(
       or(
-        eq(schema.matchmakingQueue.profileId, row.playerAId),
-        eq(schema.matchmakingQueue.profileId, row.playerBId),
+        and(
+          eq(schema.matchmakingQueue.profileId, row.playerAId),
+          eq(schema.matchmakingQueue.opponentProfileId, row.playerBId),
+        ),
+        and(
+          eq(schema.matchmakingQueue.profileId, row.playerBId),
+          eq(schema.matchmakingQueue.opponentProfileId, row.playerAId),
+        ),
       ),
     )
     .catch(() => undefined);
@@ -5042,6 +5181,122 @@ async function enforceLiveSession(
     return { row: refetched, state: parseLiveState(refetched) };
   }
   return { row: cur, state };
+}
+
+/** Quando um seat "sumiu": saída explícita ou ausência longa. */
+function liveSeatGoneAt(state: LiveState, seat: LiveSeat, now: number): number | null {
+  if (state.leftAt[seat] > 0) return state.leftAt[seat];
+  if (state.lastSeen[seat] > 0 && now - state.lastSeen[seat] > LIVE_STALE_MS) {
+    return state.lastSeen[seat] + LIVE_STALE_MS;
+  }
+  return null;
+}
+
+/**
+ * Encerra uma sessão ativa como abandono do seat perdedor, liquidando
+ * UMA vez (finishLiveSession reivindica o encerramento de forma
+ * atômica por versão+status e a aposta tem chave de idempotência no
+ * ledger — chamar de novo não paga de novo). Sessão em espera
+ * (waiting, partida nem começou) só é abandonada, sem vencedor nem
+ * aposta. Torneio liquida igual (sem aposta; a chave avança para
+ * quem ficou, via applyMatchResult).
+ */
+async function settleLiveSessionAsAbandonment(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  loserSeat: LiveSeat,
+): Promise<void> {
+  const fresh = await loadLiveSession(ctx, row.id);
+  if (fresh.status === "finished" || fresh.status === "abandoned") return;
+  if (fresh.status === "waiting") {
+    const db = ctx.db<typeof schema>();
+    await db
+      .update(schema.liveSessions)
+      .set({ status: "abandoned", updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.liveSessions.id, fresh.id),
+          eq(schema.liveSessions.version, fresh.version),
+          eq(schema.liveSessions.status, "waiting"),
+        ),
+      );
+    notifyLiveSession(ctx, fresh.id);
+    return;
+  }
+  const state = parseLiveState(fresh);
+  if (state.winnerSeat !== null) {
+    // já tem vencedor no estado (só falta liquidar): respeita ele
+    await finishLiveSession(ctx, fresh, state, liveProfileOf(fresh, state.winnerSeat), state.winReason);
+    return;
+  }
+  const winnerSeat: LiveSeat = loserSeat === 0 ? 1 : 0;
+  await finishLiveSession(
+    ctx,
+    fresh,
+    state,
+    liveProfileOf(fresh, winnerSeat),
+    "O adversário abandonou a partida.",
+  );
+}
+
+/** Sessão em que os DOIS sumiram: perde quem sumiu primeiro. */
+async function settleGoneLiveSession(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  state: LiveState,
+  now: number,
+): Promise<void> {
+  const gone0 = liveSeatGoneAt(state, 0, now);
+  const gone1 = liveSeatGoneAt(state, 1, now);
+  if (gone0 === null && gone1 === null) return;
+  const loserSeat: LiveSeat =
+    gone0 !== null && (gone1 === null || gone0 <= gone1) ? 0 : 1;
+  await settleLiveSessionAsAbandonment(ctx, row, loserSeat);
+}
+
+/**
+ * Anti-fuga da aposta (A1): quem entra em outra fila/convite/ensure/
+ * revanche com uma sessão ativa em andamento abandona a antiga na
+ * hora — quem ficou vence, a aposta liquida uma única vez e
+ * histórico/liga são registrados (finishLiveSession). Sem isto a
+ * sessão antiga ficava órfã para sempre (getLiveSession só devolvia
+ * a mais nova) e dava para fugir de aposta perdendo sem pagar.
+ * `exceptSessionId`/`exceptPairKey` protegem a sessão que está sendo
+ * retomada/criada agora (mesmo par/modo).
+ */
+async function settleOtherLiveSessions(
+  ctx: Ctx,
+  profileId: number,
+  opts?: { exceptSessionId?: number; exceptPairKey?: string },
+): Promise<void> {
+  const rows = await findActiveLiveSessions(ctx, profileId);
+  for (const row of rows) {
+    if (opts?.exceptSessionId === row.id) continue;
+    if (opts?.exceptPairKey && row.pairKey === opts.exceptPairKey) continue;
+    await settleLiveSessionAsAbandonment(ctx, row, liveSeatOf(row, profileId));
+  }
+}
+
+/**
+ * Varredura de sessões vencidas do perfil: aplica enforceLiveSession
+ * em TODAS as ativas (não só a mais nova) — abandono/ausência vencido
+ * liquida mesmo que exista uma sessão mais nova por cima. Devolve as
+ * que continuam ativas depois da varredura.
+ */
+async function sweepExpiredLiveSessions(
+  ctx: Ctx,
+  profileId: number,
+  now: number,
+): Promise<Array<{ row: LiveSessionRow; state: LiveState }>> {
+  const rows = await findActiveLiveSessions(ctx, profileId);
+  const stillActive: Array<{ row: LiveSessionRow; state: LiveState }> = [];
+  for (const row of rows) {
+    const enforced = await enforceLiveSession(ctx, row, now);
+    if (enforced.row.status === "playing" || enforced.row.status === "waiting") {
+      stillActive.push(enforced);
+    }
+  }
+  return stillActive;
 }
 
 /** Visão pública da sessão para um jogador: o estado canônico (por
@@ -5555,7 +5810,7 @@ export const Actions = {
     description:
       "Creates a local player profile from name, e-mail and password, with a starting virtual coin balance and starter items.",
     request: z.object({
-      name: z.string().trim().min(2).max(18),
+      name: z.string().trim().min(1).max(32),
       email: z
         .string()
         .trim()
@@ -5572,6 +5827,11 @@ export const Actions = {
     response: z.object({ profileId: z.number(), sessionToken: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
+      // Nome até 16 caracteres (cabe inteiro na placa da partida);
+      // a checagem é no handler para a mensagem clara chegar ao
+      // jogador (erro Zod vira genérico no standalone).
+      if (args.name.length < 2) throw new Error("O nome precisa ter pelo menos 2 caracteres.");
+      if (args.name.length > 16) throw new Error("O nome pode ter no máximo 16 caracteres.");
       // A5: criação de contas em massa é limitada por e-mail e no
       // global — sem isso, um script cria contas infinitas.
       checkRateLimit(`create:${args.email}`, RATE_LIMITS.createPerEmail.limit, RATE_LIMITS.createPerEmail.windowMs);
@@ -5900,11 +6160,13 @@ export const Actions = {
     request: z.object({
       profileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128).optional(),
-      name: z.string().trim().min(2).max(18),
+      name: z.string().trim().min(1).max(32),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
+      if (args.name.length < 2) throw new Error("O nome precisa ter pelo menos 2 caracteres.");
+      if (args.name.length > 16) throw new Error("O nome pode ter no máximo 16 caracteres.");
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       await db
@@ -5983,7 +6245,13 @@ export const Actions = {
           }
         }
       } else if (targetHasPassword) {
-        throw new Error("Sessão expirada. Entre de novo para continuar.");
+        // sem callerProfileId, um token válido DO PRÓPRIO perfil
+        // prova a identidade do mesmo jeito (antes devolvia "Sessão
+        // expirada" mesmo com token válido — observação da frente D)
+        const tokenOk = await verifySession(ctx, args.profileId, args.sessionToken);
+        if (!tokenOk) {
+          throw new Error("Sessão expirada. Entre de novo para continuar.");
+        }
       }
       const state = await buildState(ctx, args.profileId, {
         claimSalary:
@@ -6082,6 +6350,9 @@ export const Actions = {
       const profile = await loadProfile(ctx, args.profileId);
       const now = Date.now();
       await touchPresence(ctx, profile.id, now);
+      // relação antiga unilateral vira recíproca: quem adicionou o
+      // perfil passa a aparecer na lista dele (e vice-versa)
+      await ensureReciprocalFriendships(ctx, profile.id);
       const rows = await db
         .select()
         .from(schema.friends)
@@ -6133,21 +6404,16 @@ export const Actions = {
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
-      const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       if (args.friendProfileId === profile.id) {
         throw new Error("Você não pode adicionar a si mesmo.");
       }
       await loadProfile(ctx, args.friendProfileId);
-      try {
-        await db.insert(schema.friends).values({
-          profileId: profile.id,
-          friendProfileId: args.friendProfileId,
-        });
-      } catch {
-        // unique index: already friends — adding again is a no-op
-      }
+      // amizade recíproca: adicionar cria a relação nos dois
+      // sentidos — o outro passa a ver quem adicionou na lista dele
+      // e o chat vale para os dois. Repetir é no-op (índice único).
+      await ensureMutualFriendship(ctx, profile.id, args.friendProfileId);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -6165,12 +6431,20 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
+      // remover desfaz os dois sentidos: ninguém continua "amigo"
+      // de quem removeu (nem o chat continua aberto)
       await db
         .delete(schema.friends)
         .where(
-          and(
-            eq(schema.friends.profileId, profile.id),
-            eq(schema.friends.friendProfileId, args.friendProfileId),
+          or(
+            and(
+              eq(schema.friends.profileId, profile.id),
+              eq(schema.friends.friendProfileId, args.friendProfileId),
+            ),
+            and(
+              eq(schema.friends.profileId, args.friendProfileId),
+              eq(schema.friends.friendProfileId, profile.id),
+            ),
           ),
         );
       ctx.invalidateQueries();
@@ -6213,6 +6487,7 @@ export const Actions = {
       const profile = await loadProfile(ctx, args.profileId);
       const now = Date.now();
       await touchPresence(ctx, profile.id, now);
+      await ensureReciprocalFriendships(ctx, profile.id);
       const msgs = await db
         .select()
         .from(schema.friendMessages)
@@ -6233,6 +6508,16 @@ export const Actions = {
         if (m.recipientProfileId === profile.id && m.readAt === 0) {
           byPartner.get(partnerId)!.unread++;
         }
+      }
+      // só amigos atuais: conversa antiga com quem foi removido (ou
+      // nunca foi amigo mútuo) não aparece nem conta no selo
+      const friendRows = await db
+        .select({ friendProfileId: schema.friends.friendProfileId })
+        .from(schema.friends)
+        .where(eq(schema.friends.profileId, profile.id));
+      const friendIdSet = new Set(friendRows.map((r) => r.friendProfileId));
+      for (const partnerId of [...byPartner.keys()]) {
+        if (!friendIdSet.has(partnerId)) byPartner.delete(partnerId);
       }
       if (byPartner.size === 0) {
         return { conversations: [], totalUnread: 0, serverNow: now };
@@ -6405,7 +6690,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
-      if (profile.lastDaily === todayKey()) {
+      if (profile.lastDaily === todayKey() || profile.lastDaily === tomorrowKey()) {
         // GG AntiXit V1: a repeat claim on the same day is logged —
         // honest players never see this error twice in a row, scripts
         // hammering the daily reward do
@@ -6427,7 +6712,7 @@ export const Actions = {
       const flipped = await db
         .update(schema.profiles)
         .set({ coins, gems, lastDaily: todayKey(), loginStreak: newStreak })
-        .where(and(eq(schema.profiles.id, profile.id), ne(schema.profiles.lastDaily, todayKey())))
+        .where(and(eq(schema.profiles.id, profile.id), ne(schema.profiles.lastDaily, todayKey()), ne(schema.profiles.lastDaily, tomorrowKey())))
         .returning({ id: schema.profiles.id });
       if (flipped.length === 0) {
         await logSecurityEvent(ctx, profile.id, "diario_repetido", "claimDaily concorrente recusado pela trava atômica");
@@ -6750,7 +7035,15 @@ export const Actions = {
         throw new Error("Esta pele é exclusiva de eventos especiais e não está à venda.");
       }
       if (item.rewardOnly) {
-        throw new Error("Esta pele é a recompensa final de Assistir e Ganhar e não está à venda.");
+        // Cada pele de recompensa cita a sua origem: a Rena do Noel
+        // vem das missões do evento (Natal); as demais, de Assistir
+        // e Ganhar. A mensagem genérica antiga citava Assistir e
+        // Ganhar também para a Rena (achado B-E2).
+        throw new Error(
+          args.itemId === "skin-rena-noel"
+            ? "Esta pele é a recompensa das missões do evento e não está à venda."
+            : "Esta pele é a recompensa final de Assistir e Ganhar e não está à venda.",
+        );
       }
       if (item.passOnly) {
         throw new Error("Este item é exclusivo do Passe de Elite e não está à venda.");
@@ -6790,7 +7083,7 @@ export const Actions = {
       if (item.price > 0) {
         if (currency === "gems") {
           const after = await debitGems(ctx, profile.id, item.price);
-          if (after === null) throw new Error("Gemas insuficientes para esta compra.");
+          if (after === null) throw new Error("Diamantes insuficientes para esta compra.");
           gems = after;
         } else {
           const after = await debitCoins(ctx, profile.id, item.price);
@@ -8897,13 +9190,17 @@ export const Actions = {
       isAdmin: z.boolean(),
       isOwner: z.boolean(),
       role: z.enum(["owner", "admin", "player"]),
+      pinIsDefault: z.boolean(),
+      mustChangePin: z.boolean(),
     }),
     async handler(ctx, args) {
       if (!(await verifySession(ctx, args.profileId, args.sessionToken))) {
-        return { isAdmin: false, isOwner: false, role: "player" as const };
+        return { isAdmin: false, isOwner: false, role: "player" as const, pinIsDefault: false, mustChangePin: false };
       }
       const role = await effectivePanelRole(ctx, args.profileId);
-      return { isAdmin: role !== "player", isOwner: role === "owner", role };
+      // só o dono (sessão válida) sabe se o PIN ainda é o de fábrica
+      const pinIsDefault = role === "owner" ? await adminPinIsDefault(ctx) : false;
+      return { isAdmin: role !== "player", isOwner: role === "owner", role, pinIsDefault, mustChangePin: pinIsDefault };
     },
   }),
 
@@ -9380,14 +9677,18 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof matchmakingResponse>> {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
+      // A1: entrar na fila com partida ativa em andamento abandona a
+      // antiga na hora (quem ficou vence e leva a aposta) — não dá
+      // para fugir da aposta trocando de partida.
+      await settleOtherLiveSessions(ctx, args.profileId);
       const profile = await loadProfile(ctx, args.profileId);
-      // Versão 2.48 (aposta): sem o mínimo de 100 fichas nem entra na
+      // Versão 2.48 (aposta): sem o mínimo de 100 moedas nem entra na
       // fila — a aposta mínima de qualquer partida online é 100. O
       // valor exato da aposta (pelo menor nível do par) é conferido no
       // pareamento; quem não tiver saldo para ele não é emparelhado.
       if (profile.coins < 100) {
         throw new Error(
-          "Você precisa de pelo menos 100 fichas para apostar numa partida online. Junte mais fichas antes de buscar partida.",
+          "Você precisa de pelo menos 100 moedas para apostar numa partida online. Junte mais moedas antes de buscar partida.",
         );
       }
       // rejoining always starts clean: free whoever was paired with the
@@ -9513,12 +9814,15 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof inviteResponse>> {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
+      // Criar o código não abandona a partida atual (quem abandona é
+      // aceitar/entrar na nova); mas sessões já vencidas liquidam.
+      await sweepExpiredLiveSessions(ctx, args.profileId, Date.now());
       const profile = await loadProfile(ctx, args.profileId);
-      // Versão 2.48 (aposta): sem o mínimo de 100 fichas nem cria o
+      // Versão 2.48 (aposta): sem o mínimo de 100 moedas nem cria o
       // convite — a aposta mínima de qualquer partida online é 100.
       if (profile.coins < 100) {
         throw new Error(
-          "Você precisa de pelo menos 100 fichas para apostar numa partida online. Junte mais fichas antes de convidar.",
+          "Você precisa de pelo menos 100 moedas para apostar numa partida online. Junte mais moedas antes de convidar.",
         );
       }
       // one live invite per player: a new code retires the old ones
@@ -9611,14 +9915,22 @@ export const Actions = {
         }
         throw new Error("Esse convite expirou. Peça um código novo para o seu amigo.");
       }
+      // A1: aceitar o convite entra numa partida nova — qualquer
+      // sessão ativa anterior dos dois é abandonada e liquidada
+      // (quem ficou vence e leva a aposta), sem órfã. Depois disso o
+      // saldo é relido para conferir a aposta do par.
+      const invitePairKey = livePairKey(invite.inviterProfileId, guest.id, invite.mode);
+      await settleOtherLiveSessions(ctx, guest.id, { exceptPairKey: invitePairKey });
+      await settleOtherLiveSessions(ctx, invite.inviterProfileId, { exceptPairKey: invitePairKey });
+      const guestFresh = await loadProfile(ctx, guest.id);
       // Versão 2.48 (aposta): os dois precisam ter saldo para a aposta
       // do par (menor nível) ANTES de aceitar — senão o convite fica
       // esperando e ninguém entra numa partida sem poder pagar.
       const inviterEarly = await loadProfile(ctx, invite.inviterProfileId);
-      const stake = wagerStakeForLevel(Math.min(inviterEarly.level, guest.level));
-      if (guest.coins < stake || inviterEarly.coins < stake) {
+      const stake = wagerStakeForLevel(Math.min(inviterEarly.level, guestFresh.level));
+      if (guestFresh.coins < stake || inviterEarly.coins < stake) {
         throw new Error(
-          `Saldo insuficiente para a aposta desta partida (${stake.toLocaleString("pt-BR")} fichas). Junte mais fichas antes de aceitar o convite.`,
+          `Saldo insuficiente para a aposta desta partida (${stake.toLocaleString("pt-BR")} moedas). Junte mais moedas antes de aceitar o convite.`,
         );
       }
       // claim the invite atomically: only one guest can take it
@@ -9755,14 +10067,18 @@ export const Actions = {
     async handler(ctx, args): Promise<{ session: LiveSessionView | null }> {
       const profile = await requireSession(ctx, args.profileId, args.sessionToken);
       await enforceBan(ctx, profile);
-      const row = await findActiveLiveSession(ctx, profile.id);
-      if (!row) {
+      const now = Date.now();
+      // A1: varredura em TODAS as sessões ativas do perfil — uma
+      // sessão antiga vencida (abandono/ausência) liquida mesmo que
+      // exista uma mais nova por cima; antes só a mais nova era
+      // enforced e a antiga ficava órfã para sempre.
+      const stillActive = await sweepExpiredLiveSessions(ctx, profile.id, now);
+      const enforced = stillActive[stillActive.length - 1];
+      if (!enforced) {
         const finished = await findRecentFinishedLiveSession(ctx, profile.id, Date.now());
         if (!finished) return { session: null };
         return { session: await liveSessionView(ctx, finished, parseLiveState(finished), profile.id) };
       }
-      const now = Date.now();
-      const enforced = await enforceLiveSession(ctx, row, now);
       let cur = enforced.row;
       let state = overlayLiveAim(ctx, cur.id, enforced.state);
       // heartbeat econômico (v2.79): só grava se a presença estiver
@@ -10203,6 +10519,9 @@ export const Actions = {
       };
       if (row.status !== "finished") throw deny("A partida ainda não terminou.");
       if (!state.wager) throw deny("Esta partida não tem aposta nem revanche.");
+      // pedir revanche não abandona outra partida (aceitar, sim);
+      // sessões vencidas do perfil liquidam na varredura
+      await sweepExpiredLiveSessions(ctx, profile.id, now);
       const wager = state.wager;
       if (wager.game >= 1 + LIVE_REMATCH_MAX)
         throw deny("A série já teve as 2 revanches — não há mais revanche.");
@@ -10256,6 +10575,11 @@ export const Actions = {
         return { session: await liveSessionView(ctx, row, state, profile.id) };
       }
       // aceitar: nova partida, aposta dobrada, perdedor da anterior sai com a bola
+      // A1: entrar na revanche abandona qualquer outra sessão ativa
+      // dos dois (liquidada para quem ficou) — sem fuga nem órfã.
+      const rematchPairKey = livePairKey(row.playerAId, row.playerBId, row.mode);
+      await settleOtherLiveSessions(ctx, row.playerAId, { exceptPairKey: rematchPairKey });
+      await settleOtherLiveSessions(ctx, row.playerBId, { exceptPairKey: rematchPairKey });
       const newAmount = wager.amount * 2;
       const newGame = wager.game + 1;
       const loserId =
@@ -10324,6 +10648,23 @@ export const Actions = {
           throw new Error("Esta fase do torneio já foi decidida.");
         }
         tournament = { id: t.id, stage: args.tournamentStage };
+      }
+      // A1: garantir esta sessão abandona outra sessão ativa de quem
+      // chama (liquidada para quem ficou). O adversário não é
+      // arrastado: se ele está em outra partida ativa e presente,
+      // a criação é recusada em vez de fazê-lo abandonar sem querer;
+      // se ele já saiu/sumiu daquela, ela liquida como abandono dele.
+      const ensurePairKey = livePairKey(profile.id, opponent.id, args.mode);
+      await settleOtherLiveSessions(ctx, profile.id, { exceptPairKey: ensurePairKey });
+      for (const other of await findActiveLiveSessions(ctx, opponent.id)) {
+        if (other.pairKey === ensurePairKey) continue;
+        const otherState = parseLiveState(other);
+        const oppSeat = liveSeatOf(other, opponent.id);
+        if (other.status === "waiting" || liveSeatGoneAt(otherState, oppSeat, Date.now()) !== null) {
+          await settleLiveSessionAsAbandonment(ctx, other, oppSeat);
+        } else {
+          throw new Error("O adversário já está em outra partida — aguarde ela terminar.");
+        }
       }
       let row = await findActiveLiveSessionForPair(ctx, profile.id, opponent.id, args.mode);
       if (row && tournament) {
@@ -10416,18 +10757,60 @@ export const Actions = {
   }),
 
   adminListProfiles: defineAction({
-    description: "Admin: lists every player profile with wallet, level and career stats for the admin panel.",
+    description:
+      "Admin: lists player profiles (newest first) with wallet, level and career stats for the admin panel. Optional query filters by name (case-insensitive substring, server-side); offset/limit paginate (default limit 100, max 500). Returns total (profiles matching the query, for pagination) and totals (real COUNT/SUM over ALL profiles, not just the page; coin/gem totals are zeroed for staff).",
     request: z.object({ callerProfileId: z.number().int().positive(),
-      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
-    response: z.object({ profiles: z.array(profileShape) }),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
+      query: z.string().trim().max(60).optional(),
+      offset: z.number().int().min(0).max(1000000).optional(),
+      limit: z.number().int().min(1).max(500).optional() }),
+    response: z.object({
+      profiles: z.array(profileShape),
+      total: z.number(),
+      offset: z.number(),
+      limit: z.number(),
+      totals: z.object({
+        profiles: z.number(),
+        coins: z.number(),
+        gems: z.number(),
+        matches: z.number(),
+        wins: z.number(),
+      }),
+    }),
     async handler(ctx, args) {
       const panelRole = await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
+      const limit = args.limit ?? 100;
+      const offset = args.offset ?? 0;
+      const q = (args.query ?? "").trim();
+      // busca por nome no servidor (substring, sem diferenciar
+      // maiúsculas; % e _ do texto são escapados, não viram curinga)
+      const nameFilter = q
+        ? sql`lower(${schema.profiles.name}) like ${"%" + q.toLowerCase().replace(/[%_\\]/g, "\\$&") + "%"} escape '\\'`
+        : undefined;
+      const countRows = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.profiles)
+        .where(nameFilter);
+      const total = Number(countRows[0]?.n ?? 0);
+      // totais reais de TODOS os perfis (COUNT/SUM), não só da página
+      const totalsRows = await db
+        .select({
+          profiles: sql<number>`count(*)`,
+          coins: sql<number>`coalesce(sum(${schema.profiles.coins}), 0)`,
+          gems: sql<number>`coalesce(sum(${schema.profiles.gems}), 0)`,
+          matches: sql<number>`coalesce(sum(${schema.profiles.matches}), 0)`,
+          wins: sql<number>`coalesce(sum(${schema.profiles.wins}), 0)`,
+        })
+        .from(schema.profiles);
+      const t = totalsRows[0];
       const rows = await db
         .select()
         .from(schema.profiles)
+        .where(nameFilter)
         .orderBy(desc(schema.profiles.id))
-        .limit(100);
+        .limit(limit)
+        .offset(offset);
       const profiles = [];
       for (const r of rows) {
         const view = await toProfile(ctx, r);
@@ -10438,7 +10821,20 @@ export const Actions = {
         }
         profiles.push(view);
       }
-      return { profiles };
+      return {
+        profiles,
+        total,
+        offset,
+        limit,
+        totals: {
+          profiles: Number(t?.profiles ?? 0),
+          // staff não vê dinheiro: totais de saldo zerados para ele
+          coins: panelRole === "admin" ? 0 : Number(t?.coins ?? 0),
+          gems: panelRole === "admin" ? 0 : Number(t?.gems ?? 0),
+          matches: Number(t?.matches ?? 0),
+          wins: Number(t?.wins ?? 0),
+        },
+      };
     },
   }),
 
@@ -11692,14 +12088,19 @@ export const Actions = {
   // ------------------------------------------- PIN de segurança (Admin) --
   // Versão 2.47: o Painel Admin pede um PIN toda vez que abre, além de
   // dono + sessão válida. O PIN é validado no servidor (hash SHA-256 em
-  // game_settings, chave admin_pin_hash); o PIN inicial é "1234" e o
-  // dono troca ele aqui dentro, informando o PIN atual.
+  // game_settings, chave admin_pin_hash); enquanto o PIN for o de
+  // fábrica, o dono só consegue trocar o PIN (ver requireAdmin) —
+  // informando o PIN atual + sessão válida, sem ficar trancado fora.
   adminVerifyPin: defineAction({
     description:
       "Admin: verifies the Admin Panel security PIN (owner + valid session + correct PIN). Called every time the Admin Panel opens; a wrong PIN is logged in the AntiXit log and the panel stays closed.",
     request: z.object({ callerProfileId: z.number().int().positive(),
       sessionToken: z.string().min(8).max(128), pin: z.string().regex(/^\d{4,8}$/, "O PIN precisa ter de 4 a 8 dígitos.") }),
-    response: z.object({ ok: z.literal(true) }),
+    response: z.object({
+      ok: z.literal(true),
+      pinIsDefault: z.boolean(),
+      mustChangePin: z.boolean(),
+    }),
     async handler(ctx, args) {
       await requireOwnerSession(ctx, args.callerProfileId, args.sessionToken);
       // M2: a verificação do PIN na abertura do Admin também conta
@@ -11713,7 +12114,10 @@ export const Actions = {
         );
         throw new Error("PIN incorreto — tente de novo.");
       }
-      return { ok: true as const };
+      // PIN de fábrica: a tela abre direto na troca de PIN — as
+      // outras ações de dono ficam bloqueadas no servidor até trocar.
+      const pinIsDefault = await adminPinIsDefault(ctx);
+      return { ok: true as const, pinIsDefault, mustChangePin: pinIsDefault };
     },
   }),
 
@@ -11725,7 +12129,14 @@ export const Actions = {
       newPin: z.string().regex(/^\d{4,8}$/, "O novo PIN precisa ter de 4 a 8 dígitos.") }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      // allowDefaultPin: trocar o PIN é a saída do bloqueio — vale
+      // com sessão do dono + PIN atual, mesmo sendo o de fábrica.
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin, {
+        allowDefaultPin: true,
+      });
+      if (hashAdminPin(args.newPin) === hashAdminPin(DEFAULT_ADMIN_PIN)) {
+        throw new Error("Escolha um PIN diferente do PIN de fábrica.");
+      }
       await setTextSetting(ctx, ADMIN_PIN_KEY, hashAdminPin(args.newPin));
       return { ok: true as const };
     },

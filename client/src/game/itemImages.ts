@@ -13,7 +13,6 @@ import tacoVermelho from "../assets/taco-vermelho.webp";
 // Taco Black Anime (Versão 2.75): a arte que o dono mandou, usada
 // como textura do taco (blackAnimeCue.ts) e arte do item.
 import tacoBlackAnime from "../assets/taco-black-anime.webp";
-import mesaPretaPremium from "../assets/mesa-preta-premium.webp";
 import skinSabre from "../assets/skin-sabre.webp";
 import skinCaneta from "../assets/skin-caneta.webp";
 import skinDragao from "../assets/skin-dragao.webp";
@@ -92,7 +91,10 @@ export const ITEM_IMAGES: Record<string, string> = {
   "cue-silver": tacoPrata,
   "cue-red": tacoVermelho,
   "cue-black-anime": tacoBlackAnime,
-  "table-black": mesaPretaPremium,
+  // Mesa Preta Premium SEM arte estática (pente fino B-V8): a arte
+  // antiga mostrava coroa no centro e nenhum logo GG, diferente da
+  // mesa da partida — agora o detalhe usa o preview 3D da mesa real
+  // (feltro preto com o logo GG, igual ao jogo).
   "skin-sabre-pixel": skinSabre,
   "skin-caneta-dourada": skinCaneta,
   "skin-dragao-fogo": skinDragao,

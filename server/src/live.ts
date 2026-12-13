@@ -77,12 +77,12 @@ export const LIVE_REMATCH_MAX = 2;
 /** Quanto tempo o adversário tem para aceitar uma revanche. */
 export const LIVE_REMATCH_OFFER_MS = 30_000;
 
-/** Aposta da partida online (Versão 2.48): cada jogo vale fichas
+/** Aposta da partida online (Versão 2.48): cada jogo vale moedas
  * conforme o MENOR nível do par — os dois pagam o mesmo e o nível
  * mais baixo fica protegido. Fórmula calibrada nos dois pontos do
- * dono: nível 20 → 1.200 fichas; nível 80 → 9.600 (≈ 10.000).
+ * dono: nível 20 → 1.200 moedas; nível 80 → 9.600 (≈ 10.000).
  * stake = nível² + 40×nível, arredondado para a centena mais próxima,
- * mínimo de 100 fichas. Na revanche a aposta DOBRA a cada jogo:
+ * mínimo de 100 moedas. Na revanche a aposta DOBRA a cada jogo:
  * jogo 1 = base, jogo 2 = 2×base, jogo 3 = 4×base. */
 export function wagerStakeForLevel(level: number): number {
   const raw = level * level + 40 * level;
@@ -496,13 +496,16 @@ export function validateLiveShot(
   // chegada). Se ela andou mais de 40 cm, não estava perto de nenhuma
   // caçapa antes, não foi a primeira tocada e nenhuma bola que se
   // moveu passou a menos de 25 cm dela, ela foi teleportada.
+  // Centros reais das caçapas do motor do cliente (v2.82: 0,030
+  // para fora da área jogável) — cliente e servidor concordam sobre
+  // onde fica a boca de cada caçapa.
   const pockets: Array<{ x: number; z: number }> = [
-    { x: -LIVE_PLAY_W / 2, z: -LIVE_PLAY_H / 2 },
-    { x: LIVE_PLAY_W / 2, z: -LIVE_PLAY_H / 2 },
-    { x: -LIVE_PLAY_W / 2, z: LIVE_PLAY_H / 2 },
-    { x: LIVE_PLAY_W / 2, z: LIVE_PLAY_H / 2 },
-    { x: 0, z: -LIVE_PLAY_H / 2 },
-    { x: 0, z: LIVE_PLAY_H / 2 },
+    { x: -LIVE_PLAY_W / 2 - 0.03, z: -LIVE_PLAY_H / 2 - 0.03 },
+    { x: LIVE_PLAY_W / 2 + 0.03, z: -LIVE_PLAY_H / 2 - 0.03 },
+    { x: -LIVE_PLAY_W / 2 - 0.03, z: LIVE_PLAY_H / 2 + 0.03 },
+    { x: LIVE_PLAY_W / 2 + 0.03, z: LIVE_PLAY_H / 2 + 0.03 },
+    { x: 0, z: -LIVE_PLAY_H / 2 - 0.03 },
+    { x: 0, z: LIVE_PLAY_H / 2 + 0.03 },
   ];
   const distToPocket = (x: number, z: number): number =>
     Math.min(...pockets.map((p) => Math.hypot(x - p.x, z - p.z)));

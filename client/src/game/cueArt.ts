@@ -52,7 +52,13 @@ const GOLD = "#e9c860";
 const SILVER = "#d7dbe0";
 const DARK = "#0a0a10";
 
-const DESIGNS: Record<CueDesign, DesignDef> = {
+/** Designs internos de superfície (pente fino B-V6): Rena não usa
+ * mais o christmas-art do Noel e Black Anime não reusa o red-flames
+ * do Taco Vermelho. Não entram no CueDesign do catálogo/servidor —
+ * engine/preview mapeiam pela forma ao pintar. */
+export type InternalCueDesign = CueDesign | "reindeer-art" | "black-anime-art";
+
+const DESIGNS: Record<InternalCueDesign, DesignDef> = {
   wood: {
     finish: { metalness: 0.05, roughness: 0.5, emissiveIntensity: 0.1 },
     glowDefault: "#ffffff",
@@ -442,6 +448,42 @@ const DESIGNS: Record<CueDesign, DesignDef> = {
       { k: "panels", c: "#f8fafc", a: 0.85 },
       { k: "stars", c: "white", a: 0.85, g: true },
       { k: "ringbands", c: "#dc2626", a: 0.9, s: 0.12 },
+    ],
+  },
+  "reindeer-art": {
+    // Rena do Noel (pente fino B-V6): pelo marrom com veios, faixa
+    // vermelha da coleira, sino dourado e nariz vermelho — nada da
+    // espiral verde/flocos do Taco Noel.
+    finish: { metalness: 0.15, roughness: 0.5, emissiveIntensity: 0.55 },
+    glowDefault: "#f87171",
+    shaft: [
+      { k: "grain", c: "#6b4423", a: 0.55 },
+      { k: "grain", c: "#d9b98a", a: 0.4 },
+      { k: "ringbands", c: "#dc2626", a: 0.95, s: 0.12 },
+      { k: "stars", c: GOLD, a: 0.75, g: true },
+    ],
+    butt: [
+      { k: "grain", c: "#4a2c12", a: 0.5 },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.1 },
+      { k: "gem", c: "#dc2626", a: 0.95, s: 0.5, g: true },
+      { k: "stars", c: GOLD, a: 0.8, g: true },
+    ],
+  },
+  "black-anime-art": {
+    // Black Anime (pente fino B-V6): preto profundo com runas
+    // vermelhas e trevo — sem as chamas do red-flames do Vermelho.
+    // (Na partida/loja quem manda é a textura do dono; este design é
+    // o fundo procedural coerente com ela.)
+    finish: { metalness: 0.35, roughness: 0.32, emissiveIntensity: 0.85 },
+    glowDefault: "#ff3b30",
+    shaft: [
+      { k: "runes", c: "#dc2626", a: 0.95, g: true },
+      { k: "lattice", c: "#450a0a", a: 0.5 },
+    ],
+    butt: [
+      { k: "runes", c: "#ef4444", a: 0.9, s: 0.8, g: true },
+      { k: "gem", c: "#c1121f", a: 0.95, s: 0.5, g: true },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.1 },
     ],
   },
   "katana-art": {
@@ -1102,7 +1144,7 @@ const PAINTERS: Record<string, (x: Ctx, W: number, H: number, col: string, layer
 const cache = new Map<string, CueSurfaceResult>();
 
 export function cueSurface(
-  design: CueDesign,
+  design: InternalCueDesign,
   part: "shaft" | "butt",
   colors: { shaft: string; wrap: string; tip: string },
   glow?: string,
@@ -1189,4 +1231,16 @@ export function cueSurface(
   const result: CueSurfaceResult = { map, emissiveMap, emissiveColor: glowHex, finish };
   cache.set(key, result);
   return result;
+}
+
+/** Design de superfície efetivo de um taco/skin: a forma manda nos
+ * casos em que o design do catálogo era compartilhado com outro item
+ * (Rena x Noel, Black Anime x Vermelho — pente fino B-V6). */
+export function effectiveCueDesign(
+  design: CueDesign | undefined,
+  shape: string | undefined,
+): InternalCueDesign | undefined {
+  if (shape === "reindeer") return "reindeer-art";
+  if (shape === "blackanime") return "black-anime-art";
+  return design;
 }
