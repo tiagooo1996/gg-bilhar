@@ -80,7 +80,7 @@ describe("v2.93 frases rápidas na loja e na partida", () => {
     expect(pg).toContain('"0019_frases_rapidas.sql"');
   });
 
-  test("rodapé v2.94", () => {
-    expect(app).toContain("GG Bilhar v2.94</p>");
+  test("rodapé v3.0", () => {
+    expect(app).toContain("GG Bilhar v3.0</p>");
   });
 });

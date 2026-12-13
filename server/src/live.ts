@@ -51,6 +51,12 @@ export const LIVE_PLAY_W = 2.4;
 export const LIVE_PLAY_H = 1.2;
 export const LIVE_BALL_R = 0.048;
 export const LIVE_MAX_SPEED = 5.4;
+/** v3.0 (espelho de client/src/game/matchRules.ts): linha da cabeça —
+ * na saída (shotCount 0) o CENTRO da branca fica com x <= -0,6. */
+export const LIVE_HEAD_STRING_X = -LIVE_PLAY_W / 4;
+/** v3.0: velocidade mínima da tacada (era 0,9; toque suave agora é
+ * de verdade). O AntiXit NÃO pode assumir piso maior que este. */
+export const LIVE_MIN_SHOT_SPEED = 0.25;
 
 /** 45 segundos por turno — a mesma regra do jogo local (v2.68). */
 export const LIVE_TURN_MS = 45_000;
@@ -169,6 +175,13 @@ export interface LiveWager {
   amount: number;
   game: number;
   offer: { bySeat: LiveSeat; expiresAt: number } | null;
+  /** G7 (v3.0): aposta RESERVADA (escrow) — os dois já foram
+   * debitados na criação da sessão e o vencedor recebe o pote
+   * (2x amount) na liquidação. Sessões antigas sem o campo liquidam
+   * pelo caminho legado (perdedor paga min(saldo, aposta)). */
+  escrow?: boolean;
+  /** Id único da reserva, chave de idempotência do ledger. */
+  escrowId?: string;
 }
 
 /** Estado autoritativo da sessão, guardado como JSON na tabela
@@ -299,7 +312,7 @@ export function initialLiveState(
   mode: LiveMode,
   breakerSeat: LiveSeat,
   now: number,
-  wager?: { base: number; amount: number; game: number },
+  wager?: { base: number; amount: number; game: number; escrow?: boolean; escrowId?: string },
   tournament?: { id: number; stage: "quarters" | "semis" | "final" },
 ): LiveState {
   return {
@@ -460,8 +473,10 @@ export function validateLiveShot(
     }
   }
   // 9) A branca TEM que ter se movido (Versão 2.47, C3). O motor dá à
-  // branca velocidade mínima de 0,9 m/s mesmo com força 0 — nenhuma
-  // tacada de verdade deixa a branca exatamente onde estava. A única
+  // branca velocidade mínima de 0,25 m/s (v3.0; era 0,9) mesmo com
+  // força perto de zero — nenhuma tacada de verdade deixa a branca
+  // EXATAMENTE onde estava (o limiar aqui é 5 mm, bem abaixo do que
+  // 0,25 m/s rola, então toque suave honesto nunca cai nisto). A única
   // exceção é a branca colada na bola do primeiro toque (distância
   // menor que 12 cm): nela a branca pode parar no ato do contato,
   // depois de andar milímetros. Branca parada + alguma bola mexida
@@ -569,15 +584,31 @@ function posFree(balls: LiveBallState[], x: number, z: number): boolean {
   return true;
 }
 
-/** Recoloca a bola no foot spot, como o motor do cliente. */
+/** Recoloca a bola perto do foot spot, como o motor do cliente
+ * (v3.0: procura em grade ao redor do ponto, do mais perto para o
+ * mais longe — nunca sobreposta, mesmo com a fileira ocupada). */
 function respotBall(state: LiveState, n: number): void {
-  let x = FOOT_X;
-  const z = 0;
-  while (!posFree(state.balls, x, z) && x < LIVE_PLAY_W / 2 - LIVE_BALL_R) x += LIVE_BALL_R * 2.1;
+  const occupied = state.balls.filter((b) => b.n !== n);
+  let spot: { x: number; z: number } | null = posFree(occupied, FOOT_X, 0)
+    ? { x: FOOT_X, z: 0 }
+    : null;
+  if (!spot) {
+    const step = LIVE_BALL_R;
+    const candidates: Array<{ x: number; z: number; d: number }> = [];
+    for (let x = -LIVE_PLAY_W / 2 + LIVE_BALL_R; x <= LIVE_PLAY_W / 2 - LIVE_BALL_R + 1e-9; x += step) {
+      for (let z = -LIVE_PLAY_H / 2 + LIVE_BALL_R; z <= LIVE_PLAY_H / 2 - LIVE_BALL_R + 1e-9; z += step) {
+        candidates.push({ x, z, d: (x - FOOT_X) ** 2 + z ** 2 });
+      }
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    for (const c of candidates) {
+      if (posFree(occupied, c.x, c.z)) { spot = { x: c.x, z: c.z }; break; }
+    }
+  }
   const b = state.balls.find((bb) => bb.n === n);
   if (b) {
-    b.x = x;
-    b.z = z;
+    b.x = spot?.x ?? 0;
+    b.z = spot?.z ?? 0;
     b.active = true;
   }
   for (const arr of state.pottedBy) {
@@ -646,22 +677,17 @@ export function resolveLiveShot(
         if (!(result.firstHit === 8 && remainingFor(state, seat) === 0)) {
           foul = "Falta: acertou primeiro a bola do adversário";
         }
+      } else if (!myGroup && result.firstHit === 8) {
+        // v3.0 mesa aberta: a 8 não é de ninguém — acertar ela
+        // primeiro é falta, salvo se só ela restar (igual ao local)
+        const onlyEightLeft = !state.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
+        if (!onlyEightLeft) foul = "Falta: acertou primeiro a bola 8 na mesa aberta";
       }
     }
-
-    if (potted8 && isBreak) {
-      if (result.cuePotted) {
-        respotBall(state, 8);
-        state.turnSeat = other;
-        state.ballInHandSeat = other;
-        state.foulMessage = "Falta na saída: o 8 e a branca caíram juntos";
-        state.message = state.foulMessage;
-        return state;
-      }
-      state.winnerSeat = seat;
-      state.winReason = "Bola 8 na saída — vitória relâmpago!";
-      state.message = state.winReason;
-      return state;
+    // v3.0 falta de tabela (igual ao local): tocou, nada caiu e
+    // nenhuma bola tocou tabela depois do toque = falta. Saída é exceção.
+    if (!foul && !isBreak && result.anyHit && !result.cuePotted && potted.length === 0 && !result.railAfterHit) {
+      foul = "Falta: nenhuma bola tocou a tabela depois do toque";
     }
 
     const ownPotted = potted.filter((n) => {
@@ -669,6 +695,26 @@ export function resolveLiveShot(
       if (!state.groups[seat]) return true;
       return ballGroup(n) === state.groups[seat];
     });
+
+    if (potted8 && isBreak) {
+      // v3.0 regra padrão (igual ao local): 8 na saída NÃO vence nem
+      // perde — volta para a mesa. Com falta, bola na mão do
+      // adversário; sem falta, continua só se outra bola caiu.
+      respotBall(state, 8);
+      if (foul) {
+        state.turnSeat = other;
+        state.ballInHandSeat = other;
+        state.foulMessage = foul;
+        state.message = "Bola 8 na saída volta para a mesa — e houve falta";
+      } else if (ownPotted.length > 0) {
+        state.turnSeat = seat;
+        state.message = "Bola 8 na saída volta para a mesa — joga de novo";
+      } else {
+        state.turnSeat = other;
+        state.message = "Bola 8 na saída volta para a mesa";
+      }
+      return state;
+    }
 
     if (potted8) {
       const onlyEightLeft = !state.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
@@ -688,13 +734,22 @@ export function resolveLiveShot(
       return state;
     }
 
-    // Definição dos grupos na primeira bola encaçapada (inclusive na saída).
-    if (!state.groups[seat]) {
+    // v3.0 grupos pela regra padrão (WPA, igual ao local): mesa
+    // ABERTA depois da saída — bola na quebra não define grupo e
+    // tacada com falta também não. Define na primeira bola
+    // encaçapada fora da saída, sem falta; as já caídas contam para
+    // o DONO do grupo (placar redistribuído).
+    if (!state.groups[seat] && !isBreak && !foul) {
       const first = potted.find((n) => n !== 8);
       if (first !== undefined) {
         const g = ballGroup(first)!;
         state.groups[seat] = g;
         state.groups[other] = g === "solids" ? "stripes" : "solids";
+        const downed = state.balls.filter((b) => b.n >= 1 && !b.active).map((b) => b.n);
+        state.pottedBy = [
+          downed.filter((n) => ballGroup(n) === state.groups[0]),
+          downed.filter((n) => ballGroup(n) === state.groups[1]),
+        ];
       }
     }
 
@@ -730,6 +785,10 @@ export function resolveLiveShot(
   else if (!result.anyHit) foul9 = "Falta: nenhuma bola foi tocada";
   else if (lowestBefore !== null && result.firstHit !== lowestBefore) {
     foul9 = `Falta: a primeira bola tinha que ser a ${lowestBefore}`;
+  }
+  // v3.0 falta de tabela também no 9 Ball online (saída é exceção)
+  if (!foul9 && !isBreak && result.anyHit && !result.cuePotted && potted.length === 0 && !result.railAfterHit) {
+    foul9 = "Falta: nenhuma bola tocou a tabela depois do toque";
   }
   if (potted9) {
     if (!foul9) {
@@ -782,6 +841,10 @@ export function nextTurnDeadline(now: number): number {
  * não conta). */
 export function isPlacementFree(state: LiveState, x: number, z: number): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  // v3.0 cozinha da saída (igual ao local): na quebra (shotCount 0) o
+  // centro da branca fica atrás da linha da cabeça, x <= -0,6. Bola
+  // na mão por falta continua em qualquer lugar livre.
+  if (state.shotCount === 0 && x > LIVE_HEAD_STRING_X) return false;
   if (Math.abs(x) > LIVE_PLAY_W / 2 - LIVE_BALL_R) return false;
   if (Math.abs(z) > LIVE_PLAY_H / 2 - LIVE_BALL_R) return false;
   const minD = LIVE_BALL_R * 2 + 0.004;

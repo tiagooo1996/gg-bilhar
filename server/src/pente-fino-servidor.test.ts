@@ -336,9 +336,15 @@ describe("A1 fuga da aposta", () => {
   test("sair e entrar em outra fila liquida a antiga uma única vez", async () => {
     const x = await makeProfile({ name: "Fugitivo", coins: 1000 });
     const y = await makeProfile({ name: "Ficou", coins: 1000 });
+    // G2 (v3.0): sessão só nasce de pareamento válido — fila pública
+    await call("joinMatchmaking", { profileId: x.id, sessionToken: x.token, mode: "8ball" });
+    await call("joinMatchmaking", { profileId: y.id, sessionToken: y.token, mode: "8ball" });
     const ensured = await call("ensureLiveSession", {
       profileId: x.id, sessionToken: x.token, opponentProfileId: y.id, mode: "8ball",
     });
+    // G7 (v3.0): escrow debitou 100 de cada um na criação
+    expect((await getProfile(x.id)).coins).toBe(900);
+    expect((await getProfile(y.id)).coins).toBe(900);
     const sessionId = ensured.session.sessionId as number;
     await call("leaveLiveSession", { profileId: x.id, sessionToken: x.token, sessionId });
 
@@ -350,12 +356,18 @@ describe("A1 fuga da aposta", () => {
     expect(rows[0]!.status).toBe("finished");
     expect(rows[0]!.winnerProfileId).toBe(y.id);
 
-    // aposta liquidada exatamente uma vez (débito + crédito de 100)
+    // aposta liquidada exatamente uma vez: escrow -100 de cada um na
+    // criação + pote de 200 para quem ficou (G7 v3.0)
     const wagerRows = (await db.select().from(schema.ledger)).filter((r) =>
       r.reason.includes(`sessão ${sessionId}`),
     );
-    expect(wagerRows).toHaveLength(2);
-    expect(wagerRows.map((r) => r.delta).sort((a, b) => a - b)).toEqual([-100, 100]);
+    expect(wagerRows).toHaveLength(1);
+    expect(wagerRows[0]!.delta).toBe(200);
+    expect(wagerRows[0]!.profileId).toBe(y.id);
+    const escrowRows = (await db.select().from(schema.ledger)).filter((r) =>
+      r.reason.includes("Aposta reservada") && [x.id, y.id].includes(r.profileId),
+    );
+    expect(escrowRows.map((r) => r.delta).sort((a, b) => a - b)).toEqual([-100, -100]);
 
     // histórico dos dois e Liga só para quem venceu online
     const history = await db.select().from(schema.matchHistory);
@@ -375,13 +387,15 @@ describe("A1 fuga da aposta", () => {
     const wagerRows2 = (await db.select().from(schema.ledger)).filter((r) =>
       r.reason.includes(`sessão ${sessionId}`),
     );
-    expect(wagerRows2).toHaveLength(2);
+    expect(wagerRows2).toHaveLength(1);
   });
 
   test("varredura: sessão antiga vencida liquida mesmo com uma mais nova por cima", async () => {
     const a = await makeProfile({ name: "VarreA", coins: 1000 });
     const b = await makeProfile({ name: "VarreB", coins: 1000 });
     const c = await makeProfile({ name: "VarreC", coins: 1000 });
+    await call("joinMatchmaking", { profileId: a.id, sessionToken: a.token, mode: "8ball" });
+    await call("joinMatchmaking", { profileId: b.id, sessionToken: b.token, mode: "8ball" });
     const ensured = await call("ensureLiveSession", {
       profileId: a.id, sessionToken: a.token, opponentProfileId: b.id, mode: "8ball",
     });
@@ -420,7 +434,9 @@ describe("A1 fuga da aposta", () => {
     const wagerRows = (await db.select().from(schema.ledger)).filter((r) =>
       r.reason.includes(`sessão ${oldId}`),
     );
-    expect(wagerRows).toHaveLength(2);
+    // G7: pote de 200 para B (escrow já debitado na criação)
+    expect(wagerRows).toHaveLength(1);
+    expect(wagerRows[0]!.delta).toBe(200);
   });
 
   test("sessão em espera (waiting) é abandonada sem aposta nem vencedor", async () => {
@@ -439,6 +455,9 @@ describe("A1 fuga da aposta", () => {
       winnerProfileId: null,
       state: JSON.stringify(initialLiveState("8ball", 0, now, { base: 100, amount: 100, game: 1 })),
     }).returning({ id: schema.liveSessions.id });
+    // limpa a fila de testes anteriores: sem isso o A pareia com um
+    // jogador esperando de outro teste e o escrow (G7) debita 100
+    await db.delete(schema.matchmakingQueue);
     await call("joinMatchmaking", { profileId: a.id, sessionToken: a.token, mode: "9ball" });
     const row = (await db.select().from(schema.liveSessions)
       .where(eq(schema.liveSessions.id, inserted[0]!.id)))[0]!;

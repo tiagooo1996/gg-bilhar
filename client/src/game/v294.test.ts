@@ -41,7 +41,7 @@ describe("v2.94 loja compacta", () => {
     expect(app).toContain("min-w-0 text-sm leading-snug font-black break-words");
   });
 
-  test("rodapé v2.94", () => {
-    expect(app).toContain("GG Bilhar v2.94</p>");
+  test("rodapé v3.0", () => {
+    expect(app).toContain("GG Bilhar v3.0</p>");
   });
 });

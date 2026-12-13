@@ -191,6 +191,20 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "cue-black-anime": { price: 2100, slot: "cue", currency: "gems" },
   // VIP GG (v2.91): moldura exclusiva entregue na compra do VIP.
   "frame-vip": { price: 0, slot: "frame", rewardOnly: true },
+  // v3.0 (Lote D): set GG combinando (vitrine), degraus raros,
+  // avatares Gato/Leão, moldura premium e Carnaval — espelho exato
+  // do catálogo do cliente; editáveis no Admin como os demais.
+  "cue-coroa-gg": { price: 6500, slot: "cue", currency: "gems" },
+  "table-gg-arena": { price: 1200, slot: "table", currency: "gems" },
+  "balls-gg-neon-dourado": { price: 900, slot: "balls", currency: "gems" },
+  "fx-coroa-dourada": { price: 700, slot: "effect", currency: "gems" },
+  "cue-madeira-nobre": { price: 900, slot: "cue" },
+  "balls-cristal-azul": { price: 1400, slot: "balls" },
+  "fx-roxo-neon": { price: 1300, slot: "effect" },
+  "avatar-gato": { price: 800, slot: "avatar" },
+  "avatar-leao": { price: 1500, slot: "avatar" },
+  "frame-neon-roxo-gg": { price: 400, slot: "frame", currency: "gems" },
+  "skin-carnaval": { price: 6500, slot: "cue" },
 };
 
 /** Itens compráveis do Evento de Natal: fora da janela do evento a
@@ -202,6 +216,11 @@ const CHRISTMAS_ITEM_IDS = new Set([
   "frame-natal",
   "fx-neve",
 ]);
+
+/** Itens do Evento de Carnaval GG (v3.0): mesmo gate do Natal —
+ * fora da janela do evento de tema "carnaval" a compra é recusada;
+ * quem comprou continua equipando depois. */
+const CARNIVAL_ITEM_IDS = new Set(["skin-carnaval"]);
 
 // ------------------------------------------------------------- recarga -----
 // Área de Recarga: fixed virtual exchange packs. Gems buy coin packs and
@@ -943,10 +962,23 @@ function vipActiveAt(profile: { vipUntil?: number | null }, nowMs: number = Date
  * dias) ou de agora, e libera a Moldura VIP GG no inventário. */
 async function grantVip(ctx: Ctx, profileId: number, config: PremiumConfig): Promise<number> {
   const db = ctx.db<typeof schema>();
-  const profile = await loadProfile(ctx, profileId);
-  const base = Math.max(Date.now(), profile.vipUntil ?? 0);
-  const vipUntil = base + config.vip.days * 24 * 60 * 60 * 1000;
-  await db.update(schema.profiles).set({ vipUntil }).where(eq(schema.profiles.id, profileId));
+  await loadProfile(ctx, profileId);
+  // M9 (v3.0): extensão ATÔMICA no banco — compras concorrentes somam
+  // os dois períodos (antes: ler vipUntil, calcular e gravar fazia a
+  // segunda compra sobrescrever a primeira: cobrava 2x, entregava 1x).
+  const now = Date.now();
+  const durMs = config.vip.days * 24 * 60 * 60 * 1000;
+  const rows = await db
+    .update(schema.profiles)
+    .set({
+      vipUntil: sql`CASE WHEN ${schema.profiles.vipUntil} > ${now} THEN ${schema.profiles.vipUntil} + ${durMs} ELSE ${now + durMs} END`,
+    })
+    .where(eq(schema.profiles.id, profileId))
+    .returning({ vipUntil: schema.profiles.vipUntil });
+  const vipUntil = rows[0]?.vipUntil;
+  if (vipUntil === undefined || vipUntil === null) {
+    throw new Error("Não foi possível ativar o VIP GG. Tente de novo.");
+  }
   if (!(await ownsItem(ctx, profileId, "frame-vip"))) {
     await db.insert(schema.inventory).values({ profileId, itemId: "frame-vip" }).catch(() => {});
   }
@@ -1230,12 +1262,26 @@ async function verifyAndCreditOrder(
     };
   }
   const config = await getInfinitePayConfig(ctx);
-  const check = await ctx.executePrivileged(Privileged.infinitePayCheckPayment, {
+  let check = await ctx.executePrivileged(Privileged.infinitePayCheckPayment, {
     handle: config.handle,
     orderNsu: order.orderNsu,
     transactionNsu: order.transactionNsu,
     slug: "",
   });
+  // G8 (v3.0): se um transactionNsu envenenado por webhook antigo
+  // estiver gravado, o payment_check com ele pode não achar o
+  // pagamento. Sem confirmação, tenta de novo SEM o transactionNsu
+  // (só order_nsu) — o valor autenticado da resposta sobrescreve o
+  // gravado mais abaixo quando o pagamento confirma.
+  if (check.ok && !check.paid && order.transactionNsu) {
+    const retry = await ctx.executePrivileged(Privileged.infinitePayCheckPayment, {
+      handle: config.handle,
+      orderNsu: order.orderNsu,
+      transactionNsu: "",
+      slug: "",
+    });
+    if (retry.ok && retry.paid) check = retry;
+  }
   if (!check.ok) {
     return {
       status: order.status,
@@ -1660,7 +1706,7 @@ const shopItemSchema = z.object({
       "wood", "carbon-pro", "gold-engraved", "silver-engraved", "red-flames", "neon-circuit", "crystal", "legend", "elite",
       "trident-regal", "dragon-scales", "pen-gold", "saber-energy", "rocket-art", "glove-art", "umbrella-art", "racket-art", "celery-art",
       "lava", "ice-crystal", "lightning", "phantom-art", "dragonking-art", "phoenix-art", "divine-art", "venom-art", "dragon-stars", "bloodmoon-art", "arcane-art", "ocean-art", "diamond-art", "ice-eternal",
-      "aurora-art", "eclipse-art", "prism-art", "christmas-art", "broom-art", "rocketship-art", "katana-art",
+      "aurora-art", "eclipse-art", "prism-art", "christmas-art", "broom-art", "rocketship-art", "katana-art", "coroa-gg-art", "madeira-nobre-art", "carnaval-art",
     ])
     .optional(),
   felt: z.string().min(1).max(30).optional(),
@@ -1681,12 +1727,13 @@ const shopItemSchema = z.object({
   // Evento de Natal (Versão 2.72): selo "Natal" no card da loja,
   // guirlanda na moldura e feltro natalino da Mesa Natalina
   christmas: z.boolean().optional(),
-  feltPattern: z.enum(["natal"]).optional(),
+  carnival: z.boolean().optional(),
+  feltPattern: z.enum(["natal", "gg"]).optional(),
   modelKey: z.enum(["saiyanicon", "gemframe"]).optional(),
   // arte desenhada da moldura (pente fino B-A5): sem isto, salvar a
   // moldura no Admin apagava o anel de diamantes/medalha/neon dela
   frameArt: z
-    .enum(["none", "neon", "elite", "gold", "crown", "diamond", "prism", "gems", "medal", "christmas", "vip"])
+    .enum(["none", "neon", "elite", "gold", "crown", "diamond", "prism", "gems", "medal", "christmas", "vip", "neon-gg"])
     .optional(),
 });
 
@@ -1853,6 +1900,11 @@ const LEAGUE_SEASON_MS = 30 * 24 * 60 * 60 * 1000;
 // e início da temporada 0.
 const LEAGUE_EPOCH_MS = Date.UTC(2027, 0, 6);
 const LEAGUE_WIN_POINTS = 10;
+/** Sentinela "perfil nunca tocado pela liga" (M13, v3.0): fora do
+ * intervalo de temporadas reais (-1, 0, 1, ...). Default da coluna
+ * desde a migration 0020; a primeira leitura só carimba a temporada
+ * atual, sem prêmio. */
+export const LEAGUE_UNTOUCHED_SEASON = -999;
 const LEAGUE_LOSS_POINTS = 3;
 
 const leagueDivisionSchema = z.object({
@@ -1940,7 +1992,7 @@ async function settleLeagueSeason(ctx: Ctx, profile: ProfileRow): Promise<{
   const db = ctx.db<typeof schema>();
   const config = await getLeagueConfig(ctx);
   const current = leagueSeasonIdOf(Date.now());
-  const oldSeason = profile.leagueSeasonId ?? 0;
+  const oldSeason = profile.leagueSeasonId ?? LEAGUE_UNTOUCHED_SEASON;
   const pointsNow = profile.leaguePoints ?? 0;
   if (oldSeason === current) {
     return {
@@ -1953,14 +2005,18 @@ async function settleLeagueSeason(ctx: Ctx, profile: ProfileRow): Promise<{
       prizeDivision: 0,
     };
   }
-  if (oldSeason === 0) {
+  // M13 (v3.0): "nunca tocado" é a sentinela -999, NÃO a temporada 0
+  // (que é real: 2027-01-06 a 2027-02-05). O 0 legado só é tratado
+  // como intocado enquanto a temporada atual ainda é anterior à 0 —
+  // depois disso, 0 é temporada de verdade e liquida com prêmio.
+  if (oldSeason === LEAGUE_UNTOUCHED_SEASON || (oldSeason === 0 && current < 0)) {
     await db
       .update(schema.profiles)
       .set({ leagueSeasonId: current })
       .where(
         and(
           eq(schema.profiles.id, profile.id),
-          eq(schema.profiles.leagueSeasonId, 0),
+          eq(schema.profiles.leagueSeasonId, oldSeason),
         ),
       );
     return {
@@ -2184,7 +2240,7 @@ const gameEventSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/),
   name: z.string().trim().min(2).max(60),
   nameEn: z.string().trim().min(2).max(60),
-  theme: z.enum(["natal", "padrao"]),
+  theme: z.enum(["natal", "carnaval", "padrao"]),
   enabled: z.boolean(),
   startsAt: z.number().int().min(0),
   endsAt: z.number().int().min(0),
@@ -2236,11 +2292,26 @@ async function saveEventsDoc(ctx: Ctx, doc: EventsDoc): Promise<EventsDoc> {
 function activeEventOf(doc: EventsDoc): GameEvent {
   return doc.events.find((e) => e.id === doc.activeEventId) ?? doc.events[0]!;
 }
-async function getActiveEvent(ctx: Ctx): Promise<GameEvent> {
-  return activeEventOf(await getEventsDoc(ctx));
-}
 function eventActiveAt(event: GameEvent, nowMs: number): boolean {
   return event.enabled && nowMs >= event.startsAt && nowMs < event.endsAt;
+}
+/** v3.0 agendamento: o evento que o JOGADOR vê agora. O ativo manual
+ * manda enquanto estiver na janela; fora dela, um evento ligado cuja
+ * janela começou assume sozinho (o dono agenda Carnaval/Páscoa e não
+ * precisa lembrar de trocar na véspera) e evento futuro nunca aparece
+ * antes da hora. Sem nenhum na janela, devolve o ativo manual com
+ * active=false (banner some, tela diz que acabou). Empate de janelas:
+ * o ativo manual ganha; senão o que começou por último. */
+export function effectiveEventOf(doc: EventsDoc, nowMs: number): GameEvent {
+  const manual = activeEventOf(doc);
+  if (eventActiveAt(manual, nowMs)) return manual;
+  const inWindow = doc.events
+    .filter((e) => e.id !== manual.id && eventActiveAt(e, nowMs))
+    .sort((a, b) => b.startsAt - a.startsAt);
+  return inWindow[0] ?? manual;
+}
+async function getActiveEvent(ctx: Ctx): Promise<GameEvent> {
+  return effectiveEventOf(await getEventsDoc(ctx), Date.now());
 }
 const GENERIC_EVENT_MISSION_IDS = ["evento-jogar", "evento-encaixapar", "evento-online", "evento-vencer"] as const;
 function eventMissionIds(event: GameEvent): readonly string[] {
@@ -2840,7 +2911,7 @@ async function logSecurityEvent(
   kind: string,
   detail: string,
 ): Promise<void> {
-  if (kind === "sessao_invalida_leitura" && profileId !== null) {
+  if (kind === "sessao_invalida_leitura") {
     const dbKey = ctx.db() as object;
     let byProfile = invalidSessionLogByDb.get(dbKey);
     if (!byProfile) {
@@ -2848,9 +2919,9 @@ async function logSecurityEvent(
       invalidSessionLogByDb.set(dbKey, byProfile);
     }
     const now = Date.now();
-    const last = byProfile.get(profileId) ?? 0;
+    const last = byProfile.get(profileId ?? 0) ?? 0;
     if (now - last < INVALID_SESSION_LOG_WINDOW_MS) return;
-    byProfile.set(profileId, now);
+    byProfile.set(profileId ?? 0, now);
     if (byProfile.size > 10_000) {
       for (const [id, at] of byProfile) {
         if (now - at >= INVALID_SESSION_LOG_WINDOW_MS) byProfile.delete(id);
@@ -3023,6 +3094,100 @@ async function recordInfraction(
 // deixar um caminho furar o outro. A gravação é condicional (só avança
 // se a janela e a contagem ainda forem as lidas) e tenta de novo até 3
 // vezes em caso de corrida, como a reserva atômica do recordMatch.
+// G5 (v3.0): nonce de anúncio emitido pelo SERVIDOR, vinculado à
+// sessão autenticada + placement, com tempo mínimo medido no
+// servidor entre emitir e resgatar. O cliente pede startAdView antes
+// de mostrar o anúncio e devolve o nonce no watchAd/watchRouletteAd
+// (ou o relay SSV devolve o mesmo nonce no verifyAdReward — um nonce
+// só credita UMA vez, fechando o crédito duplicado cliente+SSV).
+// Memória do processo (mesma premissa do rate limit/mira ao vivo):
+// restart invalida nonces pendentes e o cliente pede outro.
+// Limite honesto: sem as chaves SSV nativas do dono, o nonce prova
+// tempo+unicidade, NÃO prova que o anúncio rodou — SSV continua
+// pendente. GG_REQUIRE_AD_NONCE=1 torna o nonce obrigatório quando o
+// cliente novo estiver em campo.
+type AdPlacement = "assistir" | "roleta";
+type AdNonceEntry = { profileId: number; placement: AdPlacement; issuedAt: number; expiresAt: number };
+const adNoncesByDb = new WeakMap<object, Map<string, AdNonceEntry>>();
+const AD_NONCE_TTL_MS = 10 * 60_000;
+
+function adNonceMap(ctx: Ctx): Map<string, AdNonceEntry> {
+  const key = ctx.db() as object;
+  let map = adNoncesByDb.get(key);
+  if (!map) {
+    map = new Map();
+    adNoncesByDb.set(key, map);
+  }
+  return map;
+}
+
+function issueAdNonce(ctx: Ctx, profileId: number, placement: AdPlacement): { nonce: string; expiresAt: number } {
+  const map = adNonceMap(ctx);
+  const now = Date.now();
+  // um nonce pendente por perfil+placement: emitir de novo invalida o anterior
+  for (const [nonce, entry] of map) {
+    if (entry.expiresAt <= now || (entry.profileId === profileId && entry.placement === placement)) {
+      map.delete(nonce);
+    }
+  }
+  const nonce = randomUUID();
+  const expiresAt = now + AD_NONCE_TTL_MS;
+  map.set(nonce, { profileId, placement, issuedAt: now, expiresAt });
+  return { nonce, expiresAt };
+}
+
+function consumeAdNonce(
+  ctx: Ctx,
+  profileId: number,
+  placement: AdPlacement,
+  nonce: string,
+): { ok: true } | { ok: false; reason: string } {
+  const map = adNonceMap(ctx);
+  const entry = map.get(nonce);
+  if (!entry) return { ok: false, reason: "nonce desconhecido ou já usado" };
+  if (entry.profileId !== profileId || entry.placement !== placement) {
+    map.delete(nonce);
+    return { ok: false, reason: "nonce de outro perfil/placement" };
+  }
+  const now = Date.now();
+  if (entry.expiresAt <= now) {
+    map.delete(nonce);
+    return { ok: false, reason: "nonce expirado" };
+  }
+  if (now - entry.issuedAt < ANTIXIT_LIMITS.adMinIntervalMs) {
+    // cedo demais: NÃO consome — o cliente pode resgatar quando o
+    // tempo mínimo do servidor tiver passado de verdade
+    return { ok: false, reason: "tempo mínimo de anúncio não cumprido no servidor" };
+  }
+  map.delete(nonce);
+  return { ok: true };
+}
+
+/** Valida o nonce quando ele vem (e exige quando a flag está ligada). */
+async function assertAdNonce(
+  ctx: Ctx,
+  profileId: number,
+  placement: AdPlacement,
+  nonce: string | undefined,
+): Promise<void> {
+  if (!nonce) {
+    if (process.env.GG_REQUIRE_AD_NONCE === "1") {
+      throw new Error("Anúncio sem confirmação do servidor. Tente de novo pelo aplicativo.");
+    }
+    return;
+  }
+  const verdict = consumeAdNonce(ctx, profileId, placement, nonce);
+  if (!verdict.ok) {
+    await logSecurityEvent(
+      ctx,
+      profileId,
+      "anuncio_nonce_invalido",
+      `Resgate de anúncio (${placement}) com nonce recusado: ${verdict.reason}.`,
+    );
+    throw new Error("Não foi possível confirmar o anúncio. Assista até o fim e tente de novo.");
+  }
+}
+
 async function creditAdView(
   ctx: Ctx,
   profileId: number,
@@ -3772,38 +3937,43 @@ async function requireOwnerSession(
   callerProfileId: number,
   sessionToken?: string,
 ): Promise<void> {
-  if (
-    (await isOwnerProfile(ctx, callerProfileId)) &&
-    (await verifySession(ctx, callerProfileId, sessionToken))
-  ) {
+  const sessionValid = await verifySession(ctx, callerProfileId, sessionToken);
+  if (sessionValid && (await isOwnerProfile(ctx, callerProfileId))) {
     return;
+  }
+  // G1 (v3.0): punição SÓ para identidade AUTENTICADA. Sem sessão
+  // válida, o callerProfileId é apenas um id ALEGADO — punir esse id
+  // baniria a vítima indicada pelo atacante. Tentativa não
+  // autenticada = negar + registrar evento SEM atribuir a ninguém
+  // (profileId null; o id alegado vai só no detalhe, p/ forense).
+  if (!sessionValid) {
+    await logSecurityEvent(
+      ctx,
+      null,
+      "admin_negado",
+      `Tentativa de acesso ao Painel Admin sem sessão válida (perfil alegado: ${callerProfileId}). Nenhuma punição aplicada — a identidade não foi provada.`,
+    );
+    throw new Error("Acesso negado — esta função é somente do dono.");
   }
   await logSecurityEvent(
     ctx,
     callerProfileId,
     "admin_negado",
-    "Tentativa de acesso ao Painel Admin por perfil que não é o dono ou sem sessão válida.",
+    "Tentativa de acesso ao Painel Admin por perfil autenticado que não é o dono.",
   );
-  // Versão 2.47: fingir ser o dono é infração GRAVE (ban de 7 dias, ou
-  // permanente em caso de reincidência) — mas SÓ quando dá para atribuir
-  // a tentativa a um perfil real que não é o dono. Quando o chamador
-  // ALEGA ser o dono (id do dono sem token), a identidade é falsificada
-  // e punir aquele id baniria o próprio dono: nesses casos a negação +
-  // o registro são a proteção, sem punição automática.
+  // Autenticado, não é o dono e não é staff: fingir ser o dono é
+  // infração GRAVE (ban de 7 dias, ou permanente em reincidência).
+  // Staff com cargo tentando função só do dono: negado e registrado,
+  // mas SEM punição — ele tem painel legítimo, só passou do limite.
   try {
     const caller = await loadProfileRaw(ctx, callerProfileId);
-    // Staff com cargo tentando função só do dono: negado e registrado,
-    // mas SEM punição — ele tem painel legítimo, só passou do limite.
-    if (
-      !(await isOwnerProfile(ctx, callerProfileId)) &&
-      (await profileRole(ctx, callerProfileId)) !== "admin"
-    ) {
+    if ((await profileRole(ctx, callerProfileId)) !== "admin") {
       await recordInfraction(
         ctx,
         caller.id,
         "grave",
         "admin_falsificado",
-        "Tentativa de ação de Admin sem ser o dono (sem sessão válida do dono).",
+        "Tentativa de ação de Admin sem ser o dono (sessão válida de jogador comum).",
       );
     }
   } catch {
@@ -4115,7 +4285,7 @@ const stateResponse = z.object({
     id: z.string(),
     name: z.string(),
     nameEn: z.string(),
-    theme: z.enum(["natal", "padrao"]),
+    theme: z.enum(["natal", "carnaval", "padrao"]),
     active: z.boolean(),
     startsAt: z.number(),
     endsAt: z.number(),
@@ -4310,8 +4480,11 @@ const MONTH_NAMES_PT = [
   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
 ];
 
-function seasonKeyOf(d: Date): string {
-  return d.toISOString().slice(0, 7); // "YYYY-MM" em UTC: temporada mensal do Rank Global (regra própria, não é o dia do jogador)
+export function seasonKeyOf(d: Date): string {
+  // M15 (v3.0): temporada mensal do Rank Global em America/Sao_Paulo
+  // (UTC-3 fixo, igual ao dia do jogador) — antes era UTC e o ranking
+  // virava às 21h de Brasília do último dia do mês.
+  return new Date(d.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
 }
 
 function currentSeasonKey(): string {
@@ -4321,7 +4494,7 @@ function currentSeasonKey(): string {
 function shiftSeasonKey(key: string, deltaMonths: number): string {
   const [y = 1970, m = 1] = key.split("-").map(Number);
   const d = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
-  return seasonKeyOf(d);
+  return d.toISOString().slice(0, 7);
 }
 
 function seasonLabelPt(key: string): string {
@@ -4329,10 +4502,11 @@ function seasonLabelPt(key: string): string {
   return `${MONTH_NAMES_PT[m - 1] ?? ""} de ${y}`;
 }
 
-/** ISO instant when the given season ends (the 1st of the next month). */
+/** ISO instant when the given season ends (the 1st of the next month,
+ * 00:00 em Brasília = 03:00 UTC — M15). */
 function seasonResetIso(key: string): string {
   const [y = 1970, m = 1] = key.split("-").map(Number);
-  return new Date(Date.UTC(y, m, 1)).toISOString();
+  return new Date(Date.UTC(y, m, 1, 3, 0, 0)).toISOString();
 }
 
 type SeasonStatRow = typeof schema.seasonStats.$inferSelect;
@@ -4504,6 +4678,10 @@ async function applyMatchResult(
      * (ao vivo contra outro usuário) ou "local" (dois no mesmo
      * aparelho). Só "online" alimenta o Rank Global. */
     origin: "ia" | "online" | "local";
+    /** G4 (v3.0): teto restante de recompensa contra IA/local na
+     * janela de 24h (moedas e XP). Online não passa por aqui. */
+    aiCoinsCapRemaining?: number;
+    aiXpCapRemaining?: number;
   },
   nowMs: number,
 ): Promise<{
@@ -4539,8 +4717,16 @@ async function applyMatchResult(
     const t = tRows[0];
     let isParticipant = false;
     try {
-      const br = JSON.parse(t?.bracket ?? "[]") as Array<{ a?: unknown; b?: unknown }>;
-      isParticipant = br.some((m) => m.a === profile.name || m.b === profile.name);
+      const br = JSON.parse(t?.bracket ?? "[]") as Array<{
+        a?: unknown; b?: unknown; aId?: unknown; bId?: unknown;
+      }>;
+      isParticipant = br.some(
+        (m) =>
+          m.aId === profile.id ||
+          m.bId === profile.id ||
+          (m.aId == null && m.a === profile.name) ||
+          (m.bId == null && m.b === profile.name),
+      );
     } catch {
       isParticipant = false;
     }
@@ -4618,6 +4804,18 @@ async function applyMatchResult(
     const cfg = await getPremiumConfig(ctx);
     if (cfg.vip.winBonusPct > 0) {
       coinsEarned += Math.round(((winBase + diffBonus) * cfg.vip.winBonusPct) / 100);
+    }
+  }
+  // G4: teto de recompensa IA/local por janela (recordMatch calcula
+  // o restante a partir do histórico de 24h). A partida continua
+  // registrada (vitória, missões, passe), só moedas/XP param de
+  // pagar além do teto — farm fabricado tem retorno limitado/dia.
+  if (input.origin !== "online") {
+    if (input.aiCoinsCapRemaining !== undefined) {
+      coinsEarned = Math.min(coinsEarned, Math.max(0, input.aiCoinsCapRemaining));
+    }
+    if (input.aiXpCapRemaining !== undefined) {
+      xpEarned = Math.min(xpEarned, Math.max(0, input.aiXpCapRemaining));
     }
   }
   let level = profile.level;
@@ -5217,6 +5415,25 @@ async function touchLiveSession(ctx: Ctx, row: LiveSessionRow, state: LiveState)
   notifyLiveSession(ctx, row.id);
 }
 
+/** G7 (v3.0): devolve a reserva (escrow) da aposta aos dois — usado
+ * quando a sessão nunca vira partida (duplicada na corrida, espera
+ * abandonada, conta apagada). Quem chama garante a chamada única via
+ * CAS de status; a chave de idempotência do ledger é a segunda trava. */
+async function refundWagerEscrow(
+  ctx: Ctx,
+  playerIds: [number, number],
+  amount: number,
+  escrowId: string,
+): Promise<void> {
+  for (const pid of playerIds) {
+    const after = await creditCoins(ctx, pid, amount);
+    await addLedger(ctx, pid, amount, "Aposta devolvida (escrow da partida online)", after ?? amount, {
+      currency: "coins",
+      idempotencyKey: `wager-escrow-refund:${escrowId}:${pid}`,
+    });
+  }
+}
+
 /** Cria a sessão do par (idempotente: devolve a ativa se já existir).
  * playerA é sempre o menor id — o seat é determinístico dos dois
  * lados. A saída é de quem quebrou (`breakerId`), com bola na mão e
@@ -5235,6 +5452,7 @@ async function createLiveSessionForPair(
   tournament?: { id: number; stage: "quarters" | "semis" | "final" } | null,
 ): Promise<LiveSessionRow | null> {
   const db = ctx.db<typeof schema>();
+  if (aId === bId) throw new Error("Você não pode jogar uma partida online contra si mesmo.");
   const existing = await findActiveLiveSessionForPair(ctx, aId, bId, mode);
   const now = Date.now();
   if (existing) {
@@ -5272,24 +5490,81 @@ async function createLiveSessionForPair(
   const playerAId = Math.min(aId, bId);
   const playerBId = Math.max(aId, bId);
   const breakerSeat: LiveSeat = breakerId === playerAId ? 0 : 1;
-  const state = initialLiveState(mode, breakerSeat, now, wager ?? undefined, tournament ?? undefined);
-  const inserted = await db
-    .insert(schema.liveSessions)
-    .values({
-      pairKey: livePairKey(aId, bId, mode),
-      mode,
-      playerAId,
-      playerBId,
-      status: "playing",
-      turnProfileId: breakerId,
-      version: 1,
-      turnDeadlineMs: nextTurnDeadline(now),
-      winnerProfileId: null,
-      state: JSON.stringify(state),
-    })
-    .returning();
+  // G7 (v3.0) ESCROW: a aposta é DEBITADA dos dois na criação da
+  // sessão (débito condicional atômico) — ninguém gasta o valor da
+  // aposta durante a partida e a liquidação paga o pote inteiro ao
+  // vencedor. Se o segundo débito falhar ou a inserção quebrar, a
+  // reserva é devolvida na hora. Janela residual honesta: crash do
+  // processo entre o débito e a inserção deixaria a reserva sem
+  // sessão (ledger "Aposta reservada" identifica o escrowId para
+  // reparo manual no Admin); fechar isso pede transação de banco.
+  let escrowId: string | null = null;
+  if (wager && wager.amount > 0) {
+    escrowId = randomUUID();
+    const debitA = await debitCoins(ctx, aId, wager.amount);
+    if (debitA === null) {
+      throw new Error(
+        `Saldo insuficiente para a aposta desta partida (${wager.amount.toLocaleString("pt-BR")} moedas). Junte mais moedas antes de jogar online.`,
+      );
+    }
+    await addLedger(ctx, aId, -wager.amount, "Aposta reservada (escrow da partida online)", debitA, {
+      currency: "coins",
+      idempotencyKey: `wager-escrow:${escrowId}:${aId}`,
+    });
+    const debitB = await debitCoins(ctx, bId, wager.amount);
+    if (debitB === null) {
+      // só o primeiro foi debitado: devolve só ele
+      const back = await creditCoins(ctx, aId, wager.amount).catch(() => null);
+      await addLedger(ctx, aId, wager.amount, "Aposta devolvida (escrow da partida online)", back ?? wager.amount, {
+        currency: "coins",
+        idempotencyKey: `wager-escrow-refund:${escrowId}:${aId}`,
+      });
+      throw new Error(
+        `Saldo insuficiente para a aposta desta partida (${wager.amount.toLocaleString("pt-BR")} moedas). Junte mais moedas antes de jogar online.`,
+      );
+    }
+    await addLedger(ctx, bId, -wager.amount, "Aposta reservada (escrow da partida online)", debitB, {
+      currency: "coins",
+      idempotencyKey: `wager-escrow:${escrowId}:${bId}`,
+    });
+  }
+  const state = initialLiveState(
+    mode,
+    breakerSeat,
+    now,
+    wager ? { ...wager, escrow: escrowId !== null, escrowId: escrowId ?? undefined } : undefined,
+    tournament ?? undefined,
+  );
+  let inserted;
+  try {
+    inserted = await db
+      .insert(schema.liveSessions)
+      .values({
+        pairKey: livePairKey(aId, bId, mode),
+        mode,
+        playerAId,
+        playerBId,
+        status: "playing",
+        turnProfileId: breakerId,
+        version: 1,
+        turnDeadlineMs: nextTurnDeadline(now),
+        winnerProfileId: null,
+        state: JSON.stringify(state),
+      })
+      .returning();
+  } catch (e) {
+    if (wager && escrowId) {
+      await refundWagerEscrow(ctx, [aId, bId], wager.amount, escrowId).catch(() => undefined);
+    }
+    throw e;
+  }
   const row = inserted[0] ?? null;
-  if (!row) return null;
+  if (!row) {
+    if (wager && escrowId) {
+      await refundWagerEscrow(ctx, [aId, bId], wager.amount, escrowId).catch(() => undefined);
+    }
+    return null;
+  }
   // Corrida: dois criadores ao mesmo tempo geram duas sessões — fica
   // a mais antiga e as outras são abandonadas (nenhuma tacada
   // aconteceu ainda, então nada se perde).
@@ -5306,10 +5581,34 @@ async function createLiveSessionForPair(
   if (actives.length > 1) {
     const keep = actives[0]!;
     for (const extra of actives.slice(1)) {
-      await db
+      // CAS: só quem vira o status devolve o escrow da sessão extra
+      // (os dois criadores debitaram os dois jogadores; a sessão que
+      // fica mantém a reserva dela, a extra é reembolsada uma vez).
+      const flipped = await db
         .update(schema.liveSessions)
         .set({ status: "abandoned", updatedAt: new Date() })
-        .where(eq(schema.liveSessions.id, extra.id));
+        .where(
+          and(
+            eq(schema.liveSessions.id, extra.id),
+            inArray(schema.liveSessions.status, ["waiting", "playing"]),
+          ),
+        )
+        .returning({ id: schema.liveSessions.id });
+      if (flipped[0]) {
+        try {
+          const extraState = parseLiveState(extra);
+          if (extraState.wager?.escrow && extraState.wager.escrowId && extraState.wager.amount > 0) {
+            await refundWagerEscrow(
+              ctx,
+              [extra.playerAId, extra.playerBId],
+              extraState.wager.amount,
+              extraState.wager.escrowId,
+            );
+          }
+        } catch {
+          // estado ilegível: o ledger do escrow identifica a reserva
+        }
+      }
     }
     if (keep.id !== row.id) return keep;
   }
@@ -5401,7 +5700,22 @@ async function finishLiveSession(
     // leva a aposta). Se o perdedor gastou moedas durante a partida,
     // paga o que tem — o saldo nunca fica negativo.
     let wagerPaid = 0;
-    if (state.wager && state.wager.amount > 0) {
+    if (state.wager && state.wager.amount > 0 && state.wager.escrow) {
+      // G7 (v3.0): os dois já pagaram a reserva na criação — o
+      // vencedor recebe o POTE (2x a aposta) e o perdedor não é
+      // debitado de novo. Vale igual para vitória, abandono e
+      // timeout (todos passam por finishLiveSession, reivindicado
+      // uma única vez por versão+status).
+      const pot = state.wager.amount * 2;
+      const winnerAfter = await creditCoins(ctx, winnerProfileId, pot);
+      wagerPaid = state.wager.amount;
+      if (winnerAfter !== null) {
+        await addLedger(ctx, winnerProfileId, pot, `Aposta ao vivo (sessão ${row.id})`, winnerAfter, {
+          currency: "coins",
+          idempotencyKey: `wager-win:${row.id}:${winnerProfileId}`,
+        });
+      }
+    } else if (state.wager && state.wager.amount > 0) {
       const loserFresh = await loadProfile(ctx, loserId);
       const paid = Math.min(Math.max(0, loserFresh.coins), state.wager.amount);
       if (paid > 0) {
@@ -5562,7 +5876,7 @@ async function settleLiveSessionAsAbandonment(
   if (fresh.status === "finished" || fresh.status === "abandoned") return;
   if (fresh.status === "waiting") {
     const db = ctx.db<typeof schema>();
-    await db
+    const flipped = await db
       .update(schema.liveSessions)
       .set({ status: "abandoned", updatedAt: new Date() })
       .where(
@@ -5571,7 +5885,17 @@ async function settleLiveSessionAsAbandonment(
           eq(schema.liveSessions.version, fresh.version),
           eq(schema.liveSessions.status, "waiting"),
         ),
-      );
+      )
+      .returning({ id: schema.liveSessions.id });
+    // G7: sessão em espera que nunca jogou devolve o escrow aos dois
+    if (flipped[0]) {
+      try {
+        const st = parseLiveState(fresh);
+        if (st.wager?.escrow && st.wager.escrowId && st.wager.amount > 0) {
+          await refundWagerEscrow(ctx, [fresh.playerAId, fresh.playerBId], st.wager.amount, st.wager.escrowId);
+        }
+      } catch { /* ledger do escrow identifica a reserva */ }
+    }
     notifyLiveSession(ctx, fresh.id);
     return;
   }
@@ -5828,7 +6152,18 @@ async function markLiveSessionLeft(ctx: Ctx, profileId: number): Promise<void> {
 
 type TournamentRow = typeof schema.tournaments.$inferSelect;
 
-type BracketEntry = { stage: string; a: string; b: string; winner: string | null };
+// G9 (v3.0): a identidade na chave é o profileId (aId/bId/winnerId);
+// o nome é só snapshot de exibição. Chaves antigas sem ids continuam
+// legíveis (fallback por nome só nas vagas legadas).
+type BracketEntry = {
+  stage: string;
+  a: string;
+  b: string;
+  winner: string | null;
+  aId?: number | null;
+  bId?: number | null;
+  winnerId?: number | null;
+};
 
 const tournamentBracketSchema = z.array(
   z.object({
@@ -5836,6 +6171,9 @@ const tournamentBracketSchema = z.array(
     a: z.string(),
     b: z.string(),
     winner: z.string().nullable(),
+    aId: z.number().int().positive().nullable().optional(),
+    bId: z.number().int().positive().nullable().optional(),
+    winnerId: z.number().int().positive().nullable().optional(),
   }),
 );
 
@@ -5875,15 +6213,24 @@ function parseTournamentBracket(raw: string): BracketEntry[] {
   try {
     const v = JSON.parse(raw) as unknown;
     if (!Array.isArray(v)) return [];
-    return v.filter(
-      (m): m is BracketEntry =>
-        typeof m === "object" &&
-        m !== null &&
-        typeof (m as BracketEntry).stage === "string" &&
-        typeof (m as BracketEntry).a === "string" &&
-        typeof (m as BracketEntry).b === "string" &&
-        ((m as BracketEntry).winner === null || typeof (m as BracketEntry).winner === "string"),
-    );
+    const out: BracketEntry[] = [];
+    for (const m of v) {
+      if (
+        typeof m !== "object" || m === null ||
+        typeof (m as BracketEntry).stage !== "string" ||
+        typeof (m as BracketEntry).a !== "string" ||
+        typeof (m as BracketEntry).b !== "string" ||
+        !((m as BracketEntry).winner === null || typeof (m as BracketEntry).winner === "string")
+      ) continue;
+      const e = m as BracketEntry;
+      const idOrNull = (x: unknown): number | null =>
+        typeof x === "number" && Number.isInteger(x) && x > 0 ? x : null;
+      out.push({
+        stage: e.stage, a: e.a, b: e.b, winner: e.winner,
+        aId: idOrNull(e.aId), bId: idOrNull(e.bId), winnerId: idOrNull(e.winnerId),
+      });
+    }
+    return out;
   } catch {
     return [];
   }
@@ -5891,14 +6238,12 @@ function parseTournamentBracket(raw: string): BracketEntry[] {
 
 /** Chave zerada: 8 vagas vazias esperando jogadores de verdade. */
 function emptyTournamentBracket(): BracketEntry[] {
+  const empty = (stage: string): BracketEntry => ({
+    stage, a: "A definir", b: "A definir", winner: null, aId: null, bId: null, winnerId: null,
+  });
   return [
-    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
-    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
-    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
-    { stage: "quarters", a: "A definir", b: "A definir", winner: null },
-    { stage: "semis", a: "A definir", b: "A definir", winner: null },
-    { stage: "semis", a: "A definir", b: "A definir", winner: null },
-    { stage: "final", a: "A definir", b: "A definir", winner: null },
+    empty("quarters"), empty("quarters"), empty("quarters"), empty("quarters"),
+    empty("semis"), empty("semis"), empty("final"),
   ];
 }
 
@@ -5908,8 +6253,20 @@ function tournamentSlotsFilled(bracket: BracketEntry[]): number {
     .reduce((n, m) => n + (m.a !== "A definir" ? 1 : 0) + (m.b !== "A definir" ? 1 : 0), 0);
 }
 
-function tournamentHasPlayer(bracket: BracketEntry[], name: string): boolean {
-  return bracket.some((m) => m.a === name || m.b === name);
+/** G9: o perfil está na chave? Por profileId quando a vaga tem id;
+ * nome só como fallback da vaga legada (sem id). Nome duplicado de
+ * outro jogador não conta como inscrição quando a vaga tem id. */
+function tournamentHasProfile(
+  bracket: BracketEntry[],
+  profile: { id: number; name: string },
+): boolean {
+  return bracket.some(
+    (m) =>
+      m.aId === profile.id ||
+      m.bId === profile.id ||
+      (m.aId == null && m.a === profile.name) ||
+      (m.bId == null && m.b === profile.name),
+  );
 }
 
 function parseInvitedIds(raw: string): number[] {
@@ -5937,7 +6294,7 @@ function tournamentEligibility(
   if (t.status === "finished") return "Este torneio já terminou.";
   if (t.status === "cancelled") return "Este torneio foi encerrado.";
   if (t.status !== "open") return "Este torneio não está com inscrições abertas.";
-  if (tournamentHasPlayer(bracket, profile.name)) return "Você já está inscrito neste torneio.";
+  if (tournamentHasProfile(bracket, profile)) return "Você já está inscrito neste torneio.";
   const invited = parseInvitedIds(t.invitedIds);
   const invitedOk = invited.length === 0 || invited.includes(profile.id);
   const levelOk = t.minLevel === null || profile.level >= t.minLevel;
@@ -6086,16 +6443,38 @@ async function deleteProfileData(ctx: Ctx, profile: ProfileRow): Promise<void> {
     .set({ guestProfileId: null })
     .where(eq(schema.gameInvites.guestProfileId, id));
   // sessões ao vivo encerradas somem; uma ativa vira abandonada (o
-  // adversário não fica preso numa partida com conta apagada)
-  await db
-    .update(schema.liveSessions)
-    .set({ status: "abandoned", updatedAt: new Date() })
+  // adversário não fica preso numa partida com conta apagada).
+  // G7: o escrow de sessão ativa é devolvido aos dois antes de
+  // abandonar (CAS por sessão = devolução exatamente uma vez).
+  const activeSessions = await db
+    .select()
+    .from(schema.liveSessions)
     .where(
       and(
         or(eq(schema.liveSessions.playerAId, id), eq(schema.liveSessions.playerBId, id)),
         inArray(schema.liveSessions.status, ["waiting", "playing"]),
       ),
     );
+  for (const sess of activeSessions) {
+    const flipped = await db
+      .update(schema.liveSessions)
+      .set({ status: "abandoned", updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.liveSessions.id, sess.id),
+          inArray(schema.liveSessions.status, ["waiting", "playing"]),
+        ),
+      )
+      .returning({ id: schema.liveSessions.id });
+    if (flipped[0]) {
+      try {
+        const st = parseLiveState(sess);
+        if (st.wager?.escrow && st.wager.escrowId && st.wager.amount > 0) {
+          await refundWagerEscrow(ctx, [sess.playerAId, sess.playerBId], st.wager.amount, st.wager.escrowId);
+        }
+      } catch { /* ledger do escrow identifica a reserva */ }
+    }
+  }
   await db
     .delete(schema.liveSessions)
     .where(or(eq(schema.liveSessions.playerAId, id), eq(schema.liveSessions.playerBId, id)));
@@ -6110,7 +6489,7 @@ async function deleteProfileData(ctx: Ctx, profile: ProfileRow): Promise<void> {
       role: "player",
       roleGrantedAt: 0,
       leaguePoints: 0,
-      leagueSeasonId: 0,
+      leagueSeasonId: LEAGUE_UNTOUCHED_SEASON,
       leagueBestDivision: 0,
       lastSeenAt: 0,
       deleted: 1,
@@ -6207,7 +6586,7 @@ export const Actions = {
       try {
         inserted = await db
           .insert(schema.profiles)
-          .values({ name: args.name, email: args.email, passwordHash, avatar, coins: startingCoins, deviceId })
+          .values({ name: args.name, email: args.email, passwordHash, avatar, coins: startingCoins, deviceId, leagueSeasonId: LEAGUE_UNTOUCHED_SEASON })
           .returning({ id: schema.profiles.id });
       } catch (e) {
         // M6: a checagem acima não fecha a corrida entre dois
@@ -6342,12 +6721,15 @@ export const Actions = {
   }),
 
   // ------------------------------------------------- migração / sessão --
-  // Versão 2.53 (C1/M6): perfis legados (pré-2.40, sem e-mail nem senha)
-  // não têm como provar identidade — e sem sessão, as ações mutantes
-  // passam a recusá-los. Esta ação é a saída: define e-mail + senha
-  // UMA VEZ, só para perfis que nunca tiveram senha, e devolve a
-  // sessão. Conta que já tem senha não passa por aqui (usa o login).
-  // O e-mail precisa ser único — duplicado vira erro amigável.
+  // Versão 2.53 (C1/M6): perfis legados (pré-2.40, sem e-mail nem senha).
+  // G6 (v3.0): a migração aberta foi FECHADA — conhecer o id (enumerável
+  // nos diretórios) não basta mais para tomar a conta. Só define
+  // e-mail+senha quem prova identidade: sessão válida DO PRÓPRIO perfil
+  // legado (aparelho que ainda está logado) ou o dono autenticado
+  // (callerProfileId + sessão do dono, recuperação assistida). Sem
+  // prova, nada é gravado e a conta NÃO é apagada: o caminho seguro de
+  // recuperação (ex.: código fora de banda) é decisão do dono — até lá,
+  // a conta legada fica congelada, não tomável.
   setProfilePassword: defineAction({
     description:
       "One-time migration for legacy profiles created before e-mail/password sign-up: sets the profile's e-mail and password once and returns a login session. Only works on profiles that never had a password.",
@@ -6361,11 +6743,33 @@ export const Actions = {
         .max(80)
         .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Digite um e-mail válido."),
       password: z.string().min(4).max(72),
+      // G6 (v3.0): prova de identidade — sessão do próprio perfil
+      // legado, ou sessão do dono (callerProfileId) assistindo.
+      sessionToken: z.string().min(8).max(128).optional(),
+      callerProfileId: z.number().int().positive().optional(),
     }),
     response: z.object({ profileId: z.number(), sessionToken: z.string() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       checkRateLimit(`set-password:${args.profileId}`, 5, 60 * 60_000);
+      const ownSession = await verifySession(ctx, args.profileId, args.sessionToken);
+      const ownerAssisted =
+        !ownSession &&
+        args.callerProfileId !== undefined &&
+        args.callerProfileId !== args.profileId &&
+        (await isOwnerProfile(ctx, args.callerProfileId)) &&
+        (await verifySession(ctx, args.callerProfileId, args.sessionToken));
+      if (!ownSession && !ownerAssisted) {
+        await logSecurityEvent(
+          ctx,
+          null,
+          "migracao_legado_negada",
+          `setProfilePassword sem prova de identidade (perfil alegado: ${args.profileId}). Nada gravado.`,
+        );
+        throw new Error(
+          "Esta conta antiga precisa de recuperação assistida pelo dono do jogo para definir e-mail e senha. Fale com o suporte do GG Bilhar.",
+        );
+      }
       const profile = await loadProfileRaw(ctx, args.profileId);
       if (profile.passwordHash) {
         throw new Error("Esta conta já tem senha. Use o login com e-mail e senha.");
@@ -6556,68 +6960,44 @@ export const Actions = {
       "Returns the full game state for a profile: wallet, inventory, missions, achievements and ledger.",
     request: z.object({
       profileId: z.number().int().positive(),
-      // Versão 2.53 (C1): quem chama se identifica. Conta COM senha
-      // exige sessão válida do próprio perfil; perfil legado sem senha
-      // continua legível sem token até migrar. Ler OUTRO perfil só com
-      // sessão válida do dono.
+      // Quem chama se identifica. G6 (v3.0): TODA conta — inclusive a
+      // legada sem senha — exige sessão válida do próprio perfil para
+      // ler o estado completo (carteira/ledger); ler OUTRO perfil só
+      // com sessão válida do dono. Sem token, nada é exposto.
       callerProfileId: z.number().int().positive().optional(),
       sessionToken: z.string().min(8).max(128).optional(),
     }),
     response: stateResponse,
     async handler(ctx, args): Promise<z.infer<typeof stateResponse>> {
-      // Versão 2.53 (C1/M-08): a leitura do PRÓPRIO perfil agora exige
-      // sessão válida quando a conta tem senha. Perfis legados sem
-      // senha continuam liberados (modo legado) até passarem pela
-      // migração (setProfilePassword) — mas sem identificação alguma,
-      // conta com senha não é lida. Leitura de OUTRO perfil continua
-      // só para o dono com sessão válida.
       const target = await loadProfileRaw(ctx, args.profileId);
-      const targetHasPassword = (target.passwordHash ?? "").length > 0;
-      if (args.callerProfileId !== undefined) {
-        if (args.callerProfileId !== args.profileId) {
-          const isOwner = await isOwnerProfile(ctx, args.callerProfileId);
-          const tokenOk = await verifySession(ctx, args.callerProfileId, args.sessionToken);
-          if (!isOwner || !tokenOk) {
-            await logSecurityEvent(
-              ctx,
-              args.callerProfileId,
-              "leitura_outro_perfil",
-              `getState do perfil ${args.profileId} pedido pelo perfil ${args.callerProfileId} sem sessão válida de dono.`,
-            );
-            throw new Error("Você só pode ver os dados do seu próprio perfil.");
-          }
-        } else if (targetHasPassword) {
-          const tokenOk = await verifySession(ctx, args.callerProfileId, args.sessionToken);
-          if (!tokenOk) {
-            await logSecurityEvent(
-              ctx,
-              args.callerProfileId,
-              "sessao_invalida_leitura",
-              "getState com sessionToken inválido ou expirado (sessão exigida; entre de novo para renovar).",
-            );
-            throw new Error("Sessão expirada. Entre de novo para continuar.");
-          }
-        }
-      } else if (targetHasPassword) {
-        // sem callerProfileId, um token válido DO PRÓPRIO perfil
-        // prova a identidade do mesmo jeito (antes devolvia "Sessão
-        // expirada" mesmo com token válido — observação da frente D)
-        const tokenOk = await verifySession(ctx, args.profileId, args.sessionToken);
-        if (!tokenOk) {
-          throw new Error("Sessão expirada. Entre de novo para continuar.");
-        }
+      const selfAuthorized = await verifySession(ctx, args.profileId, args.sessionToken);
+      const ownerReadingOther =
+        !selfAuthorized &&
+        args.callerProfileId !== undefined &&
+        args.callerProfileId !== args.profileId &&
+        (await isOwnerProfile(ctx, args.callerProfileId)) &&
+        (await verifySession(ctx, args.callerProfileId, args.sessionToken));
+      if (!selfAuthorized && !ownerReadingOther) {
+        await logSecurityEvent(
+          ctx,
+          null,
+          "sessao_invalida_leitura",
+          `getState sem sessão válida (perfil alegado: ${args.profileId}). Estado não exposto.`,
+        );
+        throw new Error(
+          (target.passwordHash ?? "").length > 0
+            ? "Sessão expirada. Entre de novo para continuar."
+            : "Esta conta antiga precisa de recuperação assistida pelo dono do jogo. Fale com o suporte do GG Bilhar.",
+        );
       }
       const state = await buildState(ctx, args.profileId, {
-        claimSalary:
-          args.callerProfileId === undefined ||
-          args.callerProfileId === args.profileId,
+        claimSalary: selfAuthorized,
       });
       // Presença (v2.76): ler o PRÓPRIO estado conta como atividade;
       // o dono lendo outro perfil não marca o outro como online.
-      if (args.callerProfileId === undefined || args.callerProfileId === args.profileId) {
+      if (selfAuthorized) {
         await touchPresence(ctx, args.profileId);
         // v2.78: abrir o jogo renova a validade da sessão (deslizante)
-        // — uso frequente nunca cai para o login.
         await renewSessionIfNeeded(ctx, args.profileId, args.sessionToken);
       }
       return state;
@@ -7058,16 +7438,24 @@ export const Actions = {
       const base = await getSetting(ctx, "dailyReward");
       const newStreak = streakAfter(profile.lastDaily, profile.loginStreak ?? 0);
       const { day, coins: reward, gems: gemReward } = streakReward(base, newStreak);
-      const coins = profile.coins + reward;
-      const gems = profile.gems + gemReward;
       // atomic flip (GG AntiXit V1): the UPDATE only lands while
       // last_daily is still not today, so two concurrent claims can
-      // never both pay — the loser gets no row back and is rejected
+      // never both pay — the loser gets no row back and is rejected.
+      // M22 (v3.0): o crédito é INCREMENTO no mesmo UPDATE
+      // (coins = coins + X) — gravar saldo absoluto lido antes
+      // sobrescrevia gasto/crédito concorrente (lost-update).
       const flipped = await db
         .update(schema.profiles)
-        .set({ coins, gems, lastDaily: todayKey(), loginStreak: newStreak })
+        .set({
+          coins: sql`${schema.profiles.coins} + ${reward}`,
+          gems: sql`${schema.profiles.gems} + ${gemReward}`,
+          lastDaily: todayKey(),
+          loginStreak: newStreak,
+        })
         .where(and(eq(schema.profiles.id, profile.id), ne(schema.profiles.lastDaily, todayKey()), ne(schema.profiles.lastDaily, tomorrowKey())))
-        .returning({ id: schema.profiles.id });
+        .returning({ id: schema.profiles.id, coins: schema.profiles.coins, gems: schema.profiles.gems });
+      const coins = flipped[0]?.coins ?? profile.coins + reward;
+      const gems = flipped[0]?.gems ?? profile.gems + gemReward;
       if (flipped.length === 0) {
         await logSecurityEvent(ctx, profile.id, "diario_repetido", "claimDaily concorrente recusado pela trava atômica");
         throw new Error("Recompensa diária já coletada hoje.");
@@ -7416,6 +7804,12 @@ export const Actions = {
           throw new Error("Este item é do Evento de Natal e só está à venda durante o evento.");
         }
       }
+      if (CARNIVAL_ITEM_IDS.has(args.itemId)) {
+        const event = await getActiveEvent(ctx);
+        if (!(event.theme === "carnaval" && eventActiveAt(event, Date.now()))) {
+          throw new Error("Este item é do Evento de Carnaval GG e só está à venda durante o evento.");
+        }
+      }
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       const owned = await db
@@ -7612,13 +8006,23 @@ export const Actions = {
       // which two concurrent calls could both read as "old enough"
       // before either one wrote the new stamp.
       const nowMs = Date.now();
+      // G4 (v3.0): duração mínima plausível pela telemetria — cada
+      // tacada relatada exige ~4s de partida real desde o registro
+      // anterior (mirar + física + vez da IA), com piso de 20s e
+      // teto de 120s. Vitória fabricada com muitas tacadas não cabe
+      // mais no intervalo fixo de 20s; partida legítima (tacadas a
+      // cada 5-15s) passa folgada.
+      const plausibleMs = Math.min(
+        120_000,
+        Math.max(ANTIXIT.matchMinIntervalMs, args.shots.length * 4_000),
+      );
       const reservation = await db
         .update(schema.profiles)
         .set({ lastMatchAt: nowMs })
         .where(
           and(
             eq(schema.profiles.id, profile.id),
-            lt(schema.profiles.lastMatchAt, nowMs - ANTIXIT.matchMinIntervalMs),
+            lt(schema.profiles.lastMatchAt, nowMs - plausibleMs),
           ),
         )
         .returning({ id: schema.profiles.id });
@@ -7627,7 +8031,7 @@ export const Actions = {
           ctx,
           profile.id,
           "partida_rapida_ou_concorrente",
-          `recordMatch recusado: intervalo mínimo de ${ANTIXIT.matchMinIntervalMs / 1000}s não cumprido ou solicitação concorrente.${riskNote(["rapid_match"])}`,
+          `recordMatch recusado: intervalo mínimo plausível de ${plausibleMs / 1000}s (${args.shots.length} tacadas relatadas) não cumprido ou solicitação concorrente.${riskNote(["rapid_match"])}`,
         );
         throw new Error(
           `${ANTIXIT.name}: aguarde o intervalo mínimo entre registros. Jogue a partida até o fim antes de registrar outra.`,
@@ -7777,6 +8181,38 @@ export const Actions = {
           JSON.stringify({ acao: "recordMatch", partidasUltimos10min: recentMatches.length + 1 }),
         );
       }
+      // G4 (v3.0): teto de recompensa contra IA/local em 24h —
+      // 6.000 moedas e 4.000 XP por janela móvel (bem acima de um
+      // dia forte legítimo: ~28 vitórias no médio). Além do teto a
+      // partida registra normalmente, mas moedas/XP param de pagar.
+      // Limite honesto: sem replay/física no servidor, vitória
+      // plausível isolada continua indistinguível — o teto limita o
+      // DANO diário do farm, não prova a partida.
+      const AI_COINS_CAP_24H = 6_000;
+      const AI_XP_CAP_24H = 4_000;
+      const aiHistory = await db
+        .select({
+          coinsEarned: schema.matchHistory.coinsEarned,
+          xpEarned: schema.matchHistory.xpEarned,
+        })
+        .from(schema.matchHistory)
+        .where(
+          and(
+            eq(schema.matchHistory.profileId, profile.id),
+            inArray(schema.matchHistory.origin, ["ia", "local"]),
+            gt(schema.matchHistory.createdAt, new Date(nowMs - 24 * 60 * 60 * 1000)),
+          ),
+        );
+      const aiCoins24h = aiHistory.reduce((sum, r) => sum + Math.max(0, r.coinsEarned), 0);
+      const aiXp24h = aiHistory.reduce((sum, r) => sum + Math.max(0, r.xpEarned), 0);
+      if (aiCoins24h >= AI_COINS_CAP_24H || aiXp24h >= AI_XP_CAP_24H) {
+        await logSecurityEvent(
+          ctx,
+          profile.id,
+          "teto_recompensa_ia",
+          `recordMatch no teto de recompensa IA/24h (moedas ${aiCoins24h}/${AI_COINS_CAP_24H}, XP ${aiXp24h}/${AI_XP_CAP_24H}) — partida registrada sem pagar além do teto.`,
+        );
+      }
       const result = await applyMatchResult(
         ctx,
         profile,
@@ -7791,6 +8227,8 @@ export const Actions = {
           // Versão 2.48: partida contra a IA (ou local, no mesmo
           // aparelho) não alimenta o Rank Global — só online conta.
           origin: args.difficulty === "local" ? "local" : "ia",
+          aiCoinsCapRemaining: AI_COINS_CAP_24H - aiCoins24h,
+          aiXpCapRemaining: AI_XP_CAP_24H - aiXp24h,
         },
         nowMs,
       );
@@ -8003,64 +8441,84 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
-      const rows = await db
-        .select()
-        .from(schema.tournaments)
-        .where(eq(schema.tournaments.id, args.tournamentId))
-        .limit(1);
-      const t = rows[0];
-      if (!t) throw new Error("Torneio não encontrado.");
-      const bracket = parseTournamentBracket(t.bracket);
-      const reason = tournamentEligibility(t, profile, bracket);
-      if (reason) {
-        await logSecurityEvent(
-          ctx,
-          profile.id,
-          "torneio_entrada_negada",
-          `Entrada no torneio ${t.id} negada: ${reason}`,
-        );
-        throw new Error(reason);
-      }
-      // um jogador só pode estar num torneio aberto/em andamento por vez
-      const others = await db
-        .select()
-        .from(schema.tournaments)
-        .where(inArray(schema.tournaments.status, ["open", "active"]));
-      for (const o of others) {
-        if (o.id === t.id) continue;
-        if (tournamentHasPlayer(parseTournamentBracket(o.bracket), profile.name)) {
-          throw new Error(
-            "Você já está inscrito em outro torneio em andamento — termine ele antes de entrar neste.",
+      // G9 (v3.0): inscrição com CAS na chave — entradas concorrentes
+      // não se sobrescrevem mais (antes: ler, preencher e gravar sem
+      // trava perdia a inscrição de quem gravou primeiro). A vaga
+      // grava nome (exibição) E profileId (identidade).
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const rows = await db
+          .select()
+          .from(schema.tournaments)
+          .where(eq(schema.tournaments.id, args.tournamentId))
+          .limit(1);
+        const t = rows[0];
+        if (!t) throw new Error("Torneio não encontrado.");
+        const bracket = parseTournamentBracket(t.bracket);
+        const reason = tournamentEligibility(t, profile, bracket);
+        if (reason) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "torneio_entrada_negada",
+            `Entrada no torneio ${t.id} negada: ${reason}`,
           );
+          throw new Error(reason);
         }
+        // um jogador só pode estar num torneio aberto/em andamento por vez
+        const others = await db
+          .select()
+          .from(schema.tournaments)
+          .where(inArray(schema.tournaments.status, ["open", "active"]));
+        for (const o of others) {
+          if (o.id === t.id) continue;
+          if (tournamentHasProfile(parseTournamentBracket(o.bracket), profile)) {
+            throw new Error(
+              "Você já está inscrito em outro torneio em andamento — termine ele antes de entrar neste.",
+            );
+          }
+        }
+        // primeira vaga vazia das quartas (vagas 1–8, na ordem)
+        let slot = 0;
+        let n = 0;
+        for (const m of bracket) {
+          if (m.stage !== "quarters") continue;
+          n += 1;
+          if (m.a === "A definir") {
+            m.a = profile.name;
+            m.aId = profile.id;
+            slot = n;
+            break;
+          }
+          n += 1;
+          if (m.b === "A definir") {
+            m.b = profile.name;
+            m.bId = profile.id;
+            slot = n;
+            break;
+          }
+        }
+        if (slot === 0) throw new Error("As 8 vagas já foram preenchidas.");
+        const filled = tournamentSlotsFilled(bracket);
+        const status = filled >= 8 ? "active" : "open";
+        const saved = await db
+          .update(schema.tournaments)
+          .set({ bracket: JSON.stringify(bracket), status })
+          .where(
+            and(
+              eq(schema.tournaments.id, t.id),
+              eq(schema.tournaments.bracket, t.bracket),
+              eq(schema.tournaments.status, t.status),
+            ),
+          )
+          .returning({ id: schema.tournaments.id });
+        if (saved[0]) {
+          ctx.invalidateQueries();
+          return { tournamentId: t.id, slot, status };
+        }
+        // outra entrada gravou primeiro: relê e tenta a próxima vaga
+        await new Promise((r) => setTimeout(r, 10 + Math.random() * 30));
       }
-      // primeira vaga vazia das quartas (vagas 1–8, na ordem)
-      let slot = 0;
-      let n = 0;
-      for (const m of bracket) {
-        if (m.stage !== "quarters") continue;
-        n += 1;
-        if (m.a === "A definir") {
-          m.a = profile.name;
-          slot = n;
-          break;
-        }
-        n += 1;
-        if (m.b === "A definir") {
-          m.b = profile.name;
-          slot = n;
-          break;
-        }
-      }
-      if (slot === 0) throw new Error("As 8 vagas já foram preenchidas.");
-      const filled = tournamentSlotsFilled(bracket);
-      const status = filled >= 8 ? "active" : "open";
-      await db
-        .update(schema.tournaments)
-        .set({ bracket: JSON.stringify(bracket), status })
-        .where(eq(schema.tournaments.id, t.id));
-      ctx.invalidateQueries();
-      return { tournamentId: t.id, slot, status };
+      throw new Error("Muita gente entrando ao mesmo tempo — tente de novo em instantes.");
     },
   }),
 
@@ -8095,7 +8553,7 @@ export const Actions = {
             ...toTournamentView(r),
             canEnter: reason === null,
             enterReason: reason,
-            joined: tournamentHasPlayer(bracket, profile.name),
+            joined: tournamentHasProfile(bracket, profile),
             slotsFilled: tournamentSlotsFilled(bracket),
           };
         }),
@@ -8138,14 +8596,19 @@ export const Actions = {
         throw new Error("O torneio ainda não começou — a chave só avança depois das inscrições fecharem.");
       }
       // só quem está inscrito salva a chave
-      if (!tournamentHasPlayer(parseTournamentBracket(t.bracket), profile.name)) {
+      if (!tournamentHasProfile(parseTournamentBracket(t.bracket), profile)) {
         throw new Error("Só quem está inscrito neste torneio pode atualizar a chave.");
       }
-      const bracket = args.bracket;
-      const quarters = bracket.filter((b) => b.stage === "quarters");
-      const semis = bracket.filter((b) => b.stage === "semis");
-      const finals = bracket.filter((b) => b.stage === "final");
-      if (quarters.length !== 4 || semis.length !== 2 || finals.length !== 1) {
+      // G9 (v3.0): a chave é DERIVADA no servidor. O cliente só
+      // informa os vencedores; os confrontos das quartas vêm da chave
+      // gravada (trocar jogador é recusado), semis/final são montadas
+      // dos vencedores da fase anterior, winnerId sai dos ids da vaga
+      // (nunca do que o cliente alega) e vencedor já gravado não volta
+      // atrás. A gravação é CAS sobre a chave lida.
+      const clientQ = args.bracket.filter((b) => b.stage === "quarters");
+      const clientS = args.bracket.filter((b) => b.stage === "semis");
+      const clientF = args.bracket.filter((b) => b.stage === "final");
+      if (clientQ.length !== 4 || clientS.length !== 2 || clientF.length !== 1) {
         await logSecurityEvent(
           ctx,
           profile.id,
@@ -8154,53 +8617,130 @@ export const Actions = {
         );
         throw new Error("A chave do torneio precisa ter 4 quartas, 2 semifinais e 1 final.");
       }
-      // o avanço precisa fechar: cada vaga da próxima fase é o vencedor
-      // do confronto certo da fase anterior (Q1→S1.a, Q2→S1.b, Q3→S2.a,
-      // Q4→S2.b, S1→F.a, S2→F.b). Vaga vazia ("A definir") vale.
-      const expectSlot = (slot: string, expected: string | null): boolean =>
-        slot === "A definir" || expected === null || slot === expected;
-      if (
-        !expectSlot(semis[0]!.a, quarters[0]!.winner) ||
-        !expectSlot(semis[0]!.b, quarters[1]!.winner) ||
-        !expectSlot(semis[1]!.a, quarters[2]!.winner) ||
-        !expectSlot(semis[1]!.b, quarters[3]!.winner) ||
-        !expectSlot(finals[0]!.a, semis[0]!.winner) ||
-        !expectSlot(finals[0]!.b, semis[1]!.winner)
-      ) {
-        await logSecurityEvent(
-          ctx,
-          profile.id,
-          "chave_torneio_invalida",
-          `updateTournament com avanço fora da ordem no torneio ${t.id}${riskNote(["invalid_payload"])}`,
-        );
-        throw new Error("A chave não fecha: quem venceu a fase anterior precisa avançar para a próxima.");
+      const stored = parseTournamentBracket(t.bracket);
+      const storedQ = stored.filter((b) => b.stage === "quarters");
+      const storedS = stored.filter((b) => b.stage === "semis");
+      const storedF = stored.filter((b) => b.stage === "final");
+      if (storedQ.length !== 4 || storedS.length !== 2 || storedF.length !== 1) {
+        throw new Error("A chave gravada deste torneio está incompleta — fale com o dono do jogo.");
       }
-      // cada vencedor precisa ser um dos dois do confronto E ter a
-      // vitória daquela fase registrada no histórico (partida ao vivo
-      // real — o chaveamento enviado pelo cliente não basta)
+      const invalidBracket = async (detail: string, msg: string): Promise<never> => {
+        await logSecurityEvent(ctx, profile.id, "chave_torneio_invalida", `${detail}${riskNote(["invalid_payload"])}`);
+        throw new Error(msg);
+      };
+      // Resolve o vencedor de um confronto a partir do cliente,
+      // validando contra os dois jogadores DA VAGA GRAVADA.
+      const resolveWinner = async (
+        entry: BracketEntry,
+        client: { winner: string | null; winnerId?: number | null },
+      ): Promise<{ winner: string | null; winnerId: number | null }> => {
+        if (entry.winner) {
+          // vencedor gravado é definitivo
+          if (client.winner && client.winner !== entry.winner) {
+            await invalidBracket(
+              `updateTournament tentou trocar vencedor gravado ${entry.winner} por ${client.winner} (${entry.stage}) no torneio ${t.id}`,
+              "Um vencedor já registrado na chave não pode ser trocado.",
+            );
+          }
+          return { winner: entry.winner, winnerId: entry.winnerId ?? null };
+        }
+        if (!client.winner && client.winnerId == null) return { winner: null, winnerId: null };
+        if (client.winnerId != null) {
+          if (client.winnerId === entry.aId) return { winner: entry.a, winnerId: entry.aId };
+          if (client.winnerId === entry.bId) return { winner: entry.b, winnerId: entry.bId };
+          await invalidBracket(
+            `updateTournament: winnerId ${client.winnerId} não jogou o confronto ${entry.a} x ${entry.b} (${entry.stage}) no torneio ${t.id}`,
+            "O vencedor precisa ser um dos dois jogadores do confronto.",
+          );
+        }
+        const name = client.winner!;
+        if (name !== entry.a && name !== entry.b) {
+          await invalidBracket(
+            `updateTournament: vencedor ${name} não jogou o confronto ${entry.a} x ${entry.b} (${entry.stage}) no torneio ${t.id}`,
+            "O vencedor precisa ser um dos dois jogadores do confronto.",
+          );
+        }
+        if (entry.a === entry.b && entry.aId != null && entry.bId != null && entry.aId !== entry.bId) {
+          await invalidBracket(
+            `updateTournament: vencedor ambíguo por nome duplicado (${name}) no torneio ${t.id}`,
+            "Há dois jogadores com o mesmo nome neste confronto — atualize o aplicativo para registrar o vencedor.",
+          );
+        }
+        return {
+          winner: name,
+          winnerId: name === entry.a ? (entry.aId ?? null) : (entry.bId ?? null),
+        };
+      };
+      const quarters: BracketEntry[] = [];
+      for (let i = 0; i < 4; i++) {
+        const st = storedQ[i]!;
+        const cl = clientQ[i]!;
+        if (cl.a !== st.a || cl.b !== st.b) {
+          await invalidBracket(
+            `updateTournament tentou trocar jogadores das quartas (${st.a} x ${st.b} -> ${cl.a} x ${cl.b}) no torneio ${t.id}`,
+            "Os confrontos das quartas são fixos — só o vencedor avança.",
+          );
+        }
+        const w = await resolveWinner(st, cl);
+        quarters.push({ ...st, winner: w.winner, winnerId: w.winnerId });
+      }
+      const advance = (
+        stage: string,
+        left: BracketEntry,
+        right: BracketEntry,
+        client: { a: string; b: string; winner: string | null; winnerId?: number | null },
+        storedEntry: BracketEntry,
+      ): Promise<BracketEntry> => (async () => {
+        const a = left.winner ?? "A definir";
+        const b = right.winner ?? "A definir";
+        const aId = left.winner ? (left.winnerId ?? null) : null;
+        const bId = right.winner ? (right.winnerId ?? null) : null;
+        const expectSlot = (slot: string, expected: string): boolean =>
+          slot === "A definir" || slot === expected;
+        if (!expectSlot(client.a, a) || !expectSlot(client.b, b)) {
+          await invalidBracket(
+            `updateTournament com avanço fora da ordem no torneio ${t.id} (${stage}: ${client.a} x ${client.b}, esperado ${a} x ${b})`,
+            "A chave não fecha: quem venceu a fase anterior precisa avançar para a próxima.",
+          );
+        }
+        const entry: BracketEntry = {
+          stage, a, b, aId, bId,
+          winner: storedEntry.winner, winnerId: storedEntry.winnerId ?? null,
+        };
+        const w = await resolveWinner(entry, client);
+        return { ...entry, winner: w.winner, winnerId: w.winnerId };
+      })();
+      const semis: BracketEntry[] = [
+        await advance("semis", quarters[0]!, quarters[1]!, clientS[0]!, storedS[0]!),
+        await advance("semis", quarters[2]!, quarters[3]!, clientS[1]!, storedS[1]!),
+      ];
+      const finals: BracketEntry[] = [
+        await advance("final", semis[0]!, semis[1]!, clientF[0]!, storedF[0]!),
+      ];
+      const bracket: BracketEntry[] = [...quarters, ...semis, ...finals];
+      // cada vencedor precisa ter a vitória daquela fase registrada
+      // no histórico — por profileId quando a vaga tem id (nome
+      // duplicado não prova nada), nome só no legado sem id.
       for (const m of bracket) {
         if (!m.winner) continue;
-        if (m.winner !== m.a && m.winner !== m.b) {
-          await logSecurityEvent(
-            ctx,
-            profile.id,
-            "vencedor_torneio_invalido",
-            `updateTournament: vencedor ${m.winner} não jogou o confronto ${m.a} x ${m.b} (${m.stage}) no torneio ${t.id}${riskNote(["invalid_payload"])}`,
-          );
-          throw new Error("O vencedor precisa ser um dos dois jogadores do confronto.");
-        }
-        const winnerProfiles = await db
-          .select({ id: schema.profiles.id })
-          .from(schema.profiles)
-          .where(eq(schema.profiles.name, m.winner));
         let proof = false;
-        for (const wp of winnerProfiles) {
+        const candidateIds: number[] = [];
+        if (m.winnerId != null) {
+          candidateIds.push(m.winnerId);
+        } else {
+          const winnerProfiles = await db
+            .select({ id: schema.profiles.id })
+            .from(schema.profiles)
+            .where(eq(schema.profiles.name, m.winner));
+          candidateIds.push(...winnerProfiles.map((wp) => wp.id));
+        }
+        for (const pid of candidateIds) {
           const win = await db
             .select({ id: schema.matchHistory.id })
             .from(schema.matchHistory)
             .where(
               and(
-                eq(schema.matchHistory.profileId, wp.id),
+                eq(schema.matchHistory.profileId, pid),
                 eq(schema.matchHistory.tournamentId, t.id),
                 eq(schema.matchHistory.tournamentStage, m.stage),
                 eq(schema.matchHistory.won, 1),
@@ -8224,21 +8764,19 @@ export const Actions = {
           );
         }
       }
-      // coroação: a final tem vencedor e ele é quem chama — paga a
-      // premiação CONFIGURADA (moedas + diamantes + item) e encerra o
-      // torneio. Se o vencedor for o outro jogador, só salva a chave;
-      // a coroação é dele.
+      // coroação: a final tem vencedor e ele é quem chama (por id).
       const finalEntry = finals[0]!;
+      const isChampionCaller =
+        finalEntry.winnerId != null
+          ? finalEntry.winnerId === profile.id
+          : finalEntry.winner === profile.name;
       let champion = false;
       const prizePaid: { coins: number; gems: number; itemId: string | null } = {
         coins: 0,
         gems: 0,
         itemId: null,
       };
-      if (finalEntry.winner === profile.name) {
-        // Versão 2.47: coroação fabricada é infração GRAVE — a prova
-        // da final vencida já foi exigida no laço acima; aqui só
-        // confirma que a linha é DESTA final vencida por quem chama.
+      if (isChampionCaller) {
         const finalWin = await db
           .select({ id: schema.matchHistory.id })
           .from(schema.matchHistory)
@@ -8266,20 +8804,28 @@ export const Actions = {
             `${ANTIXIT.name}: o título de campeão exige vencer a final — jogue a final até o fim antes de coroar.`,
           );
         }
-        // C2: a coroação é reivindicada ANTES de pagar — o UPDATE só
-        // acontece enquanto o torneio está "active", então duas
-        // coroações concorrentes nunca pagam o prêmio duas vezes.
-        const crowned = await db
-          .update(schema.tournaments)
-          .set({ status: "finished" })
-          .where(
-            and(
-              eq(schema.tournaments.id, t.id),
-              eq(schema.tournaments.status, "active"),
-            ),
-          )
-          .returning({ id: schema.tournaments.id });
-        if (!crowned[0]) throw new Error("Este torneio já foi encerrado.");
+      }
+      // G9 CAS: grava a chave derivada só se ninguém gravou outra
+      // desde a leitura; na coroação, o mesmo UPDATE reivindica o
+      // encerramento (active -> finished) ANTES de pagar o prêmio.
+      const saved = await db
+        .update(schema.tournaments)
+        .set({
+          bracket: JSON.stringify(bracket),
+          status: isChampionCaller ? "finished" : "active",
+        })
+        .where(
+          and(
+            eq(schema.tournaments.id, t.id),
+            eq(schema.tournaments.bracket, t.bracket),
+            eq(schema.tournaments.status, "active"),
+          ),
+        )
+        .returning({ id: schema.tournaments.id });
+      if (!saved[0]) {
+        throw new Error("A chave do torneio mudou agora mesmo — atualize a tela e tente de novo.");
+      }
+      if (isChampionCaller) {
         if (t.prizeCoins > 0) {
           const after = await creditCoins(ctx, profile.id, t.prizeCoins);
           await addLedger(ctx, profile.id, t.prizeCoins, `Campeão: ${t.name}`, after ?? profile.coins + t.prizeCoins, {
@@ -8327,10 +8873,6 @@ export const Actions = {
         await unlockAchievement(ctx, profile.id, "champion");
         champion = true;
       }
-      await db
-        .update(schema.tournaments)
-        .set({ bracket: JSON.stringify(bracket), status: champion ? "finished" : t.status })
-        .where(eq(schema.tournaments.id, t.id));
       ctx.invalidateQueries();
       return { prizePaid, champion };
     },
@@ -8543,6 +9085,27 @@ export const Actions = {
     },
   }),
 
+  startAdView: defineAction({
+    description:
+      "Anúncio premiado (v3.0/G5): o servidor emite um nonce vinculado à sessão e ao placement (assistir = Assistir e Ganhar, roleta = Roleta Premiada) ANTES de o anúncio rodar. O cliente devolve o nonce ao resgatar (watchAd/watchRouletteAd) e o servidor exige o tempo mínimo medido nele e uso único. Não prova sozinho que o anúncio rodou — a prova continua sendo o SSV nativo (pendente das chaves do dono).",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      placement: z.enum(["assistir", "roleta"]),
+    }),
+    response: z.object({
+      nonce: z.string(),
+      minWatchMs: z.number(),
+      expiresAt: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const { nonce, expiresAt } = issueAdNonce(ctx, profile.id, args.placement);
+      return { nonce, minWatchMs: ANTIXIT_LIMITS.adMinIntervalMs, expiresAt };
+    },
+  }),
+
   watchAd: defineAction({
     description:
       "Registers one fully watched AdMob rewarded ad view (Assistir e Ganhar block, unit ca-app-pub-6698872499975353/6614266260 — separate from the roulette block) for the Assistir e Ganhar rewards track: each view counts 1 toward the coin/gem tiers and the final Fire Dragon skin.",
@@ -8561,6 +9124,8 @@ export const Actions = {
       // Versão 2.49: sem o campo, a view também é negada — o cliente
       // atual sempre o envia.
       watchedMs: z.number().int().min(0).max(300_000).optional(),
+      // G5 (v3.0): nonce do startAdView (tempo mínimo no servidor, uso único)
+      adNonce: z.string().min(8).max(128).optional(),
     }),
     response: z.object({ adViews: z.number() }),
     async handler(ctx, args) {
@@ -8610,6 +9175,7 @@ export const Actions = {
         );
         throw new Error(`${ANTIXIT.name}: o anúncio precisa ficar na tela até o fim antes de contar a visualização.`);
       }
+      await assertAdNonce(ctx, profile.id, "assistir", args.adNonce);
       if (isRateLimited(profile.lastAdAt, nowMs, ANTIXIT.adMinIntervalMs)) {
         await logSecurityEvent(
           ctx,
@@ -8661,6 +9227,9 @@ export const Actions = {
       reward: z.string().min(1).max(40),
       timestamp: z.number().int().positive(),
       signature: z.string().min(16).max(128),
+      // G5 (v3.0): nonce do startAdView repassado pelo relay — vincula
+      // o SSV ao mesmo evento do cliente (um nonce, um crédito).
+      adNonce: z.string().min(8).max(128).optional(),
     }),
     response: z.object({
       configured: z.boolean(),
@@ -8703,6 +9272,12 @@ export const Actions = {
           `verifyAdReward (${args.provider}) com assinatura inválida para placement ${args.placementId} (perfil alegado: ${args.profileId}). Nenhuma punição aplicada — a origem do callback não é autenticada.`,
         );
         throw new Error("Assinatura do callback de anúncio inválida.");
+      }
+      if (args.adNonce) {
+        const verdict = consumeAdNonce(ctx, profile.id, "assistir", args.adNonce);
+        if (!verdict.ok) {
+          throw new Error("Este anúncio já foi creditado ou o nonce expirou.");
+        }
       }
       const signatureHash = createHash("sha256").update(args.signature, "utf8").digest("hex");
       try {
@@ -8881,16 +9456,19 @@ export const Actions = {
       } catch {
         return { credited: false, gems: profile.gems, alreadyClaimed: true };
       }
-      const gems = profile.gems + APP_REWARD_GEMS;
-      await db
+      // M22 (v3.0): incremento atômico (gems = gems + X) em vez de
+      // saldo absoluto lido antes — sem lost-update concorrente. O
+      // aparelho só é gravado se o perfil ainda não tiver um (CASE),
+      // na mesma instrução.
+      const creditedRows = await db
         .update(schema.profiles)
         .set({
-          gems,
-          // Versão 2.47: o aparelho do bônus fica no perfil — é o que
-          // permite detectar evasão de ban por aparelho depois.
-          ...(profile.deviceId ? {} : { deviceId: args.deviceId }),
+          gems: sql`${schema.profiles.gems} + ${APP_REWARD_GEMS}`,
+          deviceId: sql`CASE WHEN ${schema.profiles.deviceId} = '' THEN ${args.deviceId} ELSE ${schema.profiles.deviceId} END`,
         })
-        .where(eq(schema.profiles.id, profile.id));
+        .where(eq(schema.profiles.id, profile.id))
+        .returning({ gems: schema.profiles.gems });
+      const gems = creditedRows[0]?.gems ?? profile.gems + APP_REWARD_GEMS;
       // M4: linha de ledger em DIAMANTES (currency "gems", balanceAfter
       // = saldo novo de gemas) com chave de idempotência por perfil.
       await addLedger(
@@ -9097,6 +9675,8 @@ export const Actions = {
       // cliente. Sem o campo, não credita; abaixo de 5000 ms, nega
       // + strike leve, igual ao watchAd.
       watchedMs: z.number().int().min(0).max(300_000).optional(),
+      // G5 (v3.0): nonce do startAdView (tempo mínimo no servidor, uso único)
+      adNonce: z.string().min(8).max(128).optional(),
     }),
     response: z.object({
       spins: z.number(),
@@ -9145,6 +9725,7 @@ export const Actions = {
         );
         throw new Error(`${ANTIXIT.name}: o anúncio precisa ficar na tela até o fim antes de contar as rodadas.`);
       }
+      await assertAdNonce(ctx, profile.id, "roleta", args.adNonce);
       if (isRateLimited(row.lastAdAt, now, ANTIXIT_LIMITS.adMinIntervalMs)) {
         await logSecurityEvent(
           ctx,
@@ -9564,7 +10145,15 @@ export const Actions = {
       const config = await getPremiumConfig(ctx);
       const gems = await debitGems(ctx, profile.id, config.vip.gemsPrice);
       if (gems === null) throw new Error("Diamantes insuficientes para o VIP GG.");
-      const vipUntil = await grantVip(ctx, profile.id, config);
+      let vipUntil: number;
+      try {
+        vipUntil = await grantVip(ctx, profile.id, config);
+      } catch (e) {
+        // M9 (v3.0): débito sem entrega é estornado — nunca cobrar
+        // sem entregar o período.
+        await creditGems(ctx, profile.id, config.vip.gemsPrice).catch(() => null);
+        throw e;
+      }
       await addLedger(ctx, profile.id, -config.vip.gemsPrice, "VIP GG", gems, { currency: "gems" });
       ctx.invalidateQueries();
       return { gems, vipUntil };
@@ -10374,17 +10963,12 @@ export const Actions = {
         .limit(1);
       const order = rows[0];
       if (!order) return { ok: true, matched: false, credited: false, status: "pedido não encontrado" };
-      // Remember the transaction id the webhook reported — it only
-      // helps payment_check find the payment; the credit decision still
-      // comes from payment_check alone.
-      const txNsu = (args.transactionNsu ?? args.transaction_nsu ?? "").trim();
-      if (txNsu && !order.transactionNsu) {
-        await db
-          .update(schema.purchaseOrders)
-          .set({ transactionNsu: txNsu })
-          .where(eq(schema.purchaseOrders.id, order.id));
-        order.transactionNsu = txNsu;
-      }
+      // G8 (v3.0): o webhook NÃO tem assinatura — o payload é só um
+      // GATILHO. Nada dele é persistido: gravar o transactionNsu
+      // informado envenenava o pedido (order_nsu é previsível e o
+      // primeiro valor falso bloqueava o payment_check legítimo).
+      // O transactionNsu gravado vem só da resposta autenticada do
+      // payment_check (verifyAndCreditOrder).
       const result = await verifyAndCreditOrder(ctx, order);
       return { ok: true, matched: true, credited: result.credited, status: result.status };
     },
@@ -11178,6 +11762,10 @@ export const Actions = {
       if (cur.status !== "playing") throw new Error("A partida já terminou.");
       if (state.ballInHandSeat !== seat) throw new Error("Você não tem bola na mão agora.");
       if (!isPlacementFree(state, args.x, args.z)) {
+        // v3.0 cozinha: na saída a recusa diz o motivo certo
+        if (state.shotCount === 0 && args.x > -0.6) {
+          throw new Error("Na saída, a bola branca fica atrás da linha dourada (cozinha).");
+        }
         throw new Error("Não dá para colocar a branca aí — a posição está fora da mesa ou encostada em outra bola.");
       }
       const cue = state.balls.find((b) => b.n === 0);
@@ -11373,6 +11961,10 @@ export const Actions = {
     async handler(ctx, args): Promise<{ session: LiveSessionView }> {
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
+      // G2 (v3.0): partida contra si mesmo nunca existe.
+      if (args.opponentProfileId === profile.id) {
+        throw new Error("Você não pode jogar uma partida online contra si mesmo.");
+      }
       const opponent = await loadProfile(ctx, args.opponentProfileId);
       let tournament: { id: number; stage: "quarters" | "semis" | "final" } | null = null;
       if (args.tournamentId || args.tournamentStage) {
@@ -11396,19 +11988,106 @@ export const Actions = {
           throw new Error("O torneio ainda não começou — aguarde as inscrições fecharem.");
         }
         const bracket = parseTournamentBracket(t.bracket);
-        const match = bracket.find(
-          (m) =>
-            m.stage === args.tournamentStage &&
-            ((m.a === profile.name && m.b === opponent.name) ||
-              (m.a === opponent.name && m.b === profile.name)),
-        );
+        // G9: confronto por profileId quando a vaga tem ids; nome só
+        // no legado sem id — e, no legado, nome duplicado no cadastro
+        // torna o confronto ambíguo e é recusado.
+        const match = bracket.find((m) => {
+          if (m.stage !== args.tournamentStage) return false;
+          if (m.aId != null || m.bId != null) {
+            return (
+              (m.aId === profile.id && m.bId === opponent.id) ||
+              (m.aId === opponent.id && m.bId === profile.id)
+            );
+          }
+          return (
+            (m.a === profile.name && m.b === opponent.name) ||
+            (m.a === opponent.name && m.b === profile.name)
+          );
+        });
         if (!match) {
           throw new Error("Vocês não são o confronto desta fase do torneio.");
+        }
+        if (match.aId == null && match.bId == null) {
+          const db2 = ctx.db<typeof schema>();
+          for (const nm of [profile.name, opponent.name]) {
+            const sameName = await db2
+              .select({ id: schema.profiles.id })
+              .from(schema.profiles)
+              .where(and(eq(schema.profiles.name, nm), eq(schema.profiles.deleted, 0)));
+            if (sameName.length > 1) {
+              throw new Error(
+                "Há mais de um jogador com o mesmo nome neste torneio antigo — fale com o dono do jogo para liberar a partida.",
+              );
+            }
+          }
         }
         if (match.winner) {
           throw new Error("Esta fase do torneio já foi decidida.");
         }
         tournament = { id: t.id, stage: args.tournamentStage };
+      }
+      // G2 (v3.0) CONSENTIMENTO: criar sessão NOVA exige pareamento
+      // válido e vigente — fila pública com os dois "matched" um com
+      // o outro no mesmo modo, convite aceito dos dois, ou confronto
+      // de torneio validado acima. Sem isso, informar o id de
+      // qualquer um forçava partida (com aposta!) contra vítima
+      // ausente. Sessão ativa já existente do par só é devolvida
+      // (ela nasceu de um pareamento válido).
+      const existingPair = await findActiveLiveSessionForPair(ctx, profile.id, opponent.id, args.mode);
+      if (!existingPair && !tournament) {
+        const db = ctx.db<typeof schema>();
+        const queueRows = await db
+          .select()
+          .from(schema.matchmakingQueue)
+          .where(inArray(schema.matchmakingQueue.profileId, [profile.id, opponent.id]));
+        const mineQ = queueRows.find((r) => r.profileId === profile.id);
+        const oppQ = queueRows.find((r) => r.profileId === opponent.id);
+        const queueFreshAfter = Date.now() - 5 * 60_000;
+        const queuePaired =
+          mineQ?.status === "matched" &&
+          oppQ?.status === "matched" &&
+          mineQ.opponentProfileId === opponent.id &&
+          oppQ.opponentProfileId === profile.id &&
+          mineQ.mode === args.mode &&
+          oppQ.mode === args.mode &&
+          mineQ.updatedAt.getTime() > queueFreshAfter &&
+          oppQ.updatedAt.getTime() > queueFreshAfter;
+        let invitePaired = false;
+        if (!queuePaired) {
+          const invites = await db
+            .select()
+            .from(schema.gameInvites)
+            .where(
+              and(
+                eq(schema.gameInvites.status, "accepted"),
+                eq(schema.gameInvites.mode, args.mode),
+                or(
+                  and(
+                    eq(schema.gameInvites.inviterProfileId, profile.id),
+                    eq(schema.gameInvites.guestProfileId, opponent.id),
+                  ),
+                  and(
+                    eq(schema.gameInvites.inviterProfileId, opponent.id),
+                    eq(schema.gameInvites.guestProfileId, profile.id),
+                  ),
+                ),
+              ),
+            )
+            .orderBy(desc(schema.gameInvites.id))
+            .limit(1);
+          invitePaired = !!invites[0] && invites[0].expiresAt > Date.now();
+        }
+        if (!queuePaired && !invitePaired) {
+          await logSecurityEvent(
+            ctx,
+            profile.id,
+            "partida_sem_consentimento",
+            `ensureLiveSession contra o perfil ${opponent.id} sem fila/convite aceito válido — criação recusada.`,
+          );
+          throw new Error(
+            "Esta partida não foi combinada: entre na fila online ou aceite um convite para jogar contra outro jogador.",
+          );
+        }
       }
       // A1: garantir esta sessão abandona outra sessão ativa de quem
       // chama (liquidada para quem ficou). O adversário não é

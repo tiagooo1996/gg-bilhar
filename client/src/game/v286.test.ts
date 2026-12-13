@@ -72,7 +72,7 @@ describe("v2.86 casinhas × mesa no estado do print (1–1)", () => {
     expect(app).toContain("group.filter((n) => !hud.downed.includes(n))");
   });
 
-  test("rodapé v2.94", () => {
-    expect(app).toContain("GG Bilhar v2.94</p>");
+  test("rodapé v3.0", () => {
+    expect(app).toContain("GG Bilhar v3.0</p>");
   });
 });

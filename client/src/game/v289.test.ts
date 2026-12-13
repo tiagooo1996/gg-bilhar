@@ -31,15 +31,15 @@ describe("v2.89 home limpa com fonte maior do Android", () => {
     expect(app).not.toContain('className="min-w-0 text-sm leading-tight font-black break-words">{itemName(cue)}');
   });
 
-  test("atalhos e barra inferior com rótulo inteiro numa linha", () => {
-    expect(app).toContain("whitespace-nowrap ${label.length > 10");
-    expect(app).toContain('tab("passe", tr("Passe Elite")');
+  test("atalhos e barra inferior com rótulo legível (v3.0: fonte não encolhe abaixo de 11px)", () => {
+    expect(app).toContain('className="max-w-full text-center text-[11px] leading-tight font-bold tracking-tight">{label}');
+    expect(app).toContain('tab("passe", tr("Passe")');
     expect(i18n).toContain('"Passe Elite": "Elite Pass"');
   });
 
   test("abas da loja: rótulo e contador em linhas próprias", () => {
     expect(app).toContain('className="max-w-full text-[10px] font-black tracking-tight whitespace-nowrap min-[380px]:text-[11px]">{t.label}');
-    expect(app).toContain('className="text-[9px] font-black opacity-75 tabular-nums">({count})');
+    expect(app).toContain('className="text-[10px] font-black opacity-75 tabular-nums">({count})');
   });
 
   test("nome do perfil completo, sem reticências", () => {
@@ -47,7 +47,7 @@ describe("v2.89 home limpa com fonte maior do Android", () => {
     expect(app).toContain('data.name.length > 12 ? "text-[15px]"');
   });
 
-  test("rodapé v2.94", () => {
-    expect(app).toContain("GG Bilhar v2.94</p>");
+  test("rodapé v3.0", () => {
+    expect(app).toContain("GG Bilhar v3.0</p>");
   });
 });

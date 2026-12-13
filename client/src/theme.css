@@ -28,7 +28,7 @@
   --surface: #150b26;
   --surface2: #1e1038;
   --text: #f3efff;
-  --dim: #a79fc4;
+  --dim: #b8b0d8;
   --border: #3b2566;
   --accent: #a855f7;
   --gold: #f5c542;
@@ -41,10 +41,10 @@
   --space-accent: var(--accent);
 }
 
-/* Phone tap targets: at least 32px tall. */
+/* v3.0 (auditoria M12): alvos de toque de pelo menos 40px. */
 @layer base {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
-    min-height: 2rem;
+    min-height: 2.5rem;
   }
   html, body {
     background: var(--bg);

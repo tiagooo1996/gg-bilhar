@@ -16,6 +16,10 @@ import type { ShopItem } from "./catalog";
 // placa "VIP" embaixo (pedido do Tiago), centro transparente para a
 // foto aparecer (recorte com alfa, miolo centrado no canvas).
 import molduraVip from "../assets/moldura-vip.webp";
+// Moldura Neon Roxo GG (v3.0, Lote D): mesma arte premium da VIP —
+// anel fino dourado com neon roxo, gemas, coroa e placa "GG",
+// centro transparente para a foto aparecer.
+import molduraNeonGg from "../assets/moldura-neon-gg.webp";
 
 export type FrameArtKind =
   | "none"
@@ -28,7 +32,8 @@ export type FrameArtKind =
   | "gems"
   | "medal"
   | "christmas"
-  | "vip";
+  | "vip"
+  | "neon-gg";
 
 const GEM_COLORS = ["#38bdf8", "#2563eb", "#7dd3fc", "#1d4ed8"];
 
@@ -37,7 +42,7 @@ const GEM_COLORS = ["#38bdf8", "#2563eb", "#7dd3fc", "#1d4ed8"];
  * transparente (a UI posiciona o avatar por baixo, centrado). */
 export function FrameArt({ kind, size = 96 }: { kind: FrameArtKind; size?: number }) {
   if (kind === "none") return null;
-  if (kind === "vip") {
+  if (kind === "vip" || kind === "neon-gg") {
     // Arte da Moldura VIP: anel fino com coroa acima e placa VIP
     // abaixo; o miolo transparente é ~61% do canvas, então a imagem
     // entra a 151% da caixa do avatar e centrada nela — o anel fino
@@ -46,15 +51,15 @@ export function FrameArt({ kind, size = 96 }: { kind: FrameArtKind; size?: numbe
     return (
       <span aria-hidden style={{ display: "block", position: "relative", width: size, height: size, pointerEvents: "none" }}>
         <img
-          src={molduraVip}
+          src={kind === "vip" ? molduraVip : molduraNeonGg}
           alt=""
           draggable={false}
           style={{
             position: "absolute",
             left: "50%",
             top: "50%",
-            width: size * 1.51,
-            height: size * 1.51,
+            width: kind === "vip" ? size * 1.51 : size * 1.34,
+            height: kind === "vip" ? size * 1.51 : size * 1.34,
             maxWidth: "none",
             transform: "translate(-50%, -50%)",
             filter: "drop-shadow(0 2px 6px rgba(0,0,0,0.55))",
@@ -245,7 +250,7 @@ export function FrameArt({ kind, size = 96 }: { kind: FrameArtKind; size?: numbe
   );
 }
 
-export type FxKind = "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow";
+export type FxKind = "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow" | "crown";
 
 /** Qual forma de partícula cada efeito usa — pelo id do item do
  * catálogo (a cor sozinha não separa gelo/neve/diamante). */
@@ -265,6 +270,10 @@ export function fxKindOf(item: Pick<ShopItem, "id" | "fxColor">): FxKind {
       return "star";
     case "fx-diamond":
       return "diamond";
+    case "fx-coroa-dourada":
+      return "crown";
+    case "fx-roxo-neon":
+      return "glow";
     default:
       return item.fxColor ? "glow" : "none";
   }
@@ -312,6 +321,23 @@ function trailGlyph(kind: FxKind, x: number, y: number, s: number, color: string
           opacity={opacity}
           transform={t}
         />
+      );
+    case "crown":
+      // coroa dourada do set GG (v3.0): três pontas com bolinhas
+      return (
+        <g key={`${x}-${y}`} transform={t} opacity={opacity}>
+          <path
+            d="M-10 7 L-12 -5 L-5 1 L0 -9 L5 1 L12 -5 L10 7 Z"
+            fill={color}
+            stroke="#b97f10"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <circle cx="-12" cy="-7" r="2.2" fill={color} />
+          <circle cx="0" cy="-11" r="2.4" fill={color} />
+          <circle cx="12" cy="-7" r="2.2" fill={color} />
+          <rect x="-10" y="7" width="20" height="3" rx="1.4" fill="#b97f10" />
+        </g>
       );
     case "diamond":
       // faísca de 4 pontas (brilho de diamante)

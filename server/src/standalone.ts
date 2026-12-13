@@ -70,7 +70,21 @@ import {
   type PrivilegedTransport,
 } from "@hatch/space-sdk";
 import { Actions } from "./actions";
+import {
+  GENERIC_ACTION_ERROR,
+  MAX_ACTION_BODY_BYTES,
+  isSafeClientErrorMessage,
+  withSecurityHeaders,
+} from "./httpHardening";
 import { createIpRateLimiter } from "./ipRateLimit";
+import {
+  MIN_COMPRESS_BYTES,
+  cacheControlFor,
+  compressBytes,
+  compressResponse,
+  isCompressibleType,
+  pickEncoding,
+} from "./staticCompression";
 import { LiveSocketHub, newLiveSocketData, type LiveSocketData } from "./liveSocket";
 import { PrivilegedHandlers } from "./privileged";
 import * as schema from "./schema";
@@ -125,12 +139,12 @@ const infinitePayConfigured = (process.env.INFINITE_PAY_API_KEY ?? "").trim().le
 // ------------------------------------------------------------------ db -----
 // Dois modos, escolhidos pela variável DATABASE_URL (ver schema.ts):
 // - COM DATABASE_URL: Postgres do Supabase (pg.ts + schema pg-core).
-//   As migrations supabase/migrations/0001–0019 são aplicadas na subida
+//   As migrations supabase/migrations/0001–0020 são aplicadas na subida
 //   (idempotente — com o banco pronto, não muda nada). Se a conexão
 //   falhar ou faltar tabela, o servidor MORRE com erro claro no log em
 //   vez de subir fingindo que o banco está ligado.
 // - SEM DATABASE_URL: SQLite local em disco (libsql + drizzle), com as
-//   migrations drizzle/0001–0032 aplicadas na subida, como sempre.
+//   migrations drizzle/0001–0033 aplicadas na subida, como sempre.
 
 // Os diretórios são criados ANTES de abrir o banco: o cliente libsql
 // falha se a pasta ainda não existir.
@@ -151,7 +165,7 @@ if (databaseUrlConfigured) {
     );
     if (tables < 30) {
       throw new Error(
-        `só ${tables}/30 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0019 no SQL Editor do Supabase`,
+        `só ${tables}/30 tabelas do jogo existem no Postgres — rode as migrations supabase/migrations/0001–0020 no SQL Editor do Supabase`,
       );
     }
   } catch (e) {
@@ -166,7 +180,7 @@ if (databaseUrlConfigured) {
 } else {
   const libsql = createClient({ url: `file:${DB_PATH}` });
   db = drizzle(libsql, { schema });
-  // Aplica as migrations SQLite (drizzle/0001–0032) na subida. O
+  // Aplica as migrations SQLite (drizzle/0001–0033) na subida. O
   // migrador do drizzle grava o que já foi aplicado e só roda o que
   // falta — subir de novo com o banco pronto não reaplica nada.
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
@@ -353,9 +367,20 @@ function errorMessage(e: unknown): string {
 const ipAllowed = createIpRateLimiter();
 
 async function handleActions(req: Request, ip: string): Promise<Response> {
+  // M26 (v3.0): limite de corpo — content-length declarado acima do
+  // teto é recusado sem ler; corpo real também é medido (header
+  // pode mentir/omitir).
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > MAX_ACTION_BODY_BYTES) {
+    return json({ error: "Requisição grande demais." }, 413);
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    const text = await req.text();
+    if (text.length > MAX_ACTION_BODY_BYTES) {
+      return json({ error: "Requisição grande demais." }, 413);
+    }
+    body = JSON.parse(text) as unknown;
   } catch {
     return json({ error: "Corpo da requisição inválido: esperado JSON." }, 400);
   }
@@ -397,14 +422,15 @@ async function handleActions(req: Request, ip: string): Promise<Response> {
     }
     // As ações lançam Error com mensagens em português feitas para o
     // jogador ("E-mail ou senha incorretos", "Saldo insuficiente"...):
-    // devolve a mensagem com 400 para o cliente mostrar. Erro de
-    // validação da resposta é bug do servidor: 500 genérico.
-    if (e instanceof Error && !/response validation failed/i.test(e.message)) {
+    // devolve a mensagem com 400 para o cliente mostrar. M26 (v3.0):
+    // detalhe interno (SQL/banco/rede/stack) NUNCA vaza — vira 500
+    // genérico e o detalhe fica só no log do servidor.
+    if (e instanceof Error && isSafeClientErrorMessage(e.message)) {
       console.error(`[gg-bilhar] ação ${actionName} falhou: ${e.message}`);
       return json({ error: e.message }, 400);
     }
-    console.error(`[gg-bilhar] ação ${actionName} falhou (resposta inválida):`, e);
-    return json({ error: "O servidor não conseguiu responder essa ação. Tente de novo." }, 500);
+    console.error(`[gg-bilhar] ação ${actionName} falhou (interno):`, e);
+    return json({ error: GENERIC_ACTION_ERROR }, 500);
   }
 }
 
@@ -417,24 +443,34 @@ function safeJoin(base: string, rel: string): string | null {
   return resolved === base || resolved.startsWith(base + sep) ? resolved : null;
 }
 
-async function serveStatic(pathname: string): Promise<Response> {
+async function serveStatic(pathname: string, req: Request): Promise<Response> {
   const rel = pathname === "/" ? "/index.html" : pathname;
   const filePath = safeJoin(DIST_DIR, rel);
   if (filePath) {
     const file = Bun.file(filePath);
     if (await file.exists()) {
-      // v2.68 (cronômetro travado num aparelho e certo no outro): sem
-      // Cache-Control o WebView do Android podia guardar um index.html
-      // velho por heurística e continuar rodando um bundle antigo —
-      // o jogador via o jogo de ontem sem saber. O index NUNCA pode
-      // ficar em cache (é ele que aponta para o bundle novo); os
-      // assets têm hash no nome, então podem ficar para sempre.
-      const cacheControl = rel === "/index.html"
-        ? "no-cache, no-store, must-revalidate"
-        : pathname.startsWith("/assets/")
-          ? "public, max-age=31536000, immutable"
-          : "no-cache";
-      return new Response(file, { headers: { "cache-control": cacheControl } });
+      // v2.68: index nunca em cache (aponta para o bundle novo);
+      // assets com hash imutáveis. v3.0: brotli/gzip negociado —
+      // bundle 1,7 MB vira ~388 KB (br) / ~474 KB (gzip) no celular,
+      // comprimido uma vez e guardado em memória.
+      const headers: Record<string, string> = {
+        "cache-control": cacheControlFor(rel),
+        vary: "Accept-Encoding",
+      };
+      if (file.type) headers["content-type"] = file.type;
+      const encoding = pickEncoding(req.headers.get("accept-encoding"));
+      if (encoding && file.size >= MIN_COMPRESS_BYTES && isCompressibleType(file.type)) {
+        headers["content-encoding"] = encoding;
+        if (req.method === "HEAD") return new Response(null, { headers });
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const cacheKey = `${filePath}:${file.size}:${file.lastModified}:${encoding}`;
+        return new Response(compressBytes(bytes, encoding, cacheKey), { headers });
+      }
+      if (req.method === "HEAD") {
+        headers["content-length"] = String(file.size);
+        return new Response(null, { headers });
+      }
+      return new Response(file, { headers });
     }
   }
   if (pathname.startsWith("/assets/")) return new Response("Não encontrado.", { status: 404 });
@@ -514,6 +550,22 @@ const server = Bun.serve<LiveSocketData>({
     },
   },
   async fetch(req, srv) {
+    let res = await handleFetch(req, srv);
+    // v3.0: JSON grande de /actions (estado da partida, catálogo)
+    // também vai comprimido quando o cliente aceita.
+    if (res && new URL(req.url).pathname === "/actions") {
+      res = await compressResponse(req, res);
+    }
+    // M26: headers de segurança em toda resposta HTTP (o upgrade de
+    // WebSocket devolve undefined e não passa por aqui).
+    return res ? withSecurityHeaders(res) : res;
+  },
+});
+
+async function handleFetch(
+  req: Request,
+  srv: { upgrade: (req: Request, opts: { data: LiveSocketData }) => boolean },
+): Promise<Response | undefined> {
     const url = new URL(req.url);
     const pathname = url.pathname;
     try {
@@ -559,15 +611,14 @@ const server = Bun.serve<LiveSocketData>({
         return await serveApk(req.method);
       }
       if (req.method === "GET" || req.method === "HEAD") {
-        return await serveStatic(pathname);
+        return await serveStatic(pathname, req);
       }
       return new Response("Não encontrado.", { status: 404 });
     } catch (e) {
       console.error("[gg-bilhar] erro no servidor:", e);
       return json({ error: "Erro interno do servidor." }, 500);
     }
-  },
-});
+}
 
 console.log(`[gg-bilhar] servidor standalone v2.42 no ar em http://0.0.0.0:${server.port}`);
 console.log(

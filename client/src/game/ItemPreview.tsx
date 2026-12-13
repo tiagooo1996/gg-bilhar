@@ -8,6 +8,11 @@ import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { cueSpinAngle } from "./cueSpin";
+import {
+  disposePreviewResources,
+  markSharedResources,
+  previewShouldAnimate,
+} from "./previewLifecycle";
 import { makeFeltTexture, makeFlameTexture, makeWoodTexture } from "./engine";
 import { tr } from "../i18n";
 
@@ -622,6 +627,8 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     if (!canvas || failed) return;
     let raf = 0;
     let disposed = false;
+    let stopLoop: () => void = () => undefined;
+    let requestPreviewFrame: () => void = () => undefined;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -631,6 +638,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     }
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      stopLoop();
       renderer.dispose();
       setFailed(true);
     };
@@ -678,6 +686,12 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const effDesign = effectiveCueDesign(item.cueDesign, item.cueShape);
         const shaftSurf = effDesign ? cueSurface(effDesign, "shaft", cueColors, item.cueGlow) : null;
         const buttSurf = effDesign ? cueSurface(effDesign, "butt", cueColors, item.cueGlow) : null;
+        // texturas de superfície vêm de cache compartilhado: o cleanup
+        // deste preview não pode descartá-las (previewLifecycle)
+        for (const surf of [shaftSurf, buttSurf]) {
+          if (surf?.map) surf.map.userData.ggShared = true;
+          if (surf?.emissiveMap) surf.emissiveMap.userData.ggShared = true;
+        }
         const shaftMesh = new THREE.Mesh(
           new THREE.CylinderGeometry(0.062, 0.09, 2.5, 16),
           new THREE.MeshPhysicalMaterial({
@@ -817,8 +831,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         spinGroup.add(holder);
         void loadModel(item.cueShape).then((root) => {
           if (disposed || !root) return;
+          markSharedResources(root); // GLB em cache: não descartar
           spinGroup.remove(fallback);
           holder.add(root);
+          requestPreviewFrame();
         });
       } else {
         spinGroup.add(buildProceduralCue());
@@ -953,8 +969,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const scale = 2.5 / Math.max(size.x, size.y, 0.001);
         root.scale.setScalar(scale);
         root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+        markSharedResources(root); // GLB em cache: não descartar
         holder.add(root);
         group.remove(fallback);
+        requestPreviewFrame();
       });
       group.rotation.y = 0.28;
       camera.position.set(0, 0, 3.6);
@@ -1060,9 +1078,22 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       }
     };
     resize();
-    const loop = (t: number) => {
-      if (disposed) return;
-      raf = requestAnimationFrame(loop);
+    // v3.0 ciclo de vida: RAF só quando o card está na tela, a aba
+    // está visível E há o que animar (taco da aba Tacos girando ou
+    // chamas). Skin/mesa/modelo estáticos renderizam UM quadro e
+    // param — antes todo card da loja rodava RAF infinito e rolar a
+    // loja criava/destruía contextos WebGL até aparecer preview branco.
+    let visible = true;
+    let running = false;
+    const shouldAnimate = () =>
+      previewShouldAnimate({
+        visible,
+        documentHidden: document.hidden,
+        spin,
+        category: item.category,
+        hasFlames: previewFlames.length > 0,
+      });
+    const frame = (t: number) => {
       // Só taco da aba Tacos gira (regra do dono) — e gira no EIXO
       // dele, mantendo a diagonal e ponta+base no quadro (B-V1).
       // Skin, mesa e modelo de moldura ficam parados em três quartos
@@ -1070,11 +1101,6 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const effectiveSpin = spin && item.category === "tacos";
       if (cueSpinGroup) {
         if (effectiveSpin) {
-          // Giro de vitrine pela ponta (cueSpin.ts): volta em 3,6s,
-          // horário visto da ponta, em torno do eixo longitudinal do
-          // taco — a ponta fica ancorada e o corpo gira em volta.
-          // Taco comum: o eixo é o Y local (x=0, z=0 é a linha
-          // ponta→base). Black Anime: eixo diagonal da arte dele.
           const angle = cueSpinAngle(t);
           if (cueSpinAxis) {
             cueSpinGroup.quaternion.setFromAxisAngle(cueSpinAxis, angle);
@@ -1082,8 +1108,6 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
             cueSpinGroup.rotation.set(0, angle, 0);
           }
         } else if (cueSpinAxis) {
-          // Black Anime parado (detalhe/admin): arte de frente, sem o
-          // balanço antigo em torno do eixo da tela
           cueSpinGroup.quaternion.identity();
         } else {
           cueSpinGroup.rotation.set(0, 0.55, 0);
@@ -1098,12 +1122,72 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       }
       renderer.render(scene, camera);
     };
-    raf = requestAnimationFrame(loop);
+    const loop = (t: number) => {
+      if (disposed || !shouldAnimate()) {
+        running = false;
+        return;
+      }
+      raf = requestAnimationFrame(loop);
+      frame(t);
+    };
+    const start = () => {
+      if (disposed || running) return;
+      if (shouldAnimate()) {
+        running = true;
+        raf = requestAnimationFrame(loop);
+      } else if (visible && !document.hidden) {
+        frame(performance.now()); // estático: um quadro e para
+      }
+    };
+    stopLoop = () => {
+      running = false;
+      cancelAnimationFrame(raf);
+    };
+    requestPreviewFrame = start;
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const e of entries) visible = e.isIntersecting;
+              if (visible) start();
+              else stopLoop();
+            },
+            { rootMargin: "160px" },
+          )
+        : null;
+    io?.observe(canvas);
+    const onVisibility = () => {
+      if (document.hidden) stopLoop();
+      else start();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const ro =
+      parent && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            resize();
+            if (visible && !shouldAnimate()) frame(performance.now());
+          })
+        : null;
+    if (parent) ro?.observe(parent);
+    start();
     return () => {
       disposed = true;
-      cancelAnimationFrame(raf);
+      stopLoop();
+      io?.disconnect();
+      ro?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       canvas.removeEventListener("webglcontextlost", onContextLost);
+      // cleanup completo: geometria/material/textura próprios +
+      // contexto WebGL liberado na hora (compartilhados são pulados).
+      // O canvas tem key por item/altura/spin, então forçar a perda
+      // aqui nunca envenena o próximo preview no mesmo elemento.
+      disposePreviewResources(scene);
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        /* contexto já perdido — nada a liberar */
+      }
     };
   }, [item, height, spin, failed]);
 
@@ -1144,7 +1228,14 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     );
   }
 
-  return <canvas ref={ref} style={{ width: "100%", height }} aria-label={tr("Pré-visualização 3D de {name}", { name: item.name })} />;
+  return (
+    <canvas
+      key={`${item.id}-${height}-${spin ? "spin" : "still"}`}
+      ref={ref}
+      style={{ width: "100%", height }}
+      aria-label={tr("Pré-visualização 3D de {name}", { name: item.name })}
+    />
+  );
 }
 
 /** Lazy variant (Versão 2.31): mounts the real WebGL preview only
@@ -1177,10 +1268,21 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
           aria-hidden
         >
-          <span
-            className="h-9 w-9 rounded-full"
-            style={{ background: item.cueGlow ?? item.felt ?? "#7c3aed", opacity: 0.45, filter: "blur(3px)" }}
-          />
+          {item.cueColors ? (
+            <span
+              className="block h-[13px] w-[72%] rounded-full"
+              style={{
+                transform: "rotate(-22deg)",
+                background: `linear-gradient(90deg, ${item.cueColors.wrap}, ${item.cueColors.shaft} 55%, ${item.cueColors.tip})`,
+                boxShadow: item.cueGlow ? `0 0 18px ${item.cueGlow}` : "0 4px 14px rgba(0,0,0,0.5)",
+              }}
+            />
+          ) : (
+            <span
+              className="h-9 w-9 rounded-full"
+              style={{ background: item.cueGlow ?? item.felt ?? "#7c3aed", opacity: 0.45, filter: "blur(3px)" }}
+            />
+          )}
         </div>
       )}
     </div>

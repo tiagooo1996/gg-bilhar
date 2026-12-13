@@ -26,7 +26,7 @@ describe("v2.90 Configurações sem sobreposição", () => {
 
   test("cabeçalho de modal: título encolhe, fechar nunca é espremido", () => {
     expect(app).toContain('<h2 className="min-w-0 flex-1 text-lg font-black">{title}</h2>');
-    expect(app).toContain('className="gg-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center"');
+    expect(app).toContain('className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center"');
   });
 
   test("modal de partida: prêmio desce de linha, rótulo com min-w-0", () => {
@@ -35,7 +35,7 @@ describe("v2.90 Configurações sem sobreposição", () => {
     expect(app).not.toContain("flex shrink-0 items-center gap-1 text-xs font-black whitespace-nowrap");
   });
 
-  test("rodapé v2.94", () => {
-    expect(app).toContain("GG Bilhar v2.94</p>");
+  test("rodapé v3.0", () => {
+    expect(app).toContain("GG Bilhar v3.0</p>");
   });
 });

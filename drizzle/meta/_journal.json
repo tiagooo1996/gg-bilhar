@@ -225,6 +225,13 @@
       "when": 1797400000000,
       "tag": "0032_frases_rapidas",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797500000000,
+      "tag": "0033_liga_sentinela",
+      "breakpoints": true
     }
   ]
 }

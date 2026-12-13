@@ -4,7 +4,7 @@
 // shop and in matches) and the economy settings. Everything is backed by
 // server actions; nothing here is local-only.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Banknote,
@@ -571,6 +571,25 @@ const DESIGN_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "broom-art", label: "Vassoura — madeira, corda e faixa vermelha" },
   { value: "rocketship-art", label: "Foguete Espacial — branco, vermelho e azul" },
   { value: "katana-art", label: "Katana — ondas de aço e cabo vermelho" },
+  { value: "coroa-gg-art", label: "Coroa GG — filigrana dourada, espiral neon roxo e gema violeta" },
+  { value: "madeira-nobre-art", label: "Madeira Nobre — veios nobres com filete dourado" },
+  { value: "carnaval-art", label: "Carnaval GG — penas verde/rosa e confete dourado" },
+];
+
+const FRAME_ART_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "", label: "Nenhuma (só a cor do anel)" },
+  { value: "none", label: "Sem moldura (limpa)" },
+  { value: "neon", label: "Neon rosa" },
+  { value: "gold", label: "Ouro metálico" },
+  { value: "diamond", label: "Diamantes" },
+  { value: "vip", label: "VIP GG — anel fino dourado, coroa e placa VIP" },
+  { value: "crown", label: "Coroa dourada" },
+  { value: "prism", label: "Prisma ciano/violeta/rosa" },
+  { value: "elite", label: "Elite violeta e ouro" },
+  { value: "gems", label: "Dragon de diamantes" },
+  { value: "medal", label: "Medalha Super Saiyajin" },
+  { value: "christmas", label: "Natal — guirlanda com bolinhas" },
+  { value: "neon-gg", label: "Neon Roxo GG — anel dourado, neon roxo, coroa e placa GG" },
 ];
 
 const CATEGORY_LABELS: Record<ShopItem["category"], string> = {
@@ -647,6 +666,7 @@ function ItemEditor({
       }
       // selo/arte de Natal sobrevive à edição (mesa, bolas, moldura...)
       if (item.christmas) payload.christmas = true;
+      if (item.carnival) payload.carnival = true;
       if (item.category === "avatares") payload.avatarKey = item.avatarKey ?? "astro";
       if (item.category === "efeitos") payload.fxColor = item.fxColor ?? "";
       if (item.category === "molduras") {
@@ -814,6 +834,17 @@ function ItemEditor({
         </label>
       </div>
 
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" className="h-5 w-5 accent-red-500" checked={item.christmas ?? false} onChange={(e) => set({ christmas: e.target.checked || undefined })} aria-label="Item de Natal" />
+          Item de Natal (selo + só vende no evento de Natal)
+        </label>
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" className="h-5 w-5 accent-pink-500" checked={item.carnival ?? false} onChange={(e) => set({ carnival: e.target.checked || undefined })} aria-label="Item de Carnaval" />
+          Item de Carnaval (selo + só vende no evento de Carnaval)
+        </label>
+      </div>
+
       {item.category === "peles" && (
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
@@ -978,6 +1009,19 @@ function ItemEditor({
           <label className="flex items-center gap-2 text-sm font-bold">
             <input type="checkbox" checked={item.crown ?? false} onChange={(e) => set({ crown: e.target.checked })} aria-label="Moldura com coroa" />
             <Crown size={16} className="text-[#f5c542]" aria-hidden /> Coroa dourada sobre o anel
+          </label>
+          <label className="block">
+            <span className={labelCls}>Arte desenhada da moldura</span>
+            <select
+              className={inputCls}
+              value={item.frameArt ?? ""}
+              onChange={(e) => set({ frameArt: (e.target.value || undefined) as ShopItem["frameArt"] })}
+              aria-label="Arte desenhada da moldura"
+            >
+              {FRAME_ART_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
           </label>
           <label className="block">
             <span className={labelCls}>Modelo 3D da prévia</span>
@@ -1529,7 +1573,7 @@ const CHRISTMAS_MISSION_LABELS_ADMIN = [
   "Missão 1 — Jogar partidas",
   "Missão 2 — Encaçapar bolas",
   "Missão 3 — Vencer partidas online",
-  "Missão 4 — Vencer partidas (prêmio: Rena do Noel)",
+  "Missão 4 — Vencer partidas (item exclusivo configurável abaixo)",
 ];
 
 /** epoch-ms -> "YYYY-MM-DDTHH:mm" em Brasília (UTC-3 fixo), para o
@@ -1546,11 +1590,55 @@ function fromBrasiliaInput(v: string): number | null {
 
 type GameEventData = ApiResponse<typeof api, "adminGetEvents">["events"][number];
 
-const EVENT_PRESETS: Array<{ label: string; name: string; nameEn: string }> = [
-  { label: "Ano Novo", name: "Evento de Ano Novo GG", nameEn: "GG New Year Event" },
-  { label: "Carnaval", name: "Evento de Carnaval GG", nameEn: "GG Carnival Event" },
-  { label: "Páscoa", name: "Evento de Páscoa GG", nameEn: "GG Easter Event" },
-  { label: "Evento novo", name: "Novo Evento GG", nameEn: "New GG Event" },
+// v3.0 templates prontos: tema, presente, missões e item exclusivo já
+// preenchidos — "Aplicar agora" cria, salva e torna ativo num toque
+// (14 dias a partir de hoje; datas e prêmios editáveis depois), ou
+// "Rascunho" abre preenchido para ajustar/agendar antes de salvar.
+const EVENT_PRESETS: Array<{
+  label: string; name: string; nameEn: string;
+  theme: GameEventData["theme"]; giftCoins: number; giftGems: number;
+  missions: GameEventData["missions"]; hint: string;
+}> = [
+  { label: "Natal", name: "Evento de Natal GG", nameEn: "GG Christmas Event", theme: "natal",
+    giftCoins: 400, giftGems: 5, hint: "neve, luzinhas, itens de Natal, Rena do Noel na missão 4",
+    missions: [
+      { target: 5, rewardCoins: 600, rewardGems: 0 },
+      { target: 25, rewardCoins: 900, rewardGems: 0 },
+      { target: 3, rewardCoins: 0, rewardGems: 15 },
+      { target: 10, rewardCoins: 1000, rewardGems: 0, itemId: "skin-rena-noel" },
+    ] },
+  { label: "Ano Novo", name: "Evento de Ano Novo GG", nameEn: "GG New Year Event", theme: "padrao",
+    giftCoins: 500, giftGems: 10, hint: "presente reforçado e missões de virada",
+    missions: [
+      { target: 5, rewardCoins: 800, rewardGems: 0 },
+      { target: 30, rewardCoins: 1200, rewardGems: 0 },
+      { target: 3, rewardCoins: 0, rewardGems: 20 },
+      { target: 10, rewardCoins: 1500, rewardGems: 10 },
+    ] },
+  { label: "Carnaval", name: "Evento de Carnaval GG", nameEn: "GG Carnival Event", theme: "carnaval",
+    giftCoins: 400, giftGems: 5, hint: "tema verde/rosa, skin Carnaval GG na loja e na missão 4",
+    missions: [
+      { target: 5, rewardCoins: 600, rewardGems: 0 },
+      { target: 25, rewardCoins: 900, rewardGems: 0 },
+      { target: 3, rewardCoins: 0, rewardGems: 15 },
+      { target: 10, rewardCoins: 1000, rewardGems: 0, itemId: "skin-carnaval" },
+    ] },
+  { label: "Páscoa", name: "Evento de Páscoa GG", nameEn: "GG Easter Event", theme: "padrao",
+    giftCoins: 400, giftGems: 5, hint: "missões leves e presente diário",
+    missions: [
+      { target: 5, rewardCoins: 600, rewardGems: 0 },
+      { target: 25, rewardCoins: 900, rewardGems: 0 },
+      { target: 3, rewardCoins: 0, rewardGems: 15 },
+      { target: 10, rewardCoins: 1000, rewardGems: 5 },
+    ] },
+  { label: "Evento novo", name: "Novo Evento GG", nameEn: "New GG Event", theme: "padrao",
+    giftCoins: 400, giftGems: 5, hint: "em branco, para montar do seu jeito",
+    missions: [
+      { target: 5, rewardCoins: 600, rewardGems: 0 },
+      { target: 25, rewardCoins: 900, rewardGems: 0 },
+      { target: 3, rewardCoins: 0, rewardGems: 15 },
+      { target: 10, rewardCoins: 1000, rewardGems: 0 },
+    ] },
 ];
 
 // v2.79: central de eventos do dono (aba Evento). Lista os eventos,
@@ -1595,32 +1683,45 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
     onError: fail,
   });
 
-  const createFromPreset = (preset: (typeof EVENT_PRESETS)[number]) => {
-    const base = selected ?? events[0];
+  const presetEvent = (preset: (typeof EVENT_PRESETS)[number]): GameEventData => {
     const now = Date.now();
     const slug = preset.label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    const draftEvent: GameEventData = {
+    return {
       id: `${slug}-${now.toString(36)}`.slice(0, 41),
       name: preset.name,
       nameEn: preset.nameEn,
-      theme: "padrao",
+      theme: preset.theme,
       enabled: true,
       startsAt: now,
       endsAt: now + 14 * 24 * 60 * 60 * 1000,
-      giftCoins: base?.giftCoins ?? 400,
-      giftGems: base?.giftGems ?? 5,
+      giftCoins: preset.giftCoins,
+      giftGems: preset.giftGems,
       giftGemDays: [],
-      missions: (base?.missions ?? [
-        { target: 5, rewardCoins: 600, rewardGems: 0 },
-        { target: 25, rewardCoins: 900, rewardGems: 0 },
-        { target: 3, rewardCoins: 0, rewardGems: 15 },
-        { target: 10, rewardCoins: 1000, rewardGems: 0 },
-      ]).map((m) => ({ target: m.target, rewardCoins: m.rewardCoins, rewardGems: m.rewardGems })),
+      missions: preset.missions.map((m) => ({ ...m })),
     };
+  };
+  const createFromPreset = (preset: (typeof EVENT_PRESETS)[number]) => {
+    const draftEvent = presetEvent(preset);
     setSelectedId(draftEvent.id);
     setDraft(draftEvent);
-    toast("Evento novo criado como rascunho — ajuste nome, datas e prêmios e toque em Salvar evento.");
+    toast(`Template ${preset.label} pronto como rascunho — ajuste as datas (pode agendar para o futuro) e toque em Salvar evento.`);
   };
+  // Um toque: cria do template, salva e torna ativo (14 dias).
+  const applyPreset = useMutation({
+    mutationFn: async (preset: (typeof EVENT_PRESETS)[number]) => {
+      const event = presetEvent(preset);
+      await api.adminSaveEvent({ ...adminAuth(callerId), event });
+      return api.adminSetActiveEvent({ ...adminAuth(callerId), eventId: event.id });
+    },
+    onSuccess: (r) => {
+      const ev = r.events.find((e) => e.id === r.activeEventId);
+      toast(`Evento "${ev?.name ?? ""}" no ar por 14 dias — banner, presente e missões já valendo. Edite datas e prêmios quando quiser.`);
+      setSelectedId(r.activeEventId);
+      setDraft(null);
+      refresh();
+    },
+    onError: fail,
+  });
 
   if (!config) {
     return (
@@ -1654,10 +1755,13 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
                   <span className="rounded-md bg-[#f5c542] px-1.5 py-0.5 text-[10px] font-black text-[#5c3d05]">ATIVO</span>
                 )}
                 <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-black">
-                  {e.theme === "natal" ? "Tema Natal" : "Tema GG"}
+                  {e.theme === "natal" ? "Tema Natal" : e.theme === "carnaval" ? "Tema Carnaval" : "Tema GG"}
                 </span>
                 <span className="text-xs font-bold text-[var(--dim)]">
                   {dateLabel(e.startsAt)} até {dateLabel(e.endsAt)} • {e.enabled ? "ligado" : "desligado"}
+                </span>
+                <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-black">
+                  {!e.enabled ? "DESLIGADO" : Date.now() < e.startsAt ? "AGENDADO" : Date.now() < e.endsAt ? "NO AR" : "ENCERRADO"}
                 </span>
               </div>
               <div className="mt-2 flex gap-2">
@@ -1682,14 +1786,36 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
             </li>
           ))}
         </ul>
-        <p className="mt-3 text-xs font-black tracking-wide text-[var(--dim)] uppercase">Criar evento novo</p>
-        <div className="mt-1.5 flex flex-wrap gap-2">
+        <p className="mt-4 text-xs font-black tracking-wide text-[var(--dim)] uppercase">Templates prontos — aplicar num toque</p>
+        <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {EVENT_PRESETS.map((preset) => (
-            <button key={preset.label} type="button" className="gg-btn-ghost px-3 py-2 text-sm" onClick={() => createFromPreset(preset)}>
-              + {preset.label}
-            </button>
+            <div key={preset.label} className="rounded-xl bg-black/30 p-3">
+              <p className="font-black">{preset.label}</p>
+              <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{preset.hint}. Dura 14 dias a partir de hoje.</p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  className="gg-btn-gold flex-1 px-3 py-2 text-sm"
+                  disabled={applyPreset.isPending}
+                  onClick={() => {
+                    if (window.confirm(`Aplicar o template ${preset.label} agora? Ele vira o evento ativo por 14 dias (dá para editar depois).`)) {
+                      applyPreset.mutate(preset);
+                    }
+                  }}
+                >
+                  Aplicar agora
+                </button>
+                <button type="button" className="gg-btn-ghost flex-1 px-3 py-2 text-sm" onClick={() => createFromPreset(preset)}>
+                  Rascunho
+                </button>
+              </div>
+            </div>
           ))}
         </div>
+        <p className="mt-3 text-xs font-semibold text-[var(--dim)]">
+          Agendamento: salve um evento ligado com início no futuro e ele entra sozinho quando a janela
+          abrir — antes disso não aparece para o jogador. Se dois estiverem na janela, o marcado ATIVO manda.
+        </p>
       </div>
 
       <div className="gg-panel p-4">
@@ -1701,7 +1827,10 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
           o fim é o primeiro instante fora do evento (ex.: fim 27/12 00:00 = evento até 26/12 23:59).
           {config.theme === "natal"
             ? " Tema Natal: neve, luzinhas e itens de Natal à venda na loja durante o evento."
-            : " Tema GG: visual roxo/dourado padrão, sem neve."}
+            : config.theme === "carnaval"
+              ? " Tema Carnaval: banner verde/rosa e itens de Carnaval à venda na loja durante o evento."
+              : " Tema GG: visual roxo/dourado padrão, sem neve."}
+          {" "}Início no futuro = agendado: não aparece antes e entra sozinho na janela.
         </p>
 
         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1721,6 +1850,7 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
               onChange={(e) => setDraft({ ...config, theme: e.target.value as GameEventData["theme"] })}>
               <option value="padrao">GG padrão (roxo/dourado)</option>
               <option value="natal">Natal (neve, luzinhas, itens de Natal)</option>
+              <option value="carnaval">Carnaval (verde/rosa, skin Carnaval GG na loja)</option>
             </select>
           </label>
           <label className="flex items-end gap-2.5 pb-2 font-black">
@@ -1771,11 +1901,20 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
                 <NumField label="Prêmio — diamantes" value={String(m.rewardGems)}
                   onChange={(v) => setMission(i, { rewardGems: Math.max(0, intOf(v)) })} min={0} />
               </div>
-              {m.itemId && (
-                <p className="mt-1.5 text-[11px] font-semibold text-[var(--dim)]">
-                  Também entrega o item exclusivo: {m.itemId}
-                </p>
-              )}
+              <label className="mt-2 block">
+                <span className={labelCls}>Item exclusivo da missão (opcional)</span>
+                <select
+                  className={inputCls}
+                  value={m.itemId ?? ""}
+                  onChange={(e) => setMission(i, { itemId: e.target.value || undefined })}
+                  aria-label={`Item exclusivo da missão ${i + 1}`}
+                >
+                  <option value="">Nenhum item</option>
+                  {getShopItems().map((it) => (
+                    <option key={it.id} value={it.id}>{it.name}</option>
+                  ))}
+                </select>
+              </label>
             </div>
           ))}
         </div>
@@ -4090,6 +4229,47 @@ export function AdminScreen({
   const [playerQuery, setPlayerQuery] = useState("");
   const [playerPage, setPlayerPage] = useState(0);
   const [verifyingPin, setVerifyingPin] = useState(false);
+  // v3.0 (auditoria G9): trocar de aba desmonta o editor e descartava
+  // edição não salva sem avisar. Agora o conteúdo da aba é fotografado
+  // (valores de inputs/selects/textareas) ao abrir e ao salvar; se algo
+  // mudou desde a foto, trocar de aba ou sair pede confirmação.
+  const tabContentRef = useRef<HTMLDivElement>(null);
+  const tabBaselineRef = useRef<string | null>(null);
+  const [pendingTab, setPendingTab] = useState<typeof tab | "sair" | null>(null);
+  const snapshotTabForm = (): string => {
+    const root = tabContentRef.current;
+    if (!root) return "";
+    return Array.from(root.querySelectorAll("input, select, textarea"))
+      .filter((el) => (el as HTMLInputElement).type !== "search")
+      .map((el) => {
+        const i = el as HTMLInputElement;
+        return `${i.type ?? el.tagName}:${i.checked ? "1" : ""}:${i.value ?? ""}`;
+      })
+      .join("|");
+  };
+  useEffect(() => {
+    // foto inicial depois que o editor da aba montou/carregou
+    tabBaselineRef.current = null;
+    const t1 = window.setTimeout(() => { tabBaselineRef.current = snapshotTabForm(); }, 350);
+    const t2 = window.setTimeout(() => { tabBaselineRef.current = snapshotTabForm(); }, 1500);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+  const tabIsDirty = (): boolean => {
+    const base = tabBaselineRef.current;
+    if (base === null) return false;
+    // busca de jogador não é edição: ignora a aba de jogadores sem editor aberto
+    return snapshotTabForm() !== base;
+  };
+  const requestTab = (id: typeof tab) => {
+    if (id === tab) return;
+    if (tabIsDirty()) { setPendingTab(id); return; }
+    setTab(id);
+  };
+  const requestBack = () => {
+    if (tabIsDirty()) { setPendingTab("sair"); return; }
+    back();
+  };
   useEffect(() => () => { setAdminPin(""); }, []);
   // O acesso é verificado no servidor antes de carregar qualquer dado de Admin.
   const accessQ = useQuery({ queryKey: ["admin-access", currentProfileId], queryFn: () => api.checkAdminAccess({ profileId: currentProfileId }) });
@@ -4148,7 +4328,7 @@ export function AdminScreen({
       role="tab"
       aria-selected={tab === id}
       className={tab === id ? "gg-btn-primary flex shrink-0 items-center justify-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap" : "gg-btn-ghost flex shrink-0 items-center justify-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap"}
-      onClick={() => setTab(id)}
+      onClick={() => requestTab(id)}
     >
       {icon} {label}
     </button>
@@ -4279,7 +4459,7 @@ export function AdminScreen({
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <div className="flex items-center gap-3 pt-4 pt-safe">
-        <button type="button" onClick={back} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
+        <button type="button" onClick={requestBack} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
           <ChevronLeft size={22} />
         </button>
         <h1 className="flex flex-1 flex-wrap items-center gap-2 text-xl font-black tracking-wide">
@@ -4344,7 +4524,7 @@ export function AdminScreen({
         <button
           type="button"
           className="gg-panel p-3"
-          onClick={() => setTab("seguranca")}
+          onClick={() => requestTab("seguranca")}
           aria-label="Ver alertas do GG AntiXit"
         >
           <p className="flex items-center justify-center gap-1 text-lg font-black text-red-300">
@@ -4374,6 +4554,45 @@ export function AdminScreen({
       <span aria-hidden className="pointer-events-none absolute top-0 right-0 flex h-full w-9 items-center justify-end bg-gradient-to-l from-[#0d061a] via-[#0d061a]/85 to-transparent pr-0.5 text-lg font-black text-[var(--gold)]">›</span>
       </div>
 
+      {pendingTab !== null && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-6" role="alertdialog" aria-label="Alterações não salvas">
+          <div className="gg-panel-solid gg-pop w-full max-w-md p-5">
+            <p className="text-lg font-black">Alterações não salvas</p>
+            <p className="mt-1 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+              Você tem alterações não salvas em {TAB_INFO[tab].title}. Se {pendingTab === "sair" ? "sair do painel" : "trocar de aba"} agora, elas serão descartadas.
+            </p>
+            <button type="button" className="gg-btn-primary mt-4 w-full px-4 py-3 text-sm" onClick={() => setPendingTab(null)}>
+              Continuar editando
+            </button>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-xl border border-red-400/50 bg-red-500/15 px-4 py-3 text-sm font-black text-red-200"
+              onClick={() => {
+                const dest = pendingTab;
+                setPendingTab(null);
+                tabBaselineRef.current = null;
+                if (dest === "sair") back();
+                else if (dest) setTab(dest);
+              }}
+            >
+              Descartar e {pendingTab === "sair" ? "sair" : "trocar de aba"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div
+        ref={tabContentRef}
+        onClickCapture={(e) => {
+          // clicou num botão de salvar/aplicar: refotografa depois da
+          // gravação para o aviso não disparar à toa
+          const btn = (e.target as HTMLElement).closest("button");
+          const label = btn?.textContent ?? "";
+          if (/salvar|aplicar|confirmar|atualizar|criar|publicar/i.test(label)) {
+            window.setTimeout(() => { tabBaselineRef.current = snapshotTabForm(); }, 900);
+          }
+        }}
+      >
       <div className="mt-3">
         <h2 className="font-black">{TAB_INFO[tab].title}</h2>
         <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">{TAB_INFO[tab].desc}</p>
@@ -4486,6 +4705,8 @@ export function AdminScreen({
         </>
       )}
       {isOwner && tab === "banco" && <BancoTab callerId={currentProfileId} />}
+
+      </div>
 
       <p className="mt-6 flex items-start gap-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
         <Check size={14} className="mt-0.5 shrink-0 text-green-400" aria-hidden />

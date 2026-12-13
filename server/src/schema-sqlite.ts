@@ -65,7 +65,7 @@ export const profiles = sqliteTable("profiles", {
   // 0 = nunca tocado) e o índice da melhor divisão já alcançada
   // (0 = Iniciante).
   leaguePoints: integer("league_points").notNull().default(0),
-  leagueSeasonId: integer("league_season_id").notNull().default(0),
+  leagueSeasonId: integer("league_season_id").notNull().default(-999),
   leagueBestDivision: integer("league_best_division").notNull().default(0),
   // Presença de amigos (v2.76, migração 0029/0016): epoch-ms da última
   // atividade autenticada no jogo. Online = atividade nos últimos

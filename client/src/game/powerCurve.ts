@@ -58,3 +58,31 @@ export function shouldResetPowerPull(
   if (!prev.aiming && !prev.placing) return true;
   return prev.placing && next.aiming;
 }
+
+/** v3.0 (Lote B): a puxada é um GESTO de arrastar, não a posição
+ * absoluta do dedo. Tocar direto na parte de baixo da barra não vira
+ * força máxima instantânea: a força nasce em 0 onde o dedo pousou e
+ * cresce com a distância arrastada para baixo (fração da altura da
+ * barra). Arrastar de volta para cima desfaz a puxada — é a zona de
+ * cancelamento: voltar perto do topo e soltar cancela a tacada. */
+export function pullFromDrag(startClientY: number, clientY: number, barHeight: number): number {
+  if (!Number.isFinite(startClientY) || !Number.isFinite(clientY) || !(barHeight > 0)) {
+    return POWER_PULL_REST;
+  }
+  return clampPowerPull((clientY - startClientY) / barHeight);
+}
+
+/** Puxada mínima para a tacada sair ao soltar. Abaixo disto (toque
+ * sem arrastar, ou arrastou de volta ao topo) soltar CANCELA — e
+ * pointercancel do sistema também cancela, nunca taca. Com a curva
+ * progressiva, 6% de puxada é força aplicada ~0,6%: abaixo disso
+ * não há tacada intencional, só toque acidental. */
+export const MIN_PULL_TO_SHOOT = 0.06;
+
+export function decidePowerRelease(
+  pull: number,
+  opts: { systemCancelled: boolean },
+): "shoot" | "cancel" {
+  if (opts.systemCancelled) return "cancel";
+  return clampPowerPull(pull) >= MIN_PULL_TO_SHOOT ? "shoot" : "cancel";
+}

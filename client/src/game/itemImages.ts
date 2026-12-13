@@ -80,6 +80,10 @@ import skinBloodmoon from "../assets/skin-bloodmoon.webp";
 import skinArcane from "../assets/skin-arcane.webp";
 import skinOcean from "../assets/skin-ocean.webp";
 import skinDiamond from "../assets/skin-diamond.webp";
+// v3.0 (Lote D): arte premium do Taco Coroa GG (vitrine do set GG)
+// e da skin do Carnaval GG — mesmo padrão preto/roxo/dourado.
+import tacoCoroaGg from "../assets/taco-coroa-gg.webp";
+import skinCarnaval from "../assets/skin-carnaval.webp";
 
 export const ITEM_IMAGES: Record<string, string> = {
   "cue-dragon-free": tacoDragonFree,
@@ -116,6 +120,8 @@ export const ITEM_IMAGES: Record<string, string> = {
   "skin-arcane": skinArcane,
   "skin-ocean-soul": skinOcean,
   "skin-diamond": skinDiamond,
+  "cue-coroa-gg": tacoCoroaGg,
+  "skin-carnaval": skinCarnaval,
   // Fotos do pódio do campeonato (Versão 2.59): a arte do card da loja.
   "foto-campeao-gg": fotoCampeaoGg,
   "foto-vice-campeao-gg": fotoViceCampeaoGg,

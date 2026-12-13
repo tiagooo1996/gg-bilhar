@@ -98,6 +98,14 @@ async function login(email: string, password: string): Promise<{ profileId: numb
   return res;
 }
 
+// Sessão do dono cacheada: o rate limit de login é 10/15min por
+// e-mail e o arquivo já loga o dono várias vezes (v3.0/G6).
+let ownerSessionCache: Promise<{ profileId: number; sessionToken: string }> | null = null;
+function ownerLogin() {
+  ownerSessionCache ??= login("dono@exemplo.com", "dono1234");
+  return ownerSessionCache;
+}
+
 beforeAll(async () => {
   const libsql = createClient({ url: ":memory:" });
   db = drizzle(libsql, { schema });
@@ -197,9 +205,15 @@ describe("C1 — sessão obrigatória", () => {
     expect(bad.message).toMatch(/Sessão expirada/);
   });
 
-  test("getState de perfil legado sem senha continua legível (modo legado)", async () => {
+  test("getState de perfil legado sem senha NÃO é legível sem token (G6 v3.0)", async () => {
     const id = await makeProfile({ email: "", coins: 1000 });
-    const state = (await call("getState", { profileId: id })) as { profile: { hasPassword: boolean } };
+    const err = await callErr("getState", { profileId: id });
+    expect(err.message).toMatch(/recuperação assistida/);
+    // o dono autenticado continua podendo ler (recuperação assistida)
+    const owner = await ownerLogin();
+    const state = (await call("getState", {
+      profileId: id, callerProfileId: 1, sessionToken: owner.sessionToken,
+    })) as { profile: { hasPassword: boolean } };
     expect(state.profile.hasPassword).toBe(false);
   });
 
@@ -213,7 +227,9 @@ describe("C1 — sessão obrigatória", () => {
       });
       expect(err.message).toMatch(/Sessão expirada/);
     }
-    const events = await db
+    // G6/G1 (v3.0): sem sessão válida o evento NÃO é atribuído ao id
+    // alegado (profileId null) e o estrangulamento continua valendo.
+    const attributed = await db
       .select()
       .from(schema.securityEvents)
       .where(
@@ -222,7 +238,13 @@ describe("C1 — sessão obrigatória", () => {
           eq(schema.securityEvents.kind, "sessao_invalida_leitura"),
         ),
       );
-    expect(events.length).toBe(1);
+    expect(attributed.length).toBe(0);
+    const unattributed = (await db
+      .select()
+      .from(schema.securityEvents)
+      .where(eq(schema.securityEvents.kind, "sessao_invalida_leitura")))
+      .filter((e) => e.profileId === null);
+    expect(unattributed.length).toBe(1);
   });
 
   test("site e app logados ao mesmo tempo; sair de um não derruba o outro (v2.77)", async () => {
@@ -253,7 +275,7 @@ describe("C1 — sessão obrigatória", () => {
   });
 
   test("banimento derruba todas as sessões (site + app) (v2.77)", async () => {
-    const owner = await login("dono@exemplo.com", "dono1234");
+    const owner = await ownerLogin();
     const id = await makeProfile({ password: "senha123", coins: 1000 });
     const row = await getProfile(id);
     const site = await login(row.email, "senha123");
@@ -295,9 +317,20 @@ describe("C1 — migração de perfil legado", () => {
     // sem senha, a ação mutante pede para definir a senha
     const err = await callErr("claimDaily", { profileId: id });
     expect(err.message).toMatch(/ainda não tem senha/);
-    // migração: define e-mail + senha uma vez
+    // G6 (v3.0): sem prova de identidade a migração é recusada
+    const semProva = await callErr("setProfilePassword", {
+      profileId: id,
+      email: `legado${id}@exemplo.com`,
+      password: "nova-senha-1",
+    });
+    expect(semProva.message).toMatch(/recuperação assistida/);
+    expect((await getProfile(id)).passwordHash).toBe("");
+    // migração assistida pelo dono autenticado: define e-mail + senha
+    const owner = await ownerLogin();
     const migrated = (await call("setProfilePassword", {
       profileId: id,
+      callerProfileId: 1,
+      sessionToken: owner.sessionToken,
       email: `legado${id}@exemplo.com`,
       password: "nova-senha-1",
     })) as { profileId: number; sessionToken: string };
@@ -306,6 +339,8 @@ describe("C1 — migração de perfil legado", () => {
     // segunda tentativa de migração é recusada
     const err2 = await callErr("setProfilePassword", {
       profileId: id,
+      callerProfileId: 1,
+      sessionToken: owner.sessionToken,
       email: `outro${id}@exemplo.com`,
       password: "outra-senha-1",
     });
@@ -318,8 +353,11 @@ describe("C1 — migração de perfil legado", () => {
 
   test("migração com e-mail já usado é recusada", async () => {
     const id = await makeProfile({ email: "", coins: 1000 });
+    const owner = await ownerLogin();
     const err = await callErr("setProfilePassword", {
       profileId: id,
+      callerProfileId: 1,
+      sessionToken: owner.sessionToken,
       email: "dono@exemplo.com",
       password: "senha-qualquer-1",
     });

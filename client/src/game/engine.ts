@@ -19,7 +19,17 @@ import logoArtUrl from "../assets/logo-gg-bilhar.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
 import { monotonicPotted } from "./liveView";
-import { POWER_PULL_REST, clampPowerPull, shotPowerFromPull } from "./powerCurve";
+import { MIN_PULL_TO_SHOOT, POWER_PULL_REST, clampPowerPull, shotPowerFromPull } from "./powerCurve";
+import {
+  HEAD_STRING_X,
+  aiAimErrorStd,
+  clampBallInHandPlacement,
+  cueScratchRisk,
+  findRespotSpot,
+  isNoRailFoul,
+  shouldAssignGroups,
+  shotSpeedForPower,
+} from "./matchRules";
 import { tableCameraFraming } from "./tableFraming";
 import { aimAngleAfterDrag } from "./aimDrag";
 
@@ -60,7 +70,7 @@ export interface MatchConfig {
   feltColor: string;
   railColor: string;
   // Mesa Natalina (Versão 2.72): guirlanda + neve pintados no feltro
-  feltPattern?: "natal" | "diamante";
+  feltPattern?: "natal" | "diamante" | "gg";
   // conjunto de bolas equipado (categoria "bolas", lote 2026-12-08):
   // mapa de cores 1–15 + cor do disco do número; sem ele, o clássico
   // (BALL_COLORS / disco branco) — partidas antigas não mudam nada
@@ -80,7 +90,7 @@ export interface MatchConfig {
   // Pente fino B-A7: forma da partícula do rastro (gelo/neve/
   // diamante não são só três azuis). O App pode passar o id do item
   // de efeito; sem ele o engine deduz pela cor do catálogo.
-  fxKind?: "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow";
+  fxKind?: "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow" | "crown";
   // equipped cue's stat block + active ability (catalog data). Stats tune
   // the shot (Força = top speed, Efeito = spin strength, Controle = spin
   // decay, Precisão = target-guide length); the ability is fired from the
@@ -200,6 +210,11 @@ export interface HudState {
   potted: [number[], number[]];
   ballInHand: boolean;
   placing: boolean;
+  /** v3.0: a posição atual da branca é válida (livre e, na saída,
+   * atrás da linha da cozinha) — o botão Confirmar desabilita sem. */
+  placeValid: boolean;
+  /** v3.0: posicionando para a SAÍDA (cozinha obrigatória). */
+  breakPlacement: boolean;
   moving: boolean;
   aiming: boolean;
   gameOver: boolean;
@@ -241,7 +256,7 @@ const POCKET_R = 0.068; // base radius: aim halo and lip checks (capture/visible
 // quebra 1,05 → 0,04 bola/saída sem a regra; 1,03 com ela).
 const CORNER_POCKET_R = 0.082;
 const MID_POCKET_R = 0.086;
-const MAX_SPEED = 5.4;
+// teto de velocidade 5,4 mantido na v3.0 (matchRules.MAX_SHOT_SPEED)
 // v2.85 (vídeo do dono: cronômetro resetando p/ 0:45 com bolas ainda
 // rolando): allStopped aceitava 0,035 u/s (~20 px/s na tela — bola
 // visivelmente andando) e só 0,3 s de assentamento; resolveShot
@@ -660,7 +675,7 @@ function makeLeafTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export type FxTrailKind = "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow";
+export type FxTrailKind = "none" | "fire" | "ice" | "snow" | "bolt" | "star" | "diamond" | "glow" | "crown";
 
 /** Forma da partícula do rastro a partir da cor do efeito equipado
  * (pente fino B-A7): gelo = cristal ciano, neve = floco branco
@@ -757,6 +772,9 @@ function makeTrailTexture(kind: FxTrailKind): THREE.CanvasTexture {
     }
     g.closePath();
     g.fill();
+  } else if (kind === "crown") {
+    // Rastro Coroa Dourada (v3.0, set GG): coroinha de três pontas
+    drawCrown(g, 0, -2, 76);
   } else if (kind === "diamond") {
     g.beginPath();
     g.moveTo(0, -44);
@@ -828,7 +846,7 @@ function ensureFeltLogo(): void {
   feltLogoImg = img;
 }
 
-export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): THREE.CanvasTexture {
+export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | "gg"): THREE.CanvasTexture {
   ensureFeltLogo();
   const c = document.createElement("canvas");
   // v2.68 (fluidez): feltro em 1024×512 (era 2048×1024 = ~10 MB de GPU
@@ -964,6 +982,31 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante"): 
         g.fill();
       }
       g.shadowBlur = 0;
+      g.restore();
+    }
+    if (pattern === "gg") {
+      // Mesa GG Arena (v3.0, set GG): filete duplo neon roxo +
+      // dourado na borda da área de jogo e coroinhas douradas nos
+      // cantos — o logo GG central já vem em toda mesa. Discreto,
+      // sem competir com as bolas.
+      g.save();
+      g.strokeStyle = "rgba(168,85,247,0.75)";
+      g.lineWidth = 4;
+      g.shadowColor = "#a855f7";
+      g.shadowBlur = 10;
+      g.beginPath();
+      g.roundRect(66, 66, 892, 380, 26);
+      g.stroke();
+      g.shadowBlur = 0;
+      g.strokeStyle = "rgba(245,197,66,0.55)";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.roundRect(80, 80, 864, 352, 20);
+      g.stroke();
+      g.fillStyle = "rgba(245,197,66,0.85)";
+      for (const [cx, cy] of [[108, 104], [916, 104], [108, 408], [916, 408]] as const) {
+        drawCrown(g, cx, cy, 34);
+      }
       g.restore();
     }
   // head string + head/foot spots (bed texture spans the full slate,
@@ -1415,6 +1458,7 @@ export class PoolGame {
   private deflectRibbon!: THREE.Mesh;
   private ghostRing!: THREE.Mesh;
   private ghostBall!: THREE.Mesh;
+  private kitchenLine!: THREE.Mesh;
   private pocketHalo!: THREE.Mesh;
   private cueRing!: THREE.Mesh;
   private burst!: THREE.Points;
@@ -1588,7 +1632,7 @@ export class PoolGame {
   private rollTime = 0;
   private strikeT = 0;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
-  private aiAimAnim: { from: number; to: number; power: number; spinX: number; spinY: number; t: number } | null = null;
+  private aiAimAnim: { from: number; to: number; power: number; spinX: number; spinY: number; t: number; dur?: number } | null = null;
   // active-ability state (the equipped cue's skill): per-match uses, a
   // recharge timer, timed aim aids and next-shot effects armed for the
   // human player's shot. The AI never uses abilities.
@@ -3969,6 +4013,25 @@ export class PoolGame {
     this.ghostBall.castShadow = true;
     this.ghostBall.visible = false;
     this.scene.add(this.ghostBall);
+    // v3.0 (cozinha da saída): linha da cabeça desenhada no feltro
+    // SÓ enquanto posiciona para a quebra — a branca fica atrás
+    // dela (x <= -0,6). Fora da saída a linha some e a bola na mão
+    // por falta volta a ser em qualquer lugar.
+    this.kitchenLine = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.01, PLAY_H),
+      new THREE.MeshBasicMaterial({
+        color: 0xf5c542,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.kitchenLine.rotation.x = -Math.PI / 2;
+    this.kitchenLine.position.set(HEAD_STRING_X, 0.006, 0);
+    this.kitchenLine.renderOrder = 5;
+    this.kitchenLine.visible = false;
+    this.scene.add(this.kitchenLine);
     // pulsing ring on the cloth around the cue ball: anchors the eye on
     // the ball the cue is about to strike, in aim and placement alike
     // v2.85: anel discreto junto à branca (era 1,3–1,55×R com pulso
@@ -4273,6 +4336,7 @@ export class PoolGame {
       star: 0.052,
       diamond: 0.058,
       glow: 0.04,
+      crown: 0.058,
     };
     const mat = new THREE.PointsMaterial({
       color: new THREE.Color(this.cfg.fxColor || "#ffffff"),
@@ -4455,6 +4519,8 @@ export class PoolGame {
       potted,
       ballInHand: this.phase === "place",
       placing: this.phase === "place",
+      placeValid: this.placeValid,
+      breakPlacement: this.phase === "place" && this.shotCount === 0,
       moving: this.phase === "rolling" || this.phase === "strike",
       aiming: this.phase === "aim",
       gameOver: this.phase === "over",
@@ -4482,6 +4548,7 @@ export class PoolGame {
     if (newTurn) this.turnSeq += 1;
     this.resetPower();
     this.phase = "aim";
+    if (this.kitchenLine) this.kitchenLine.visible = false;
     this.strikeT = 0;
     this.emitHud(message, sub);
     if (!this.isHumanTurn()) this.scheduleAI();
@@ -4501,7 +4568,11 @@ export class PoolGame {
     if (first) {
       this.placePos = { x: -PLAY_W / 4, z: 0 };
     } else {
-      this.placePos = { x: cue.x, z: cue.z };
+      // v3.0: na saída a posição nasce já limitada à cozinha, mesmo
+      // se o estado (servidor/replay) trouxer a branca fora dela
+      this.placePos = clampBallInHandPlacement(cue.x, cue.z, {
+        breakShot: this.shotCount === 0,
+      });
       if (!this.posFree(this.placePos.x, this.placePos.z)) {
         this.placePos = { x: -PLAY_W / 4, z: 0 };
       }
@@ -4510,10 +4581,23 @@ export class PoolGame {
     // the foul note (when given) stays on the banner — it used to be
     // overwritten by the generic placement text a frame later, so the
     // player never learned why the turn had passed
+    const breakPlace = this.shotCount === 0;
     if (note) {
-      this.emitHud(note, this.isHumanTurn() ? tr("Bola na mão: toque na mesa para posicionar") : tr("Bola na mão da IA"));
+      this.emitHud(
+        note,
+        !this.isHumanTurn()
+          ? tr("Bola na mão da IA")
+          : breakPlace
+            ? tr("Saída: posicione a branca atrás da linha dourada (cozinha)")
+            : tr("Bola na mão: toque na mesa para posicionar"),
+      );
     } else if (!this.isHumanTurn()) {
       this.emitHud(tr("Bola na mão da IA"), "");
+    } else if (breakPlace) {
+      this.emitHud(
+        tr("Sua saída: posicione a branca atrás da linha dourada"),
+        tr("Na saída a branca fica na cozinha; depois arraste para mirar"),
+      );
     } else {
       this.emitHud(
         first ? tr("Posicione a bola branca") : tr("Bola na mão: posicione a branca"),
@@ -4533,6 +4617,10 @@ export class PoolGame {
 
   private posFree(x: number, z: number): boolean {
     if (Math.abs(x) > PLAY_W / 2 - BALL_R || Math.abs(z) > PLAY_H / 2 - BALL_R) return false;
+    // v3.0 (cozinha): posicionando para a SAÍDA, o centro da branca
+    // não passa da linha da cabeça (x <= -0,6). Bola na mão por
+    // falta (shotCount > 0) continua em qualquer lugar livre.
+    if (this.phase === "place" && this.shotCount === 0 && x > HEAD_STRING_X) return false;
     for (const b of this.balls) {
       if (b.active && b.n !== 0) {
         const dx = b.x - x;
@@ -4547,7 +4635,14 @@ export class PoolGame {
     const cue = this.cueBall();
     cue.x = this.placePos.x;
     cue.z = this.placePos.z;
+    const wasValid = this.placeValid;
     this.placeValid = this.posFree(this.placePos.x, this.placePos.z);
+    if (this.kitchenLine) {
+      this.kitchenLine.visible = this.phase === "place" && this.shotCount === 0;
+    }
+    // o botão Confirmar (App) lê placeValid do HUD: avisa só quando
+    // a validade MUDA, sem re-render a cada movimento do dedo
+    if (wasValid !== this.placeValid && this.phase === "place") this.emitHud();
     this.ghostBall.visible = true;
     this.ghostBall.position.set(this.placePos.x, BALL_R, this.placePos.z);
     const ghostMat = this.ghostBall.material as THREE.MeshPhysicalMaterial;
@@ -4702,11 +4797,17 @@ export class PoolGame {
 
   placeAt(x: number, z: number) {
     if (this.phase !== "place") return;
-    this.placePos = {
-      x: THREE.MathUtils.clamp(x, -PLAY_W / 2 + BALL_R, PLAY_W / 2 - BALL_R),
-      z: THREE.MathUtils.clamp(z, -PLAY_H / 2 + BALL_R, PLAY_H / 2 - BALL_R),
-    };
+    // v3.0: na saída o dedo pode ir até o triângulo, mas a branca
+    // para na linha da cozinha (x <= -0,6); por falta, mesa toda.
+    this.placePos = clampBallInHandPlacement(x, z, {
+      breakShot: this.shotCount === 0,
+    });
     this.updateGhost();
+  }
+
+  /** Posicionando para a saída? (cozinha obrigatória) */
+  get isBreakPlacement(): boolean {
+    return this.phase === "place" && this.shotCount === 0;
   }
 
   confirmPlacement() {
@@ -4753,6 +4854,13 @@ export class PoolGame {
     // v2.82: o prazo cobre posicionar + mirar (igual ao online) —
     // estourar posicionando a branca também é falta por tempo.
     if (this.phase !== "aim" && this.phase !== "place") return;
+    // v3.0: a IA não pode tacar fora de vez depois do timeout (a
+    // animação de mira dela completava ao voltar de aba escondida)
+    this.aiAimAnim = null;
+    if (this.aiTimer) {
+      clearTimeout(this.aiTimer);
+      this.aiTimer = null;
+    }
     // treat as a foul: turn passes with ball in hand
     this.turn = this.turn === 0 ? 1 : 0;
     this.enterPlaceMode(false, tr("Tempo esgotado! Falta."));
@@ -4765,6 +4873,13 @@ export class PoolGame {
 
   shoot() {
     if (this.phase !== "aim" || !this.isHumanTurn()) return;
+    // v3.0: soltar com puxada mínima (toque sem arrastar ou arrastou
+    // de volta ao topo) cancela — nunca vira tacada sem querer. A
+    // barra (App) já decide isso; aqui é a trava do motor.
+    if (this.power < MIN_PULL_TO_SHOOT) {
+      this.resetPower();
+      return;
+    }
     this.audioResume();
     const ab = this.cfg.cueAbility;
     // passive stats: the Efeito stat scales the spin the pad asked for
@@ -4896,7 +5011,9 @@ export class PoolGame {
     this.opponentCuePivot.visible = false;
     const cue = this.cueBall();
     const p = this.pendingShot!;
-    const speed = (0.9 + p.power * (MAX_SPEED - 0.9)) * p.speedFactor;
+    // v3.0: piso de velocidade 0,25 (era 0,9) — toque suave/defesa
+    // existem; teto continua 5,4 × speedFactor (matchRules)
+    const speed = shotSpeedForPower(p.power, p.speedFactor);
     this.activeSpinDecay = p.spinDecay;
     cue.vx = Math.cos(p.dir) * speed;
     cue.vz = Math.sin(p.dir) * speed;
@@ -5634,13 +5751,19 @@ export class PoolGame {
    * shooter played, from the same table state. The local rules do NOT
    * resolve this shot — when the balls settle, onRemoteSettled fires
    * and the caller snaps the server state in with applyLiveState. */
-  remoteStrike(params: LiveShotParams) {
-    if (!this.cfg.live) return;
-    if (this.phase !== "aim" && this.phase !== "wait" && this.phase !== "place") return;
+  /** Retorna true se o replay começou. v3.0: antes retornava em
+   * silêncio com a fase errada (ex.: minha tacada ainda rolando) e o
+   * App já tinha marcado "replaying" — a tela travava na vez do
+   * adversário. Quem chama só marca replaying se isto aceitar; se
+   * recusar, o estado autoritativo entra direto (recuperação). */
+  remoteStrike(params: LiveShotParams): boolean {
+    if (!this.cfg.live) return false;
+    if (this.phase !== "aim" && this.phase !== "wait" && this.phase !== "place") return false;
     this.remoteReplay = true;
     this.remoteReplaySpeed = 1;
     this.aimAngle = params.angle;
     this.beginStrike(params.power, params.spinX, params.spinY, params.speedFactor, false);
+    return true;
   }
 
   /** Acelera o replay em andamento (v2.68): quando o estado
@@ -5659,8 +5782,8 @@ export class PoolGame {
    * quem chama aplica o estado autoritativo com transição suave logo
    * em seguida (applyLiveState com smoothMs), então as bolas deslizam
    * para o lugar em vez de teletransportar. */
-  forceRemoteSettle() {
-    if (!this.remoteReplay) return;
+  forceRemoteSettle(): boolean {
+    if (!this.remoteReplay) return false;
     this.remoteReplay = false;
     this.remoteReplaySpeed = 1;
     this.shotRec = null;
@@ -5672,6 +5795,7 @@ export class PoolGame {
     this.phase = "wait";
     this.emitHud(tr("Vez do adversário"), "");
     this.onRemoteSettled?.();
+    return true;
   }
 
   /** A mira atual do jogador local (Versão 2.48): ângulo normalizado
@@ -5867,13 +5991,25 @@ export class PoolGame {
     }
     this.liveTransition = needsTransition ? { t: 0, dur: smoothMs / 1000, from } : null;
     this.liveTransitionDoneFrom = null;
+    const groupsJustAssigned = !this.groups[0] && !!s.groups[0];
     this.groups = [s.groups[0], s.groups[1]];
     // v2.68: placar nunca volta atrás na mesma partida (união do já
     // exibido com o autoritativo); partida nova zera de verdade.
+    // v3.0: quando os grupos acabam de definir (mesa aberta até aqui)
+    // ou uma bola recolocada (8/9) sai do placar autoritativo, o
+    // autoritativo manda — senão bola da saída creditada a quem
+    // quebrou continuaria no placar errado depois da definição.
     const newMatch = opts?.resetScore || (s.shotCount === 0 && this.shotCount > 0);
-    this.pottedBy = newMatch
-      ? [[...s.pottedBy[0]], [...s.pottedBy[1]]]
-      : monotonicPotted(this.pottedBy, s.pottedBy);
+    const respottedRemoved = [8, 9].some(
+      (n) =>
+        (this.pottedBy[0].includes(n) || this.pottedBy[1].includes(n)) &&
+        !s.pottedBy[0].includes(n) &&
+        !s.pottedBy[1].includes(n),
+    );
+    this.pottedBy =
+      newMatch || groupsJustAssigned || respottedRemoved
+        ? [[...s.pottedBy[0]], [...s.pottedBy[1]]]
+        : monotonicPotted(this.pottedBy, s.pottedBy);
     this.turn = s.turnSeat;
     this.shotCount = s.shotCount;
     this.shotRec = null;
@@ -5901,6 +6037,7 @@ export class PoolGame {
       return;
     }
     this.ghostBall.visible = false;
+    if (this.kitchenLine) this.kitchenLine.visible = false;
     if (s.ballInHandSeat !== null) {
       if (s.ballInHandSeat === 0) {
         this.enterPlaceMode(false, s.foulMessage || s.message || undefined);
@@ -5920,6 +6057,7 @@ export class PoolGame {
 
   private endGame(winner: 0 | 1, reason: string) {
     this.phase = "over";
+    if (this.kitchenLine) this.kitchenLine.visible = false;
     this.winner = winner;
     this.winReason = reason;
     // celebration bursts over the table — gold and GG purple
@@ -5943,31 +6081,68 @@ export class PoolGame {
         if (!(rec.firstHit === 8 && this.remainingFor(shooter) === 0)) {
           foul = tr("Falta: acertou primeiro a bola do adversário");
         }
+      } else if (!myGroup && rec.firstHit === 8) {
+        // mesa aberta: a 8 não é bola de ninguém ainda — acertar ela
+        // primeiro é falta (padrão), salvo se só ela restar
+        const onlyEightLeft = !this.balls.some(
+          (b) => b.active && b.n !== 0 && b.n !== 8,
+        );
+        if (!onlyEightLeft) {
+          foul = tr("Falta: acertou primeiro a bola 8 na mesa aberta");
+        }
       }
-      if (!foul && !rec.cuePotted && rec.potted.length === 0 && !rec.railAfterHit && !isBreak) {
-        // (no-rail rule is tracked softly: only flagged when nothing moved to a rail)
-        // We treat pocket-or-rail as satisfied if any ball reached a cushion.
-        // shotRec.railAfterHit covers object balls too via cushion events.
-      }
+    }
+    // v3.0 falta de tabela: tocou na bola certa, nada caiu e nenhuma
+    // bola tocou tabela depois do toque = falta, bola na mão do
+    // adversário. A saída é exceção. (Antes o bloco era um comentário
+    // vazio e encostar de leve e parar era sempre legal.)
+    if (
+      !foul &&
+      isNoRailFoul({
+        anyHit: rec.anyHit,
+        pottedCount: rec.potted.length,
+        cuePotted: rec.cuePotted,
+        railAfterHit: rec.railAfterHit,
+        isBreak,
+      })
+    ) {
+      foul = tr("Falta: nenhuma bola tocou a tabela depois do toque");
     }
 
     const potted8 = rec.potted.includes(8);
-    if (potted8 && isBreak) {
-      // casual break rule: 8 on the break wins — unless the cue ball also drops
-      if (rec.cuePotted) {
-        this.respot(8);
-        this.turn = other;
-        this.enterPlaceMode(false, tr("Falta na saída: o 8 e a branca caíram juntos"));
-      } else {
-        this.endGame(shooter, tr("Bola 8 na saída — vitória relâmpago!"));
-      }
-      return;
-    }
     const ownPotted = [...new Set(rec.potted)].filter((n) => {
       if (n === 8) return false;
       if (!this.groups[shooter]) return true; // open table
       return ballGroup(n) === this.groups[shooter];
     });
+
+    if (potted8 && isBreak) {
+      // v3.0 regra padrão: 8 na saída NÃO vence nem perde — volta
+      // para a mesa (ponto do triângulo). Com falta junto (branca
+      // caiu), o adversário vem com bola na mão; sem falta, quem
+      // quebrou continua só se outra bola também caiu.
+      this.respot(8);
+      if (foul) {
+        this.turn = other;
+        this.enterPlaceMode(
+          false,
+          tr("Bola 8 na saída volta para a mesa — e houve falta"),
+        );
+      } else if (ownPotted.length > 0) {
+        this.turn = shooter;
+        this.enterAim(
+          tr("Bola 8 na saída volta para a mesa — joga de novo"),
+          tr("Mesa aberta: grupos ainda não definidos"),
+        );
+      } else {
+        this.turn = other;
+        this.enterAim(
+          tr("Bola 8 na saída volta para a mesa"),
+          this.nextHint(other),
+        );
+      }
+      return;
+    }
 
     if (potted8) {
       // open table with nothing but the 8 left also counts as cleared:
@@ -5985,21 +6160,28 @@ export class PoolGame {
       return;
     }
 
-    // group assignment — INCLUDING the break shot (Versão 2.29): the
-    // owner potted the 9 on the break and the groups were never set,
-    // so both plates kept the open-table display (his tray a mixed row
-    // of potted balls, the AI's tray not separated either) long after
-    // the balls had fallen. The first ball a player pots — on the
-    // break or on any later shot — defines the groups ON THE SPOT,
-    // and this same HUD update switches both trays to the per-group
-    // remaining-balls display: each plate fills with that player's
-    // own balls the moment the break scatters.
+    // v3.0 grupos pela regra padrão (WPA): mesa ABERTA depois da
+    // saída — bola encaçapada na quebra não define grupo, e tacada
+    // com falta também não. Define na primeira bola encaçapada fora
+    // da saída, sem falta. (Substitui a decisão da v2.29 de definir
+    // já na quebra; as placas mostram as bolas caídas na mesa aberta
+    // e trocam para o grupo quando ele define.)
     if (!this.groups[shooter]) {
-      const first = rec.potted.find((n) => n !== 8);
-      if (first !== undefined) {
+      const first = rec.potted.find((n) => n !== 8) ?? null;
+      if (
+        shouldAssignGroups({ isBreak, foul: foul !== null, firstPottedNonEight: first }) &&
+        first !== null
+      ) {
         const g = ballGroup(first)!;
         this.groups[shooter] = g;
         this.groups[other] = g === "solids" ? "stripes" : "solids";
+        // placar coerente com os grupos: bolas já caídas (saída/mesa
+        // aberta) contam para o DONO do grupo, não para quem quebrou
+        const downed = this.downedNumbers();
+        this.pottedBy = [
+          [...downed].filter((n) => ballGroup(n) === this.groups[0]),
+          [...downed].filter((n) => ballGroup(n) === this.groups[1]),
+        ];
       }
     }
 
@@ -6017,7 +6199,7 @@ export class PoolGame {
           : tr("Bola encaçapada — joga de novo"),
         this.groups[shooter]
           ? tr(this.groups[shooter] === "solids" ? tr("Grupo: lisas") : tr("Grupo: listradas"))
-          : tr("Mesa aberta"),
+          : tr("Mesa aberta: grupos ainda não definidos"),
       );
     } else {
       this.turn = other;
@@ -6035,6 +6217,19 @@ export class PoolGame {
     else if (!rec.anyHit) foul = tr("Falta: nenhuma bola foi tocada");
     else if (targetBefore !== null && rec.firstHit !== targetBefore) {
       foul = tr("Falta: a primeira bola tinha que ser a {n}", { n: targetBefore });
+    }
+    // v3.0 falta de tabela também no 9 Ball (saída é exceção)
+    if (
+      !foul &&
+      isNoRailFoul({
+        anyHit: rec.anyHit,
+        pottedCount: rec.potted.length,
+        cuePotted: rec.cuePotted,
+        railAfterHit: rec.railAfterHit,
+        isBreak: this.shotCount === 1,
+      })
+    ) {
+      foul = tr("Falta: nenhuma bola tocou a tabela depois do toque");
     }
     const potted9 = rec.potted.includes(9);
     if (potted9) {
@@ -6062,11 +6257,15 @@ export class PoolGame {
   private targetBeforeShot: number | null = null;
 
   private respot(n: number) {
-    const footX = PLAY_W / 4;
-    let x = footX;
-    const z = 0;
-    while (!this.posFree(x, z) && x < PLAY_W / 2 - BALL_R) x += BALL_R * 2.1;
-    this.setBall(n, x, z);
+    // v3.0: procura o lugar livre mais perto do ponto do triângulo
+    // em grade ao redor — antes andava só +x e, se a fileira estivesse
+    // ocupada até a borda, colocava SOBREPOSTA mesmo assim.
+    const spot =
+      findRespotSpot(
+        this.balls.filter((b) => b.n !== n),
+        { x: PLAY_W / 4, z: 0 },
+      ) ?? { x: 0, z: 0 };
+    this.setBall(n, spot.x, spot.z);
     // remove from potted trays
     for (const arr of this.pottedBy) {
       const i = arr.indexOf(n);
@@ -6104,10 +6303,22 @@ export class PoolGame {
         return;
       }
       if (this.phase === "aim") this.aiTakeShot();
-    }, 950);
+      // v3.0: ritmo humano — nem sempre os mesmos 950 ms
+    }, 700 + Math.random() * 650);
   }
 
   private aiPlaceBall() {
+    // v3.0: saída da IA também é na cozinha, um pouco fora do centro
+    // para abrir o triângulo em ângulo (como jogador de verdade)
+    if (this.shotCount === 0) {
+      const off = (Math.random() - 0.5) * 0.36;
+      const spot = clampBallInHandPlacement(-PLAY_W / 4 - 0.12, off, { breakShot: true });
+      if (this.posFree(spot.x, spot.z)) {
+        this.placePos = spot;
+        this.updateGhost();
+        return;
+      }
+    }
     // place the cue ball with a decent angle on the target ball
     const target = this.aiTargetBalls()[0];
     const tb = target !== undefined ? this.balls[target] : null;
@@ -6127,7 +6338,10 @@ export class PoolGame {
     }
     if (!placed) {
       for (let tries = 0; tries < 24 && !placed; tries++) {
-        const x = -PLAY_W / 4 + (Math.random() - 0.5) * 0.8;
+        const x =
+          this.shotCount === 0
+            ? -PLAY_W / 4 - Math.random() * 0.45
+            : -PLAY_W / 4 + (Math.random() - 0.5) * 0.8;
         const z = (Math.random() - 0.5) * (PLAY_H - 0.3);
         if (this.posFree(x, z)) {
           this.placePos = { x, z };
@@ -6164,15 +6378,56 @@ export class PoolGame {
     const cue = this.cueBall();
     const targets = this.aiTargetBalls();
     const diff = this.cfg.difficulty;
-    const errStd = diff === "facil" ? 0.05 : diff === "medio" ? 0.022 : 0.008;
     const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.8165;
 
-    let best: { angle: number; power: number; score: number } | null = null;
+    // v3.0 saída da IA: quebra de verdade no ápice do triângulo,
+    // força alta com variação por nível (antes era uma encaçapada
+    // comum e o triângulo mal abria quando ela saía)
+    if (this.shotCount === 0) {
+      const apex = this.balls[1]!;
+      const off = (Math.random() - 0.5) * 0.02;
+      const angle =
+        Math.atan2(apex.z + off - cue.z, apex.x - cue.x) +
+        gauss() * aiAimErrorStd(diff, 1.2, 1) * 0.7;
+      const power =
+        diff === "facil" ? 0.76 + Math.random() * 0.1
+        : diff === "medio" ? 0.86 + Math.random() * 0.09
+        : 0.93 + Math.random() * 0.06;
+      this.aiAimAnim = {
+        from: this.aimAngle, to: angle, power, spinX: 0, spinY: 0.15, t: 0, dur: 0.7,
+      };
+      return;
+    }
+
+    interface AiCandidate {
+      angle: number;
+      power: number;
+      score: number;
+      errStd: number;
+      scratchRisk: number;
+      nextDist: number;
+    }
+    let best: AiCandidate | null = null;
     const targetList = [...targets];
     if (diff === "facil" && targetList.length > 1 && Math.random() < 0.35) {
       // easy AI sometimes picks a random (worse) target
       targetList.sort(() => Math.random() - 0.5);
     }
+    // próxima bola provável, para o posicionamento básico (médio/
+    // difícil preferem parar a branca perto dela; fácil nem olha)
+    const nextTargets = (tn: number): Array<{ x: number; z: number }> => {
+      if (this.cfg.mode === "9ball") {
+        const rest = this.balls
+          .filter((b) => b.active && b.n > tn)
+          .sort((a, b) => a.n - b.n);
+        return rest.length ? [{ x: rest[0]!.x, z: rest[0]!.z }] : [];
+      }
+      return targets
+        .filter((n) => n !== tn)
+        .map((n) => ({ x: this.balls[n]!.x, z: this.balls[n]!.z }));
+    };
+    const scratchWeight = diff === "facil" ? 0.25 : diff === "medio" ? 1.4 : 2.4;
+    const positionWeight = diff === "facil" ? 0 : diff === "medio" ? 0.16 : 0.38;
     for (const tn of targetList) {
       const tb = this.balls[tn]!;
       for (const p of POCKETS) {
@@ -6185,12 +6440,10 @@ export class PoolGame {
         const gx = tb.x + ux * BALL_R * 2;
         const gz = tb.z + uz * BALL_R * 2;
         const cueDist = Math.hypot(gx - cue.x, gz - cue.z);
-        // cut angle feasibility
         const shotDirX = gx - cue.x;
         const shotDirZ = gz - cue.z;
         const dot = (shotDirX * -ux + shotDirZ * -uz) / (cueDist || 1);
         if (dot < 0.25) continue; // impossible cut
-        // path clearance: no other ball close to cue->ghost segment
         let clear = true;
         for (const ob of this.balls) {
           if (!ob.active || ob.n === 0 || ob.n === tn) continue;
@@ -6206,32 +6459,108 @@ export class PoolGame {
             break;
           }
         }
-        const score = cueDist + toPocket * 0.8 + (clear ? 0 : 2.5) + (1 - dot) * 1.2;
+        // v3.0: evitar o scratch óbvio e pensar na próxima bola.
+        // A branca sai do contato pela tangente; estimamos onde ela
+        // para e medimos a distância até a próxima bola alvo.
+        const risk = cueScratchRisk(cue, { x: gx, z: gz }, tb, POCKETS);
+        const nexts = nextTargets(tn);
+        const nextDist = nexts.length
+          ? Math.min(...nexts.map((n) => Math.hypot(n.x - gx, n.z - gz)))
+          : 0;
+        const score =
+          cueDist +
+          toPocket * 0.8 +
+          (clear ? 0 : 2.5) +
+          (1 - dot) * 1.2 +
+          risk * scratchWeight +
+          nextDist * positionWeight;
         if (!best || score < best.score) {
-          const power = THREE.MathUtils.clamp(0.34 + (cueDist + toPocket) * 0.16, 0.3, 0.96);
-          best = { angle: Math.atan2(gz - cue.z, gx - cue.x), power, score };
+          // força recalibrada para a velocidade nova (piso 0,25):
+          // um pouco mais de força nominal para o mesmo rolamento
+          let power = THREE.MathUtils.clamp(0.42 + (cueDist + toPocket) * 0.18, 0.38, 0.97);
+          // posicionamento: próxima perto = segura a branca; longe =
+          // empurra um pouco mais (só médio/difícil, ajuste pequeno)
+          if (diff !== "facil" && nexts.length) {
+            power = THREE.MathUtils.clamp(
+              power + (nextDist > 0.85 ? 0.07 : nextDist < 0.35 ? -0.07 : 0),
+              0.32,
+              0.97,
+            );
+          }
+          best = {
+            angle: Math.atan2(gz - cue.z, gx - cue.x),
+            power,
+            score,
+            errStd: aiAimErrorStd(diff, cueDist, dot),
+            scratchRisk: risk,
+            nextDist,
+          };
         }
       }
     }
     if (!best) {
-      // no clean pot: play a soft direct hit on the first target (safety)
+      // Sem encaçapada limpa: defesa de verdade (médio/difícil) —
+      // contato fino pelo lado que manda a bola alvo para a tabela
+      // (cumpre a falta de tabela) e a branca para longe de caçapa.
+      // Fácil só encosta direto, como antes.
       const tn = targetList[0];
       if (tn === undefined) return;
       const tb = this.balls[tn]!;
+      const cueDist = Math.hypot(tb.x - cue.x, tb.z - cue.z) || 1;
+      const baseAngle = Math.atan2(tb.z - cue.z, tb.x - cue.x);
+      let angle = baseAngle;
+      if (diff !== "facil") {
+        const off = Math.atan2(BALL_R * 0.75, cueDist);
+        const riskPlus = cueScratchRisk(
+          cue,
+          { x: cue.x + Math.cos(baseAngle + off) * cueDist, z: cue.z + Math.sin(baseAngle + off) * cueDist },
+          tb,
+          POCKETS,
+        );
+        const riskMinus = cueScratchRisk(
+          cue,
+          { x: cue.x + Math.cos(baseAngle - off) * cueDist, z: cue.z + Math.sin(baseAngle - off) * cueDist },
+          tb,
+          POCKETS,
+        );
+        angle = baseAngle + (riskPlus <= riskMinus ? off : -off);
+      }
       best = {
-        angle: Math.atan2(tb.z - cue.z, tb.x - cue.x),
-        power: diff === "dificil" ? 0.42 : 0.55,
+        angle,
+        // força para a bola alvo alcançar uma tabela (sem falta)
+        power: diff === "dificil" ? 0.52 : diff === "medio" ? 0.58 : 0.62,
         score: 99,
+        errStd: aiAimErrorStd(diff, cueDist, 0.8),
+        scratchRisk: 0,
+        nextDist: 0,
       };
     }
-    const angle = best.angle + gauss() * errStd * 2;
+    // v3.0 erro de mira humano: cresce com distância e corte; o
+    // difícil erra de vez em quando, o fácil erra escolha e força
+    const angle = best.angle + gauss() * best.errStd * 2;
     const power = THREE.MathUtils.clamp(
-      best.power + gauss() * (diff === "facil" ? 0.16 : 0.06),
-      0.18,
+      best.power + gauss() * (diff === "facil" ? 0.17 : diff === "medio" ? 0.08 : 0.05),
+      0.24,
       1,
     );
-    const spinY = diff === "dificil" ? (Math.random() - 0.3) * 0.5 : 0;
-    this.aiAimAnim = { from: this.aimAngle, to: angle, power, spinX: 0, spinY, t: 0 };
+    // efeito intencional simples: risco de scratch = puxa de volta
+    // (draw); próxima bola longe = segue (follow). Fácil: sem efeito.
+    let spinY = 0;
+    if (diff !== "facil") {
+      if (best.scratchRisk > 0.45) spinY = diff === "dificil" ? -0.55 : -0.35;
+      else if (best.nextDist > 0.85) spinY = diff === "dificil" ? 0.4 : 0.2;
+      else if (diff === "dificil") spinY = (Math.random() - 0.4) * 0.3;
+    }
+    const spinX = diff === "dificil" ? (Math.random() - 0.5) * 0.25 : 0;
+    this.aiAimAnim = {
+      from: this.aimAngle,
+      to: angle,
+      power,
+      spinX,
+      spinY,
+      t: 0,
+      dur: diff === "facil" ? 0.45 : diff === "medio" ? 0.58 : 0.72,
+    };
   }
 
   // ------------------------------------------------------------------ audio --
@@ -6395,9 +6724,13 @@ export class PoolGame {
       if (this.strikeT > 0.16 && this.pendingShot) this.applyShot();
     }
     // AI aim animation
+    if (this.aiAimAnim && (this.isHumanTurn() || this.cfg.live || this.phase !== "aim")) {
+      // v3.0: animação velha não taca fora de vez (timeout/aba)
+      this.aiAimAnim = null;
+    }
     if (this.aiAimAnim) {
       const a = this.aiAimAnim;
-      a.t += dt / 0.55;
+      a.t += dt / (a.dur ?? 0.55);
       const k = Math.min(1, a.t);
       let d = a.to - a.from;
       while (d > Math.PI) d -= Math.PI * 2;

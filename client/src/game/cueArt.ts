@@ -486,6 +486,60 @@ const DESIGNS: Record<InternalCueDesign, DesignDef> = {
       { k: "ringbands", c: GOLD, a: 0.9, s: 0.1 },
     ],
   },
+  "coroa-gg-art": {
+    // v3.0 (Taco Coroa GG, vitrine): preto profundo com filigrana
+    // dourada, espiral de neon roxo e gema violeta — a mesma arte
+    // do render da loja, pintada no taco da partida/preview.
+    finish: { metalness: 0.7, roughness: 0.26, emissiveIntensity: 0.95 },
+    glowDefault: "#a855f7",
+    shaft: [
+      { k: "filigree", c: GOLD, a: 0.9 },
+      { k: "spiral", c: "glow", a: 0.85, g: true },
+      { k: "stars", c: "#e9d5ff", a: 0.6, g: true },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.1 },
+    ],
+    butt: [
+      { k: "filigree", c: GOLD, a: 0.95 },
+      { k: "spiral", c: "glow", a: 0.8, g: true },
+      { k: "gem", c: "#a855f7", a: 0.95, s: 0.55, g: true },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.12 },
+    ],
+  },
+  "madeira-nobre-art": {
+    // v3.0 (Taco Madeira Nobre): madeira escura nobre com veios e
+    // filete dourado — o primeiro upgrade, sem brilho neon.
+    finish: { metalness: 0.12, roughness: 0.42, emissiveIntensity: 0.18 },
+    glowDefault: "#f5c542",
+    shaft: [
+      { k: "grain", c: "#3a2412", a: 0.55 },
+      { k: "grain", c: "#d9b98a", a: 0.35 },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.08 },
+    ],
+    butt: [
+      { k: "grain", c: "#241407", a: 0.6 },
+      { k: "lattice", c: GOLD, a: 0.4 },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.1 },
+    ],
+  },
+  "carnaval-art": {
+    // v3.0 (Carnaval GG): roxo profundo com penas verde/rosa,
+    // confete dourado e máscara — festa sem sair da identidade GG.
+    finish: { metalness: 0.45, roughness: 0.3, emissiveIntensity: 0.85 },
+    glowDefault: "#e879f9",
+    shaft: [
+      { k: "feathers", c: "#22c55e", a: 0.7 },
+      { k: "feathers", c: "#ec4899", a: 0.6, s: 0.6 },
+      { k: "stars", c: GOLD, a: 0.85, g: true },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.1 },
+    ],
+    butt: [
+      { k: "feathers", c: "#ec4899", a: 0.8 },
+      { k: "feathers", c: "#22c55e", a: 0.7, s: 0.6 },
+      { k: "gem", c: GOLD, a: 0.95, s: 0.5, g: true },
+      { k: "stars", c: "glow", a: 0.8, g: true },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.12 },
+    ],
+  },
   "katana-art": {
     // Versão 2.74 (Taco Katana): ondas de aço prateado sobre azul
     // profundo e cabo enrolado em vermelho com corda dourada.

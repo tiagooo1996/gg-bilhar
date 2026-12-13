@@ -43,6 +43,7 @@ MessageCircle,
 MoreHorizontal,
 Music,
 Package,
+PartyPopper,
 Pause,
 Pencil,
 Play,
@@ -109,8 +110,11 @@ import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImag
 import { liveStateApplyDecision, liveUiSignature } from "./game/liveView";
 import { LiveSocket, type LiveAimMsg } from "./game/liveSocket";
 import {
+  MIN_PULL_TO_SHOOT,
   POWER_PULL_REST,
   clampPowerPull,
+  decidePowerRelease,
+  pullFromDrag,
   shotPowerFromPull,
   shouldResetPowerPull,
   type PowerAimSnapshot,
@@ -154,6 +158,16 @@ import { PlayerName, badgeRoleOfProfile, type BadgeRole } from "./game/PlayerNam
 // locale de números e datas no idioma atual.
 import { abilityDesc, abilityName, getLang, getLocale, itemBlurb, itemName, LangProvider, orderTitle, seasonLabel, tr, useLang } from "./i18n";
 import { fmtCompact, fmtExact } from "./game/compactNumber";
+import {
+  deriveInboxItems,
+  readInboxSeen,
+  readTutorialDone,
+  saveInboxSeen,
+  saveTutorialDone,
+  shouldShowTutorial,
+  unreadInboxCount,
+  type InboxItem,
+} from "./retention";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -166,6 +180,10 @@ type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "
 // recompensas, rank, liga, passe, aposta e estatísticas. O valor
 // exato continua em aria-labels/tooltips via fmtExact.
 const fmt = (n: number) => fmtCompact(n, getLocale());
+/** v3.0 (auditoria M8): texto de catálogo/servidor com número cru
+ * ("Acumule 5.000 moedas") é exibido compacto (5K) sem editar a fonte. */
+const compactTextNumbers = (text: string): string =>
+  text.replace(/\b(\d{1,3}(?:\.\d{3})+)\b/g, (m) => fmt(Number(m.replace(/\./g, ""))));
 const fmtK = fmt;
 const fmtBrl = (cents: number) =>
   (cents / 100).toLocaleString(getLocale(), { style: "currency", currency: "BRL" });
@@ -468,14 +486,14 @@ function Modal({
   children: React.ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-6" role="dialog" aria-label={title}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-6" role="dialog" aria-label={title} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       {/* Versão 2.63: painel sólido (gg-panel-solid) — o gg-panel
           começa com roxo a 28% de opacidade e a tela de trás aparecia
           por trás do modal no print do dono. */}
       <div className="gg-panel-solid gg-pop max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-b-none p-5 sm:rounded-b-[14px]">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="min-w-0 flex-1 text-lg font-black">{title}</h2>
-          <button type="button" onClick={onClose} aria-label={tr("Fechar")} className="gg-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center">
+          <button type="button" onClick={onClose} aria-label={tr("Fechar")} className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
             <X size={18} />
           </button>
         </div>
@@ -492,6 +510,21 @@ function Toast({ msg }: { msg: string | null }) {
       <div className="gg-panel gg-pop px-4 py-2.5 text-sm font-bold" role="status">
         {msg}
       </div>
+    </div>
+  );
+}
+
+/** v3.0 (auditoria M6/G8): padrão único de erro de consulta — nunca
+ * mentir, sumir nem travar em "Carregando…": mensagem clara de
+ * jogador + botão de tentar de novo. */
+function QueryErrorState({ message, onRetry, retrying = false }: { message: string; onRetry: () => void; retrying?: boolean }) {
+  return (
+    <div className="gg-panel mt-4 p-5 text-center" role="alert">
+      <p className="font-black">{message}</p>
+      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{tr("Confira sua conexão e tente de novo.")}</p>
+      <button type="button" className="gg-btn-primary mt-3 inline-flex items-center gap-2 px-5 py-2.5 text-sm disabled:opacity-50" onClick={onRetry} disabled={retrying}>
+        <RefreshCw size={15} aria-hidden /> {retrying ? tr("Carregando…") : tr("Tentar de novo")}
+      </button>
     </div>
   );
 }
@@ -544,18 +577,19 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
             {tr(SESSION_EXPIRED_MESSAGE)}
           </p>
         )}
-        <button
-          type="button"
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 font-bold text-gray-800"
-          onClick={() => setLegal("google")}
-        >
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white font-black text-[#4285f4]">G</span>{tr("Entrar com Google")}</button>
         {mode === "menu" && (
           <>
+            {/* v3.0 (auditoria G1/L2): quem chega pelo vídeo é novo — a
+                ação principal é criar conta (com o benefício), Entrar
+                vem depois e o Google, que ainda não funciona, vira um
+                link discreto "em breve", não o botão mais visível. */}
+            <button type="button" className="gg-btn-gold flex w-full items-center justify-center gap-2 px-4 py-3.5 text-base" onClick={() => setMode("register")}>
+              <Gift size={19} aria-hidden />{tr("Criar conta grátis e ganhar 1K moedas")}</button>
             <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-2 px-4 py-3" onClick={() => setMode("login")}>
               <LogIn size={18} />{tr("Entrar")}</button>
-            <button type="button" className="gg-btn-ghost flex w-full items-center justify-center gap-2 px-4 py-3" onClick={() => setMode("register")}>{tr("Cadastrar")}</button>
-            <button type="button" className="w-full py-1 text-sm font-semibold text-[var(--accent)]" onClick={() => setLegal("forgot")}>{tr("Esqueceu sua senha?")}</button>
+            <button type="button" className="w-full py-2 text-sm font-semibold text-[var(--dim)]" onClick={() => setLegal("google")}>
+              <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white align-middle font-black text-[#4285f4]">G</span>{tr("Entrar com Google — em breve")}</button>
+            <button type="button" className="w-full py-2 text-sm font-semibold text-[var(--accent)]" onClick={() => setLegal("forgot")}>{tr("Esqueceu sua senha?")}</button>
           </>
         )}
         {mode === "login" && (
@@ -671,6 +705,10 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
                 placeholder={tr("Ex.: TiagoPro")}
                 className={inputCls}
               />
+              <p className="mt-1 flex items-center justify-between text-xs font-semibold text-[var(--dim)]">
+                <span>{tr("De 2 a 16 caracteres — é o nome que os outros jogadores veem.")}</span>
+                <span className="shrink-0 tabular-nums">{name.length}/16</span>
+              </p>
             </div>
             <div>
               <label htmlFor="gg-email" className="mb-1 block text-sm font-bold">
@@ -718,6 +756,7 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
                 </button>
               </div>
             </div>
+            <p className="-mt-2 text-xs font-semibold text-[var(--dim)]">{tr("Pelo menos 4 caracteres. Guarde bem: ainda não há recuperação automática de senha.")}</p>
             <div>
               <label htmlFor="gg-password-confirm" className="mb-1 block text-sm font-bold">{tr("Confirmar senha")}</label>
               <div className="relative">
@@ -747,7 +786,7 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
             </div>
             {regError && <p className="rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300" role="alert">{regError}</p>}
             <button type="submit" className="gg-btn-gold w-full px-4 py-3" disabled={create.isPending}>
-              {create.isPending ? tr("Criando…") : tr("Criar conta e ganhar 1.000 moedas")}
+              {create.isPending ? tr("Criando…") : tr("Criar conta e ganhar 1K moedas")}
             </button>
             <button type="button" className="w-full py-1 text-sm font-semibold text-[var(--dim)]" onClick={() => setMode("menu")}>{tr("Voltar")}</button>
           </form>
@@ -763,11 +802,27 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
       {legal === "google" && (
         <Modal title={tr("Entrar com Google")} onClose={() => setLegal(null)}>
           <p className="text-sm leading-relaxed text-[var(--dim)]">{tr("O login com Google chega em breve. Por enquanto, entre com e-mail e senha — seu progresso fica salvo na sua conta.")}</p>
+          <button type="button" className="gg-btn-gold mt-4 w-full px-4 py-3" onClick={() => { setLegal(null); setMode("register"); }}>
+            {tr("Criar conta grátis e ganhar 1K moedas")}
+          </button>
+          <button type="button" className="gg-btn-ghost mt-2 w-full px-4 py-3" onClick={() => { setLegal(null); setMode("login"); }}>
+            {tr("Entrar com e-mail e senha")}
+          </button>
         </Modal>
       )}
       {legal === "forgot" && (
         <Modal title={tr("Recuperação de acesso")} onClose={() => setLegal(null)}>
-          <p className="text-sm leading-relaxed text-[var(--dim)]">{tr("Ainda não há recuperação automática de senha por e-mail. Guarde bem a senha do seu cadastro. Se você perdeu o acesso, fale com o suporte ou com o dono do jogo para recuperar a sua conta.")}</p>
+          <div className="space-y-2 text-sm leading-relaxed text-[var(--dim)]">
+            <p className="font-bold text-[var(--text)]">{tr("Ainda não há recuperação automática de senha por e-mail.")}</p>
+            <p>{tr("Guarde sua senha num lugar seguro. Se você ainda está logado em outro aparelho, não saia da conta lá — é o seu acesso garantido.")}</p>
+            <p>{tr("Perdeu o acesso de vez? Anote seu nome de jogador e o e-mail do cadastro: com esses dois dados o dono do jogo consegue identificar a sua conta e ajudar você. Enquanto isso, você pode criar uma conta nova e jogar na hora.")}</p>
+          </div>
+          <button type="button" className="gg-btn-primary mt-4 w-full px-4 py-3" onClick={() => { setLegal(null); setMode("login"); }}>
+            {tr("Tentar entrar de novo")}
+          </button>
+          <button type="button" className="gg-btn-ghost mt-2 w-full px-4 py-3" onClick={() => { setLegal(null); setMode("register"); }}>
+            {tr("Criar conta nova")}
+          </button>
         </Modal>
       )}
       {legal === "terms" && (
@@ -844,11 +899,10 @@ export function StatBars({ stats, compact = false }: { stats: CueStats; compact?
     <div className={compact ? "space-y-1" : "space-y-1.5"} role="list" aria-label={tr("Atributos do taco")}>
       {rows.map((r) => (
         <div key={r.label} className="flex items-center gap-2" role="listitem">
-          {/* the label column is wide enough for the longest word
-              (CONTROLE / PRECISÃO) at this font size: narrower columns
-              let the word overflow and the bar painted over its last
-              letters — the overlap the player reported in the shop */}
-          <span className={`${compact ? "w-[78px] text-[10px]" : "w-[94px] text-[11px]"} shrink-0 leading-none font-black whitespace-nowrap text-[var(--dim)] uppercase`}>
+          {/* v3.0 (auditoria M11): sem coluna fixa nem nowrap — o rótulo
+              ocupa a largura natural da palavra (fonte maior do Android
+              incluída) e quem encolhe é a barra, nunca o texto. */}
+          <span className="shrink-0 text-[11px] leading-tight font-black text-[var(--dim)] uppercase">
             {r.label}
           </span>
           <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/50">
@@ -872,13 +926,17 @@ function PowerBar({
   value,
   onChange,
   onShoot,
+  onCancel,
   disabled,
   height = 218,
-  bare = false,
 }: {
   value: number;
   onChange: (v: number) => void;
   onShoot: () => void;
+  /** v3.0: soltou sem puxar o mínimo, arrastou de volta ao topo ou
+   * o sistema cancelou o gesto — NÃO taca. afterPull=true quando
+   * tinha puxado de verdade e desistiu (zona de cancelamento). */
+  onCancel?: (afterPull: boolean) => void;
   disabled: boolean;
   height?: number;
   /** bare: no "Força" caption on top — just the slot and the yellow
@@ -888,6 +946,13 @@ function PowerBar({
   const ref = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const rectRef = useRef<DOMRect | null>(null);
+  // v3.0: a puxada é o GESTO (distância arrastada a partir de onde o
+  // dedo pousou), não a posição absoluta — tocar direto embaixo não
+  // vira força máxima instantânea, e arrastar de volta ao topo
+  // cancela. peakRef lembra se houve puxada de verdade.
+  const dragStartYRef = useRef(0);
+  const peakPullRef = useRef(0);
+  const currentPullRef = useRef(0);
   const set = (clientY: number) => {
     const el = ref.current;
     if (!el) return;
@@ -895,16 +960,24 @@ function PowerBar({
     // pointermove força layout no meio do gesto e atrasa a barra
     const r = rectRef.current ?? el.getBoundingClientRect();
     rectRef.current = r;
-    // reversed pull (Versão 2.19): the TOP of the bar is zero and the
-    // power grows as the finger pulls DOWN toward the bottom
-    const v = (clientY - r.top) / r.height;
-    onChange(clampPowerPull(v));
+    const v = pullFromDrag(dragStartYRef.current, clientY, r.height);
+    currentPullRef.current = v;
+    peakPullRef.current = Math.max(peakPullRef.current, v);
+    onChange(v);
   };
-  const release = () => {
+  const release = (systemCancelled: boolean) => {
     if (!draggingRef.current) return;
     draggingRef.current = false;
     rectRef.current = null;
-    if (!disabled) onShoot();
+    if (disabled) return;
+    // pointercancel (notificação/gesto do sistema) NUNCA taca;
+    // soltar abaixo do mínimo também cancela (zona de cancelamento)
+    if (decidePowerRelease(currentPullRef.current, { systemCancelled }) === "shoot") {
+      onShoot();
+    } else {
+      onCancel?.(peakPullRef.current >= MIN_PULL_TO_SHOOT);
+    }
+    peakPullRef.current = 0;
   };
   return (
     // v2.93: a barra ocupa o espaço que SOBRA na coluna (flex-1 com
@@ -913,7 +986,7 @@ function PowerBar({
     // dono (tela mais baixa/fonte maior), enquanto no do primo, mais
     // alto, cabia. `height` vira o teto, nunca o piso.
     <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1">
-      {!bare && <span className="text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("Força")}</span>}
+      <span className="text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("Força")}</span>
       <div
         ref={ref}
         role="slider"
@@ -927,21 +1000,28 @@ function PowerBar({
           if (e.key === "ArrowUp") onChange(clampPowerPull(value - 0.05));
           if ((e.key === "Enter" || e.key === " ") && !disabled) {
             e.preventDefault();
-            onShoot();
+            if (decidePowerRelease(value, { systemCancelled: false }) === "shoot") onShoot();
+            else onCancel?.(value >= MIN_PULL_TO_SHOOT);
           }
         }}
         onPointerDown={(e) => {
           if (disabled) return;
           draggingRef.current = true;
+          dragStartYRef.current = e.clientY;
+          peakPullRef.current = 0;
+          currentPullRef.current = POWER_PULL_REST;
+          rectRef.current = null;
           e.currentTarget.setPointerCapture(e.pointerId);
-          set(e.clientY);
+          // pousar o dedo não carrega força nenhuma: nasce em 0 e
+          // cresce com o arrasto para baixo
+          onChange(POWER_PULL_REST);
         }}
         onPointerMove={(e) => {
           if (disabled || !draggingRef.current) return;
           set(e.clientY);
         }}
-        onPointerUp={release}
-        onPointerCancel={release}
+        onPointerUp={() => release(false)}
+        onPointerCancel={() => release(true)}
         className="relative min-h-[110px] w-10 flex-1 touch-none overflow-hidden rounded-2xl border"
         style={{
           maxHeight: height,
@@ -962,6 +1042,13 @@ function PowerBar({
             background: "linear-gradient(180deg,#22c55e 0%,#a3e635 30%,#facc15 55%,#f97316 78%,#ef4444 100%)",
             opacity: 0.28,
           }}
+          aria-hidden
+        />
+        {/* v3.0 zona de cancelamento: faixa do topo — arrastar de
+            volta até aqui e soltar cancela a tacada */}
+        <div
+          className="absolute inset-x-0 top-0 border-b border-dashed border-white/35 bg-white/5"
+          style={{ height: `${MIN_PULL_TO_SHOOT * 100}%` }}
           aria-hidden
         />
         {/* tick marks at 25/50/75% */}
@@ -1089,6 +1176,7 @@ function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y
           aria-hidden
         />
       </div>
+      <span className="text-[10px] leading-none font-black tracking-wide text-[var(--dim)] uppercase">{tr("Efeito")}</span>
     </div>
   );
 }
@@ -1148,6 +1236,63 @@ function CfgToggle({
   );
 }
 
+/** v3.0 (auditoria G2): tutorial da PRIMEIRA partida — cartão pequeno
+ * no canto inferior esquerdo, sem cobrir a mesa inteira e sem bloquear
+ * o toque na mesa (pointer-events só no cartão). Pulável a qualquer
+ * hora; aparece uma vez por perfil/aparelho e nunca para veterano. */
+function FirstMatchTutorial({ hasAbility, onDone }: { hasAbility: boolean; onDone: () => void }) {
+  const [step, setStep] = useState(0);
+  const steps: Array<{ title: string; body: string }> = [
+    {
+      title: tr("1. Mirar"),
+      body: tr("Arraste na mesa para mirar. O taco gira em volta da bola branca — a linha mostra para onde ela vai."),
+    },
+    {
+      title: tr("2. Tacar"),
+      body: tr("Puxe a barra da direita para baixo e solte para tacar. Puxou demais? Volte ao topo e solte para cancelar."),
+    },
+    {
+      title: tr("3. Efeito"),
+      body: tr("O disco branco é o efeito: toque onde quer bater na bola branca para ela girar depois da tacada."),
+    },
+    ...(hasAbility
+      ? [
+          {
+            title: tr("4. Habilidade"),
+            body: tr("O botão do raio é a habilidade do seu taco. Toque para armar antes de tacar — os usos aparecem nele."),
+          },
+        ]
+      : []),
+  ];
+  const last = step >= steps.length - 1;
+  const cur = steps[Math.min(step, steps.length - 1)]!;
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30 flex items-end justify-start p-3 pb-16">
+      <div className="gg-panel-solid gg-pop pointer-events-auto w-full max-w-[272px] p-4" role="dialog" aria-label={tr("Tutorial da primeira partida")}>
+        <p className="text-base font-black text-[var(--gold)]">{cur.title}</p>
+        <p className="mt-1 text-sm leading-relaxed font-semibold">{cur.body}</p>
+        <div className="mt-3 flex items-center gap-1.5" aria-hidden>
+          {steps.map((_, i) => (
+            <span key={i} className={`h-1.5 rounded-full ${i === step ? "w-5 bg-[var(--gold)]" : "w-1.5 bg-white/25"}`} />
+          ))}
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <button type="button" className="gg-btn-ghost px-3 py-2.5 text-sm" onClick={onDone}>
+            {tr("Pular tutorial")}
+          </button>
+          <button
+            type="button"
+            className="gg-btn-gold flex-1 px-3 py-2.5 text-sm"
+            onClick={() => (last ? onDone() : setStep((v) => v + 1))}
+          >
+            {last ? tr("Começar a jogar") : tr("Próximo")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function GameScreen({
   state,
   launch,
@@ -1188,6 +1333,14 @@ function GameScreen({
   // repouso (0%, topo) — antes nascia em 55% e nunca zerava, então
   // a tacada seguinte já começava puxada.
   const [power, setPower] = useState(POWER_PULL_REST);
+  // v3.0: tutorial só na primeira partida deste perfil neste aparelho
+  const [tutorialOpen, setTutorialOpen] = useState(() =>
+    shouldShowTutorial(profile.matches, readTutorialDone(profile.id)),
+  );
+  const closeTutorial = () => {
+    saveTutorialDone(profile.id);
+    setTutorialOpen(false);
+  };
   const [spin, setSpin] = useState({ x: 0, y: 0 });
   const [abilityUi, setAbilityUi] = useState<AbilityState | null>(null);
   // poll the engine's ability state so the button beside the power bar
@@ -1234,6 +1387,8 @@ function GameScreen({
       ? itemById("cue-gold")
       : itemById(profile.equippedCue);
   const [paused, setPaused] = useState(false);
+  // v3.0: sair no meio pede confirmação (toque acidental não custa a partida/aposta)
+  const [confirmExit, setConfirmExit] = useState(false);
   const [muted, setMuted] = useState(() => localStorage.getItem("gg-muted") === "1");
   // Configurações panel (Versão 2.20, copied from the owner's reference
   // menu): Música, Vibração, Abrir chat and the fine-aim sensitivity
@@ -1598,6 +1753,34 @@ function GameScreen({
     }
   };
 
+  // v3.0: só marca "replaying" se o motor ACEITAR o replay. Se ele
+  // recusar (minha tacada ainda rolando etc.), quem chama aplica o
+  // estado autoritativo direto e avisa — nunca trava em silêncio.
+  const startRemoteReplay = (shot: {
+    angle: number;
+    power: number;
+    spinX: number;
+    spinY: number;
+    speedFactor: number;
+    at: number;
+  }): boolean => {
+    const eng = engineRef.current;
+    if (!eng) return false;
+    const accepted = eng.remoteStrike({
+      angle: shot.angle,
+      power: shot.power,
+      spinX: shot.spinX,
+      spinY: shot.spinY,
+      speedFactor: shot.speedFactor,
+    });
+    if (accepted) {
+      liveReplayingRef.current = true;
+      liveReplayStartedAtRef.current = Date.now();
+      liveReplayedShotRef.current = { ...shot };
+    }
+    return accepted;
+  };
+
   const handleLiveRemoteSettled = () => {
     liveReplayingRef.current = false;
     liveReplayStartedAtRef.current = 0;
@@ -1620,20 +1803,41 @@ function GameScreen({
     const eng = engineRef.current;
     if (nextShot && nextShot.at > liveShotAtRef.current && eng) {
       liveShotAtRef.current = nextShot.at;
-      liveReplayingRef.current = true;
-      liveReplayStartedAtRef.current = Date.now();
-      liveReplayedShotRef.current = { ...nextShot };
-      eng.remoteStrike({
-        angle: nextShot.angle,
-        power: nextShot.power,
-        spinX: nextShot.spinX,
-        spinY: nextShot.spinY,
-        speedFactor: nextShot.speedFactor,
-      });
+      if (!startRemoteReplay(nextShot)) {
+        toast(tr("Sincronizando a tacada do adversário…"));
+      }
     }
   };
   const liveRemoteRef = useRef(handleLiveRemoteSettled);
   liveRemoteRef.current = handleLiveRemoteSettled;
+
+  // v3.0 watchdog com recuperação VISÍVEL: replay que passa de 8 s
+  // (ou flag "replaying" sem replay de verdade no motor — o travamento
+  // silencioso do remoteStrike) encerra, aplica o estado autoritativo
+  // da fila e avisa o jogador, em vez de congelar na vez do adversário.
+  const recoverStuckReplay = (): boolean => {
+    if (!liveReplayingRef.current || liveReplayStartedAtRef.current <= 0) return false;
+    if (Date.now() - liveReplayStartedAtRef.current <= 8000) return false;
+    const eng = engineRef.current;
+    if (eng?.isRemoteReplaying) {
+      eng.forceRemoteSettle(); // dispara handleLiveRemoteSettled (fila entra)
+    } else {
+      liveReplayingRef.current = false;
+      liveReplayStartedAtRef.current = 0;
+      const pending = pendingLiveSessionRef.current;
+      pendingLiveSessionRef.current = null;
+      if (pending) applyAuthoritative(pending, 320);
+    }
+    toast(tr("Sincronizando a partida…"));
+    return true;
+  };
+  const recoverStuckReplayRef = useRef(recoverStuckReplay);
+  recoverStuckReplayRef.current = recoverStuckReplay;
+  useEffect(() => {
+    if (!isLive) return;
+    const iv = setInterval(() => recoverStuckReplayRef.current(), 1000);
+    return () => clearInterval(iv);
+  }, [isLive]);
 
   // Versão 2.65 (timer do servidor): quando uma RESPOSTA DIRETA traz a
   // sessão nova (posicionar a branca, falta por tempo), o relógio tem
@@ -1685,6 +1889,17 @@ function GameScreen({
       void api.leaveLiveSession({ profileId: profile.id, sessionId: launch.live.sessionId }).catch(() => undefined);
     }
     onExit();
+  };
+
+  // v3.0: seta voltar / botão Saída com partida em andamento pedem
+  // confirmação — online, sair conta como abandono e pode custar a
+  // aposta. Partida encerrada sai direto, sem perguntar.
+  const requestExitMatch = () => {
+    if (hudRef.current?.gameOver || finalWinner !== null) {
+      exitMatch();
+      return;
+    }
+    setConfirmExit(true);
   };
 
   // Versão 2.48 (revanche): pedir revanche dobra a aposta para o
@@ -1895,16 +2110,11 @@ function GameScreen({
             // guarda os MESMOS parâmetros (o `at` dele é o horário do
             // envio, posterior ao início) e o guarda abaixo o reconhece
             liveShotAtRef.current = inFlight.at;
-            liveReplayingRef.current = true;
-            liveReplayStartedAtRef.current = Date.now();
-            liveReplayedShotRef.current = { ...inFlight };
-            eng.remoteStrike({
-              angle: inFlight.angle,
-              power: inFlight.power,
-              spinX: inFlight.spinX,
-              spinY: inFlight.spinY,
-              speedFactor: inFlight.speedFactor,
-            });
+            if (!startRemoteReplay(inFlight)) {
+              // motor ocupado (minha tacada rolando): o resultado
+              // autoritativo entra quando chegar; avisa em vez de travar
+              toast(tr("Sincronizando a tacada do adversário…"));
+            }
           } else {
             // Taco do adversário (v2.48; v2.77: o taco/skin DE VERDADE
             // que ele equipou — modelo, silhueta, arte e efeitos, não
@@ -1970,19 +2180,15 @@ function GameScreen({
               ) {
                 liveShotAtRef.current = lastShot.at;
                 liveVersionRef.current = session.version;
-                // o estado autoritativo desta tacada já é conhecido:
-                // fica na fila e entra suave quando o replay assentar
-                pendingLiveSessionRef.current = session;
-                liveReplayingRef.current = true;
-                liveReplayStartedAtRef.current = Date.now();
-                liveReplayedShotRef.current = { ...lastShot };
-                eng.remoteStrike({
-                  angle: lastShot.angle,
-                  power: lastShot.power,
-                  spinX: lastShot.spinX,
-                  spinY: lastShot.spinY,
-                  speedFactor: lastShot.speedFactor,
-                });
+                if (startRemoteReplay(lastShot)) {
+                  // o estado autoritativo desta tacada já é conhecido:
+                  // fica na fila e entra suave quando o replay assentar
+                  pendingLiveSessionRef.current = session;
+                } else {
+                  // replay recusado: autoritativo entra direto, com aviso
+                  applyAuthoritative(session, 320);
+                  toast(tr("Sincronizando a tacada do adversário…"));
+                }
               } else if (
                 liveStateApplyDecision({
                   replaying: liveReplayingRef.current,
@@ -2007,13 +2213,7 @@ function GameScreen({
             // encerra o replay e o estado autoritativo da fila entra
             // com transição suave — sem salto visível. Sem estado na
             // fila, a mesa fica como está até o poll trazer o novo.
-            if (
-              liveReplayingRef.current &&
-              liveReplayStartedAtRef.current > 0 &&
-              Date.now() - liveReplayStartedAtRef.current > 8000
-            ) {
-              eng?.forceRemoteSettle();
-            }
+            recoverStuckReplayRef.current();
           }
       }
     };
@@ -2640,6 +2840,9 @@ function GameScreen({
           "radial-gradient(130% 70% at 50% -10%, rgba(38,84,160,0.5) 0%, rgba(38,84,160,0) 55%), repeating-linear-gradient(45deg, rgba(255,255,255,0.012) 0 2px, transparent 2px 4px), linear-gradient(180deg, #0c1e3e 0%, #081630 55%, #050f22 100%)",
       }}
     >
+      {tutorialOpen && !gameOver && (
+        <FirstMatchTutorial hasAbility={!!cfg.cueAbility} onDone={closeTutorial} />
+      )}
       {/* top bar copied from the reference screen: round blue back
           button on the left, the golden GG BILHAR logo centred on top,
           and the "…" and "✕" square buttons on the right */}
@@ -2653,7 +2856,7 @@ function GameScreen({
             border: "1.5px solid rgba(168,85,247,0.7)",
             boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.22)",
           }}
-          onClick={exitMatch}
+          onClick={requestExitMatch}
         >
           <ArrowLeft size={22} strokeWidth={2.6} aria-hidden />
         </button>
@@ -2738,7 +2941,7 @@ function GameScreen({
         // ALTURA FIXA de 2 linhas (aviso inteiro, sem corte, como na
         // v2.83) e fica reservada mesmo no fim da partida: a mesa não
         // muda mais de tamanho nem de lugar entre uma vez e outra.
-        <div className="flex shrink-0 px-2 pt-1" style={{ height: 48 }}>
+        <div className="flex shrink-0 px-2 pt-1" style={{ minHeight: 52 }}>
           {!gameOver && (
           <div
             className="flex h-full w-full min-w-0 items-center justify-center rounded-2xl px-3 py-1.5"
@@ -2753,7 +2956,7 @@ function GameScreen({
               // v2.85: key pelo texto — aviso novo monta limpo, sem
               // fantasma do anterior (um aviso por vez, PT/EN)
               key={`${chatPhrase ?? ""}|${hud.message}|${hud.subMessage}|${hud.turn}`}
-              className="text-center text-[10.5px] leading-snug font-bold break-words text-white"
+              className="text-center text-[12px] leading-snug font-bold break-words text-white"
               style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}
             >
               {chatPhrase ??
@@ -2766,7 +2969,7 @@ function GameScreen({
                     : isLive
                       ? tr("Vez de {name}", { name: cfg.opponentName })
                       : tr("A IA está pensando…"))) +
-                  (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 64 ? ` · ${tr(hud.subMessage)}` : "")}
+                  (!chatPhrase && hud.subMessage && tr(hud.message).length + tr(hud.subMessage).length <= 72 ? ` · ${tr(hud.subMessage)}` : "")}
             </p>
           </div>
           )}
@@ -2922,7 +3125,7 @@ function GameScreen({
               }}
             >
               <Zap size={17} fill={cfg.cueAbility.color} style={{ color: cfg.cueAbility.color }} aria-hidden />
-              <span className="text-[9px] leading-none font-black tabular-nums">
+              <span className="text-[10px] leading-none font-black tabular-nums">
                 {abilityUi?.armed
                   ? tr("Armada!")
                   : (abilityUi?.activeLeft ?? 0) > 0
@@ -3026,6 +3229,17 @@ function GameScreen({
                 // zero na hora, pronta para a próxima mira
                 resetPowerBar();
               }}
+              onCancel={(afterPull) => {
+                // v3.0: cancelou (voltou ao topo / toque sem puxar /
+                // gesto do sistema) — barra zera, tacada NÃO sai
+                engineRef.current?.setCharging(false);
+                resetPowerBar();
+                toast(
+                  afterPull
+                    ? tr("Tacada cancelada")
+                    : tr("Puxe a barra para baixo e solte para tacar"),
+                );
+              }}
             />
           </div>
         </div>
@@ -3041,7 +3255,8 @@ function GameScreen({
         {hud?.placing && myTurn && (
           <button
             type="button"
-            className="gg-btn-gold gg-pop h-full w-full px-5 text-sm"
+            className="gg-btn-gold gg-pop h-full w-full px-5 text-sm disabled:opacity-45"
+            disabled={!hud.placeValid}
             onClick={() => {
               if (isLive) {
                 void confirmLivePlacement();
@@ -3050,7 +3265,13 @@ function GameScreen({
               engineRef.current?.confirmPlacement();
             }}
           >
-            <Hand size={16} className="mr-1 inline" />{tr("Confirmar posição")}</button>
+            <Hand size={16} className="mr-1 inline" />
+            {hud.placeValid
+              ? tr("Confirmar posição")
+              : hud.breakPlacement
+                ? tr("Posição ocupada — mova a branca na cozinha")
+                : tr("Posição ocupada — mova a branca")}
+          </button>
         )}
       </div>
 
@@ -3070,6 +3291,51 @@ function GameScreen({
           gates the engine's haptics, Abrir chat shows/hides the
           quick-chat button, Controle holds the aim sensitivity and the
           restart, Saída leaves the match (no result recorded) */}
+      {/* v3.0 confirmação de saída: toque acidental na seta/Saída não
+          custa a partida nem a aposta */}
+      {confirmExit && !gameOver && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 p-5">
+          <div
+            className="gg-panel-solid gg-pop w-full max-w-[340px] p-5 text-center"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={tr("Sair da partida?")}
+          >
+            <h2 className="text-lg font-black">{tr("Sair da partida?")}</h2>
+            <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+              {isLive && liveView?.wager
+                ? tr("Sair agora conta como abandono: você pode perder a partida e a aposta de {n} moedas.", {
+                    n: fmt(liveView.wager.amount),
+                  })
+                : isLive && liveView?.tournament
+                  ? tr("Sair agora conta como abandono e você pode perder a partida do torneio.")
+                  : isLive
+                    ? tr("Sair agora conta como abandono e você pode perder a partida.")
+                    : tr("Sair da partida? O resultado não será salvo.")}
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                className="gg-btn-gold px-4 py-3 text-sm"
+                onClick={() => setConfirmExit(false)}
+              >
+                {tr("Continuar jogando")}
+              </button>
+              <button
+                type="button"
+                className="gg-btn-ghost px-4 py-3 text-sm text-red-300"
+                onClick={() => {
+                  setConfirmExit(false);
+                  exitMatch();
+                }}
+              >
+                {tr("Sair mesmo assim")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {paused && !gameOver && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/60 p-5">
           <div
@@ -3164,7 +3430,7 @@ function GameScreen({
                 <div className="flex flex-col items-center">
                   <button
                     type="button"
-                    onClick={exitMatch}
+                    onClick={requestExitMatch}
                     className="w-[68%] rounded-xl px-4 py-3 text-[20px] font-black text-white italic"
                     style={{
                       background: "linear-gradient(180deg, #fb4d6d, #e11d48 55%, #be123c)",
@@ -3293,11 +3559,11 @@ function GameScreen({
             {menuView === "regras" && (
               <div className="max-h-[46vh] overflow-y-auto px-4 pt-1 pb-4 text-[13px] leading-relaxed font-semibold text-sky-50">
                 <p className="font-black text-white">8 Ball</p>
-                <p className="mt-1">{tr("Depois da saída, a primeira bola encaçapada define os grupos: Lisas (1 a 7) e Listradas (9 a 15). Encaçape todas as bolas do seu grupo e só então a bola 8 para vencer — a 8 antes da hora encerra a partida contra você.")}</p>
+                <p className="mt-1">{tr("Na saída, a bola branca fica atrás da linha dourada (cozinha). A mesa continua aberta depois da quebra: a primeira bola encaçapada fora da saída, sem falta, define os grupos — Lisas (1 a 7) e Listradas (9 a 15). Bola 8 na saída não vence: ela volta para a mesa. Encaçape todas as bolas do seu grupo e só então a bola 8 para vencer — a 8 antes da hora encerra a partida contra você.")}</p>
                 <p className="mt-3 font-black text-white">9 Ball</p>
                 <p className="mt-1">{tr("A bola branca precisa tocar primeiro na menor bola da mesa. Vence quem encaçapar a bola 9 — vale combinação, desde que o primeiro toque seja na menor bola.")}</p>
                 <p className="mt-3 font-black text-white">{tr("Faltas")}</p>
-                <p className="mt-1">{tr("Encaçapar a bola branca, não tocar em nenhuma bola ou estourar os 45 segundos da vez entrega a bola na mão para o adversário. Moedas e diamantes são virtuais: sem apostas e sem saques.")}</p>
+                <p className="mt-1">{tr("É falta, com bola na mão para o adversário: encaçapar a bola branca, não tocar em nenhuma bola, acertar primeiro a bola errada, estourar os 45 segundos da vez ou — depois do toque — nenhuma bola encaçapar nem tocar a tabela. Moedas e diamantes são virtuais, valem só dentro do jogo e não podem ser sacados; a aposta online é só em moedas do jogo.")}</p>
               </div>
             )}
           </div>
@@ -3750,6 +4016,45 @@ function Lobby({
   const frameCrown = itemById(profile.equippedFrame).crown ?? false;
   const frameChristmas = itemById(profile.equippedFrame).christmas ?? false;
   const pendingMissions = state.missions.filter((m) => m.progress >= m.target && !m.claimed).length;
+  // v3.0 (auditoria M1/M2): novato = nenhuma partida ainda. A home dele
+  // destaca UM botão de jogar e esconde duplicações; nada some para
+  // quem já jogou. O sino vira caixa de entrada de verdade (avisos
+  // derivados do estado que o servidor já manda — ver retention.ts).
+  const isNewPlayer = profile.matches <= 0;
+  const [showInbox, setShowInbox] = useState(false);
+  const [inboxSeen, setInboxSeen] = useState<string[]>(() => readInboxSeen(profile.id));
+  const inboxItems: InboxItem[] = deriveInboxItems({
+    canClaimDaily: state.canClaimDaily,
+    pendingMissions,
+    rouletteSpins,
+    chatUnread,
+    eventGiftAvailable: state.christmas.active && !state.christmas.giftClaimed,
+    achievementsUnlocked: state.achievements.length,
+    todayKey: new Date().toLocaleDateString("en-CA"),
+  });
+  const inboxUnread = unreadInboxCount(inboxItems, inboxSeen);
+  const openInbox = () => {
+    setShowInbox(true);
+    const ids = inboxItems.map((i) => i.id);
+    setInboxSeen(ids);
+    saveInboxSeen(profile.id, ids);
+  };
+  const inboxText = (item: InboxItem): { title: string; body: string; action: string; run: () => void } => {
+    switch (item.kind) {
+      case "daily":
+        return { title: tr("Recompensa diária disponível"), body: tr("Colete suas moedas de hoje e mantenha a sequência."), action: tr("Coletar"), run: () => { daily.mutate(); setShowInbox(false); } };
+      case "event":
+        return { title: tr("Presente do evento disponível"), body: tr("O presente de hoje do evento está esperando você."), action: tr("Abrir evento"), run: () => { setShowInbox(false); go("natal"); } };
+      case "missions":
+        return { title: item.count === 1 ? tr("1 missão pronta para coletar") : tr("{n} missões prontas para coletar", { n: item.count }), body: tr("Suas moedas de missão estão esperando."), action: tr("Ver missões"), run: () => { setShowInbox(false); go("missions"); } };
+      case "chat":
+        return { title: item.count === 1 ? tr("1 mensagem nova") : tr("{n} mensagens novas", { n: item.count }), body: tr("Um amigo mandou mensagem para você."), action: tr("Abrir amigos"), run: () => { setShowInbox(false); go("friends"); } };
+      case "roulette":
+        return { title: item.count === 1 ? tr("1 rodada da roleta disponível") : tr("{n} rodadas da roleta disponíveis", { n: item.count }), body: tr("Gire a Roleta de Prêmios e tente a sorte."), action: tr("Girar"), run: () => { setShowInbox(false); go("roleta"); } };
+      case "achievements":
+        return { title: tr("Conquistas: {a} de {b}", { a: state.achievements.length, b: ACHIEVEMENTS.length }), body: tr("Veja seu progresso e o que falta para a próxima."), action: tr("Ver conquistas"), run: () => { setShowInbox(false); go("achievements"); } };
+    }
+  };
   // Evento de Natal GG (Versão 2.72): tema + banner só com o evento
   // ativo no servidor; fora da janela a home volta ao normal sozinha.
   const christmas = state.christmas;
@@ -3763,6 +4068,7 @@ function Lobby({
   // v2.79 central de eventos: neve/luzes são do tema Natal; outro
   // evento ativo usa o visual GG padrão (roxo/dourado), nome do dono.
   const eventIsNatal = christmas.theme === "natal";
+  const eventIsCarnaval = christmas.theme === "carnaval";
   const eventName = getLang() === "en" ? christmas.nameEn : christmas.name;
 
   // Big rendered ball used by the play cards: glossy sphere, white number
@@ -3806,7 +4112,7 @@ function Lobby({
   ) => (
     <button type="button" className="gg-panel relative flex min-w-0 flex-col items-center gap-1.5 px-1 py-3" onClick={onClick}>
       <span className="text-[var(--gold)]">{icon}</span>
-      <span className={`max-w-full text-center leading-tight font-bold tracking-tight whitespace-nowrap ${label.length > 10 ? "text-[9px]" : label.length > 8 ? "text-[10px]" : "text-[11px]"}`}>{label}</span>
+      <span className="max-w-full text-center text-[11px] leading-tight font-bold tracking-tight">{label}</span>
       {badge !== undefined && badge > 0 && (
         <span className={`absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black text-white ${badgeTone === "green" ? "bg-green-500" : "bg-red-500"}`}>
           {badge}
@@ -3836,8 +4142,10 @@ function Lobby({
           <Logo inline />
         </div>
         <div className="flex items-center gap-3">
-          <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} frameArt={frameArt} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
-          <p className="min-w-0 flex-1 truncate leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 13 : profile.name.length > 11 ? 15 : 18 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} vip={profile.vipActive} /></p>
+          <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => go("profile")} aria-label={tr("Abrir meu perfil")}>
+            <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} frameArt={frameArt} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
+            <span className="min-w-0 flex-1 truncate leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 13 : profile.name.length > 11 ? 15 : 18 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} vip={profile.vipActive} /></span>
+          </button>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
               round buttons with 16px icons inside a single fitted capsule
@@ -3846,24 +4154,25 @@ function Lobby({
           <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-[rgba(168,85,247,0.4)] bg-[rgba(30,16,56,0.85)] p-1 shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
             <button
               type="button"
-              aria-label={state.canClaimDaily ? tr("Notificações: recompensa diária disponível") : tr("Notificações")}
-              className="relative flex h-9 w-9 items-center justify-center rounded-full"
-              onClick={() => {
-                if (state.canClaimDaily) daily.mutate();
-                else go("missions");
-              }}
+              aria-label={inboxUnread > 0 ? tr("Avisos: {n} novos", { n: inboxUnread }) : tr("Avisos")}
+              className="relative flex h-11 w-11 items-center justify-center rounded-full"
+              onClick={openInbox}
             >
-              <Bell size={16} />
-              {state.canClaimDaily && <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-red-500" />}
+              <Bell size={19} />
+              {inboxUnread > 0 && (
+                <span className="absolute top-0.5 right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-black text-white">
+                  {inboxUnread}
+                </span>
+              )}
             </button>
             <span className="h-5 w-px bg-[rgba(168,85,247,0.35)]" aria-hidden />
             <button
               type="button"
               aria-label={tr("Configurações")}
-              className="flex h-9 w-9 items-center justify-center rounded-full"
+              className="flex h-11 w-11 items-center justify-center rounded-full"
               onClick={() => setShowSettings(true)}
             >
-              <Settings size={16} />
+              <Settings size={19} />
             </button>
           </div>
         </div>
@@ -3888,7 +4197,7 @@ function Lobby({
         <div className="mt-2.5 grid grid-cols-2 gap-2">
           <button
             type="button"
-            className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
+            className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
             onClick={() => go("recarga")}
             aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(profile.coins, getLocale()) })}
           >
@@ -3900,7 +4209,7 @@ function Lobby({
           </button>
           <button
             type="button"
-            className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
+            className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
             onClick={() => go("recarga")}
             aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(profile.gems, getLocale()) })}
           >
@@ -3951,11 +4260,17 @@ function Lobby({
               8 BALL
             </span>
             <span className="mt-1 block text-xs font-bold text-[#d9d2f5]">{tr("Lisas e listradas · contra a IA ou 2 jogadores")}</span>
-            <span className="gg-btn-gold mt-3 inline-flex items-center gap-1.5 px-4 py-1.5 text-sm">
-              <Play size={14} fill="currentColor" aria-hidden />{tr("JOGAR")}</span>
+            <span className={`gg-btn-gold mt-3 inline-flex items-center gap-1.5 ${isNewPlayer ? "px-7 py-3 text-lg" : "px-4 py-1.5 text-sm"}`}>
+              <Play size={isNewPlayer ? 20 : 14} fill="currentColor" aria-hidden />{tr("JOGAR")}</span>
           </span>
         </span>
       </button>
+
+      {isNewPlayer && (
+        <p className="mt-2 text-center text-sm font-bold text-[var(--gold)]">
+          {tr("Primeira vez? Toque em JOGAR: a primeira partida ensina os controles.")}
+        </p>
+      )}
 
       {/* Evento de Natal GG (Versão 2.72): banner do evento com a
           contagem regressiva e o presente do dia; abre a tela do
@@ -3967,7 +4282,9 @@ function Lobby({
           style={{
             background: eventIsNatal
               ? "linear-gradient(96deg, rgba(69,10,10,0.95) 0%, rgba(127,29,29,0.9) 42%, rgba(20,83,45,0.92) 100%)"
-              : "linear-gradient(96deg, rgba(46,16,101,0.97) 0%, rgba(109,40,217,0.9) 48%, rgba(30,58,138,0.94) 100%)",
+              : eventIsCarnaval
+                ? "linear-gradient(96deg, rgba(20,83,45,0.95) 0%, rgba(21,128,61,0.9) 40%, rgba(190,24,93,0.92) 100%)"
+                : "linear-gradient(96deg, rgba(46,16,101,0.97) 0%, rgba(109,40,217,0.9) 48%, rgba(30,58,138,0.94) 100%)",
             border: "1px solid rgba(245,197,66,0.55)",
             boxShadow: "0 10px 28px rgba(0,0,0,0.5), 0 0 22px rgba(220,38,38,0.28)",
           }}
@@ -3976,7 +4293,7 @@ function Lobby({
         >
           <span className="relative flex items-center gap-3 px-4 py-3.5">
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full" style={{ background: "rgba(245,197,66,0.16)", border: "1px solid rgba(245,197,66,0.6)" }}>
-              {eventIsNatal ? <TreePine size={26} className="text-[#4ade80]" aria-hidden /> : <Gift size={26} className="text-[#f5c542]" aria-hidden />}
+              {eventIsNatal ? <TreePine size={26} className="text-[#4ade80]" aria-hidden /> : eventIsCarnaval ? <PartyPopper size={26} className="text-[#f9a8d4]" aria-hidden /> : <Gift size={26} className="text-[#f5c542]" aria-hidden />}
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[17px] leading-tight font-black tracking-wide text-white" style={{ textShadow: "0 2px 8px rgba(0,0,0,0.7)" }}>
@@ -4002,6 +4319,7 @@ function Lobby({
       {/* Versão 2.64 — Sequência de Login Diária na tela inicial:
           chama + dias seguidos + próxima recompensa; abre o modal com
           a trilha de 7 dias. */}
+      {(!isNewPlayer || state.dailyStreak.streak > 0) && (
       <button
         type="button"
         className="gg-panel mt-3 flex w-full items-center gap-3 px-4 py-3 text-left"
@@ -4025,6 +4343,7 @@ function Lobby({
         </span>
         <ChevronRight size={20} className="shrink-0" aria-hidden />
       </button>
+      )}
       {showStreak && (
         <DailyStreakModal
           info={state.dailyStreak}
@@ -4192,7 +4511,7 @@ function Lobby({
           das palavras ("Blac/k Ani/me"). Agora imagem decente + nome
           inteiro + selos embaixo dele, e stats + Trocar na segunda
           linha usando a largura toda. */}
-      {(() => {
+      {!isNewPlayer && (() => {
         const cue = itemById(profile.equippedCue);
         const img = ITEM_IMAGES[cue.id];
         return (
@@ -4221,7 +4540,7 @@ function Lobby({
                 <span className="block text-base leading-tight font-black">{itemName(cue)}</span>
                 <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <span
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-black whitespace-nowrap uppercase"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap uppercase"
                     style={{ color: RARITY_COLORS[cue.rarity], border: `1px solid ${RARITY_COLORS[cue.rarity]}` }}
                   >
                     {tr(RARITY_LABELS[cue.rarity])}
@@ -4250,8 +4569,7 @@ function Lobby({
         {menuBtn(tr("Torneios"), <Swords size={24} />, () => go("tournaments"))}
         {menuBtn(tr("Ranking"), <Trophy size={24} />, () => go("ranking"))}
         {menuBtn(tr("Liga"), <Crown size={24} />, () => go("liga"))}
-        {menuBtn(tr("Missões"), <Target size={24} />, () => go("missions"), pendingMissions)}
-        {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"))}
+        {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"), state.achievements.length, "green")}
         {menuBtn(tr("Anúncios"), <Clapperboard size={24} />, () => go("ads"))}
         {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"), friendsOnline, "green", chatUnread)}
         {menuBtn(tr("Perfil"), <User size={24} />, () => go("profile"))}
@@ -4266,12 +4584,40 @@ function Lobby({
         <a
           href="/gg-bilhar.apk"
           download="gg-bilhar.apk"
-          className="mx-auto mt-4 flex max-w-[320px] items-center justify-center gap-1.5 px-2 text-center text-[11px] font-bold text-[var(--dim)] opacity-70"
+          className="mx-auto mt-4 flex min-h-11 max-w-[320px] items-center justify-center gap-1.5 px-2 py-2 text-center text-[11px] font-bold text-[var(--dim)] opacity-70"
           aria-label={tr("Baixar o aplicativo GG Bilhar para Android. Jogando no app você ganha 30 diamantes.")}
         >
           <Download size={12} className="shrink-0" aria-hidden /><span className="leading-tight">{tr("Baixar o app para Android · jogue no app e ganhe 30 diamantes")}</span></a>
       )}
 
+      {showInbox && (
+        <Modal title={tr("Avisos")} onClose={() => setShowInbox(false)}>
+          {inboxItems.length === 0 ? (
+            <div className="py-4 text-center">
+              <Bell size={36} className="mx-auto text-[var(--dim)]" aria-hidden />
+              <p className="mt-2 font-black">{tr("Nenhum aviso agora")}</p>
+              <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{tr("Recompensas, missões prontas, mensagens e rodadas aparecem aqui.")}</p>
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {inboxItems.map((item) => {
+                const t = inboxText(item);
+                return (
+                  <li key={item.id} className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-black/25 p-3">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm leading-snug font-black">{t.title}</span>
+                      <span className="mt-0.5 block text-xs leading-snug font-semibold text-[var(--dim)]">{t.body}</span>
+                    </span>
+                    <button type="button" className="gg-btn-gold shrink-0 px-3 py-2.5 text-sm" onClick={t.run}>
+                      {t.action}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Modal>
+      )}
       {/* match setup sheet */}
       {sheet && (
         <Modal title={sheet === "8ball" ? tr("Jogar 8 Ball") : tr("Jogar 9 Ball")} onClose={() => setSheet(null)}>
@@ -4464,7 +4810,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.94</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.0</p>
         </Modal>
       )}
     </div>
@@ -4512,6 +4858,9 @@ function OnlineScreen({
   const [opponent, setOpponent] = useState<OnlineOpponent | null>(null);
   const [band, setBand] = useState({ min: Math.max(1, profile.level - 10), max: profile.level + 10 });
   const [elapsed, setElapsed] = useState(0);
+  // v3.0: fila vazia — depois de 20 s oferece jogar contra a IA;
+  // recusar mantém a busca (a oferta não volta nesta busca)
+  const [aiOfferDismissed, setAiOfferDismissed] = useState(false);
   const inQueueRef = useRef(false);
   // Versão 2.65: achou oponente na fila, entra na mesa direto — sem
   // botão de confirmar. A trava impede o auto-start de disparar duas
@@ -4529,6 +4878,7 @@ function OnlineScreen({
   useEffect(() => {
     if (!searching) return;
     setElapsed(0);
+    setAiOfferDismissed(false);
     const iv = setInterval(() => setElapsed((s) => s + 1), 1000);
     return () => clearInterval(iv);
   }, [searching]);
@@ -4593,6 +4943,14 @@ function OnlineScreen({
     setPhase("idle");
     setOpponent(null);
     void api.leaveMatchmaking({ profileId: profile.id }).catch(() => undefined);
+  };
+
+  // v3.0: aceitou a oferta da fila vazia — sai da fila e joga contra
+  // a IA no mesmo modo (8/9 Ball), sem fingir que é gente
+  const playAgainstAiFromQueue = () => {
+    cancelSearch();
+    const config = buildMatchConfig(profile, mode, "ai", "medio");
+    startMatch({ config });
   };
 
   const [liveStarting, setLiveStarting] = useState(false);
@@ -4802,9 +5160,30 @@ function OnlineScreen({
             <p className="mt-1 text-xs font-bold text-[var(--dim)] tabular-nums">
               {tr("Buscando há {n}s · níveis {a}–{b}", { n: elapsed, a: band.min, b: band.max })} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
             </p>
-            <button type="button" className="gg-btn-ghost mt-3 px-4 py-2 text-sm" onClick={cancelSearch}>
-              {tr("Cancelar busca")}
-            </button>
+            {elapsed >= 20 && !aiOfferDismissed ? (
+              <div className="mx-auto mt-4 max-w-sm rounded-2xl border border-[rgba(245,197,66,0.55)] bg-black/40 p-3">
+                <p className="text-sm font-black">{tr("Ninguém apareceu ainda…")}</p>
+                <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+                  {tr("Quer jogar contra a IA enquanto a fila está vazia? Se preferir, continue buscando um jogador de verdade.")}
+                </p>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  <button type="button" className="gg-btn-gold px-4 py-2 text-sm" onClick={playAgainstAiFromQueue}>
+                    {tr("Jogar contra a IA")}
+                  </button>
+                  <button
+                    type="button"
+                    className="gg-btn-ghost px-4 py-2 text-sm"
+                    onClick={() => setAiOfferDismissed(true)}
+                  >
+                    {tr("Continuar buscando")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="gg-btn-ghost mt-3 px-4 py-2 text-sm" onClick={cancelSearch}>
+                {tr("Cancelar busca")}
+              </button>
+            )}
           </div>
         )}
 
@@ -5519,7 +5898,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
     <div className="mt-2.5 grid grid-cols-2 gap-2">
       <button
         type="button"
-        className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
+        className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
         onClick={goRecharge}
         aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(profile.coins, getLocale()) })}
       >
@@ -5531,7 +5910,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
       </button>
       <button
         type="button"
-        className="gg-panel flex items-center gap-1.5 px-2.5 py-1.5"
+        className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
         onClick={goRecharge}
         aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(profile.gems, getLocale()) })}
       >
@@ -5557,11 +5936,11 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         onClick={() => go(id)}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        className="relative flex min-w-0 flex-1 flex-col items-center gap-0.5 px-0.5 py-1.5"
+        className="relative flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-2"
         style={{ color: active ? "var(--gold)" : "var(--dim)" }}
       >
         {icon}
-        <span className={`font-black tracking-tight whitespace-nowrap ${label.length > 10 ? "text-[9px]" : "text-[10px]"}`}>{label}</span>
+        <span className="text-[11px] leading-tight font-black tracking-tight">{label}</span>
         {badge > 0 && (
           <span className="absolute top-0.5 right-1/2 flex h-4.5 min-w-4.5 translate-x-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-black text-white">
             {badge}
@@ -5580,7 +5959,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         {tab("lobby", tr("Início"), <Home size={22} />)}
         {tab("shop", tr("Loja"), <ShoppingCart size={22} />)}
         {tab("recarga", tr("Recarga"), <Wallet size={22} />)}
-        {tab("passe", tr("Passe Elite"), <Crown size={22} />)}
+        {tab("passe", tr("Passe"), <Crown size={22} />)}
         {tab("missions", tr("Missões"), <Target size={22} />, missionsBadge)}
       </div>
     </nav>
@@ -5649,7 +6028,24 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
   });
 
   const data = q.data;
-  if (!data) return null;
+  if (!data) {
+    // v3.0 (auditoria M6): a seção não some mais — carregando reserva o
+    // espaço e erro ganha "Tentar de novo".
+    return (
+      <section className="mt-4" aria-label={tr("Loja Premium")}>
+        <h2 className="flex items-center gap-2 text-base font-black">
+          <Crown size={18} className="text-[var(--gold)]" aria-hidden /> {tr("Loja Premium")}
+        </h2>
+        {q.isError ? (
+          <QueryErrorState message={tr("Não foi possível carregar a Loja Premium.")} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        ) : (
+          <div className="gg-panel mt-2 flex min-h-[104px] items-center justify-center p-5 text-center" role="status">
+            <p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando a Loja Premium…")}</p>
+          </div>
+        )}
+      </section>
+    );
+  }
   const { config } = data;
   const vipDaysLeft = data.vipActive ? Math.max(1, Math.ceil((data.vipUntil - Date.now()) / 86400000)) : 0;
   const starterItem = getShopItems().find((i) => i.id === config.starter.itemId);
@@ -5887,8 +6283,11 @@ function PhrasesShopSection({
   });
 
   if (!data) {
+    if (phrasesQ.isError) {
+      return <QueryErrorState message={tr("Não foi possível carregar as frases.")} onRetry={() => void phrasesQ.refetch()} retrying={phrasesQ.isFetching} />;
+    }
     return (
-      <div className="gg-panel mt-4 p-5 text-center">
+      <div className="gg-panel mt-4 p-5 text-center" role="status">
         <p className="font-black">{tr("Frases rápidas")}</p>
         <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{tr("Carregando as frases…")}</p>
       </div>
@@ -5988,7 +6387,7 @@ function PhrasesShopSection({
                 {has ? (
                   <button
                     type="button"
-                    className={(isEquipped ? "gg-btn-ghost" : "gg-btn-primary") + " w-full px-2 py-1.5 text-[13px]"}
+                    className={(isEquipped ? "gg-btn-ghost" : "gg-btn-primary") + " min-h-11 w-full px-2 py-2.5 text-[13px]"}
                     onClick={() => toggleEquip(phrase)}
                     disabled={setEquipped.isPending}
                     aria-pressed={isEquipped}
@@ -5998,7 +6397,7 @@ function PhrasesShopSection({
                 ) : (
                   <button
                     type="button"
-                    className="gg-btn-gold flex w-full items-center justify-center gap-1 px-2 py-1.5 text-[13px]"
+                    className="gg-btn-gold flex min-h-11 w-full items-center justify-center gap-1 px-2 py-2.5 text-[13px]"
                     onClick={() => buy.mutate(phrase)}
                     disabled={buy.isPending}
                   >
@@ -6084,7 +6483,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   // temáticos saem da loja — quem já comprou/ganhou continua vendo
   // (e equipando) no inventário.
   const christmasActive = state.christmas.active && state.christmas.theme === "natal";
-  const visibleItem = (i: ShopItem) => !i.christmas || christmasActive || owned.has(i.id);
+  // v3.0 Carnaval: mesmo tratamento do Natal — fora da janela do
+  // evento de Carnaval o item sai da loja (quem já comprou continua
+  // vendo e equipando); o servidor também recusa a compra fora.
+  const carnivalActive = state.christmas.active && state.christmas.theme === "carnaval";
+  const visibleItem = (i: ShopItem) =>
+    (!i.christmas || christmasActive || owned.has(i.id)) &&
+    (!i.carnival || carnivalActive || owned.has(i.id));
   const FOTO_ORDER = ["foto-campeao-gg", "foto-vice-campeao-gg", "foto-3-lugar-gg", "foto-veterano-gg", "foto-mestre-gg", "foto-lenda-gg", "foto-moderador-gg", "foto-dono-gg"];
   const tabItems = getShopItems()
     .filter((i) => visibleItem(i) && i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
@@ -6295,14 +6700,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               type="button"
               role="tab"
               aria-selected={tab === t.id}
-              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " flex min-w-0 flex-col items-center justify-center px-0.5 py-1.5 leading-tight"}
+              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " flex min-h-11 min-w-0 flex-col items-center justify-center px-0.5 py-2 leading-tight"}
               onClick={() => {
                 setTab(t.id);
                 setSelected(null);
               }}
             >
               <span className="max-w-full text-[10px] font-black tracking-tight whitespace-nowrap min-[380px]:text-[11px]">{t.label}</span>
-              <span className="text-[9px] font-black opacity-75 tabular-nums">({count})</span>
+              <span className="text-[10px] font-black opacity-75 tabular-nums">({count})</span>
             </button>
           );
         })}
@@ -6329,7 +6734,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             type="button"
             aria-pressed={filter === f.id}
             className={
-              "rounded-full border px-2.5 py-1 text-[11px] font-black " +
+              "min-h-10 rounded-full border px-3 py-2 text-[11px] font-black " +
               (filter === f.id
                 ? "border-[var(--gold)] bg-[rgba(245,197,66,0.16)] text-[var(--gold)]"
                 : "border-[var(--border)] bg-black/25 text-[var(--dim)]")
@@ -6375,13 +6780,15 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         </p>
       )}
 
-      {selected && selected.category === "avatares" && selected.avatarKey && (
+      {selected && (
+        <Modal title={itemName(selected)} onClose={() => setSelected(null)}>
+      {selected.category === "avatares" && selected.avatarKey && (
         <div className="gg-panel gg-pop mt-3 flex flex-col items-center p-4">
           <AvatarBadge avatarKey={selected.avatarKey} size={96} />
           <p className="mt-2 text-center text-sm font-black">{itemName(selected)}</p>
         </div>
       )}
-      {selected && ITEM_IMAGES[selected.id] && selected.category !== "tacos" && selected.category !== "avatares" && (
+      {selected && ITEM_IMAGES[selected.id] && selected.category !== "avatares" && (
         <div className="gg-panel gg-pop mt-3 overflow-hidden">
           <div className="relative" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
             <img
@@ -6470,6 +6877,16 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             >
               Rank {rankOf(selected)}
             </span>
+            {selected.carnival && (
+              <span className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#15803d,#db2777)", border: "1px solid rgba(245,197,66,0.7)" }}>
+                <PartyPopper size={11} aria-hidden />{tr("Carnaval")}
+              </span>
+            )}
+            {selected.christmas && (
+              <span className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>
+                <Snowflake size={11} aria-hidden />{tr("Natal")}
+              </span>
+            )}
             <span className="ml-auto text-[11px] font-black">
               {isEquippedFor(selected) ? (
                 <span className="text-green-400">{tr("Equipado agora")}</span>
@@ -6489,6 +6906,31 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             </span>
           </div>
           <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">{itemBlurb(selected)}</p>
+          {!owned.has(selected.id) && ((selected.carnival && !carnivalActive) || (selected.christmas && !christmasActive)) && (
+            <p className="mt-3 flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
+              <Lock size={15} aria-hidden />
+              {selected.carnival
+                ? tr("Item do Carnaval GG — à venda só durante o evento de Carnaval.")
+                : tr("Item de Natal — à venda só durante o evento de Natal.")}
+            </p>
+          )}
+          {!owned.has(selected.id) && !selected.locked && !selected.eventOnly && !selected.passOnly && !selected.rewardOnly && !(selected.carnival && !carnivalActive) && !(selected.christmas && !christmasActive) && (
+            (selected.currency === "gems" ? profile.gems : profile.coins) >= selected.price ? (
+              <button
+                type="button"
+                className="gg-btn-gold mt-3 flex w-full items-center justify-center gap-1.5 px-3 py-3 text-sm"
+                onClick={() => buy.mutate(selected)}
+                disabled={buy.isPending}
+              >
+                {selected.currency === "gems" ? <Gem size={15} aria-hidden /> : <Coins size={15} aria-hidden />}
+                {tr("Comprar por {n}", { n: fmt(selected.price) })}
+              </button>
+            ) : (
+              <button type="button" className="gg-btn-ghost mt-3 w-full px-3 py-3 text-sm" onClick={goRecharge}>
+                {tr("Faltam {n} — conseguir na Recarga", { n: fmt(selected.price - (selected.currency === "gems" ? profile.gems : profile.coins)) })}
+              </button>
+            )
+          )}
           {(owned.has(selected.id) || isEquippedFor(selected) || selected.locked) && !isEquippedFor(selected) && (
             selected.locked && !(state.unlockedPhotos ?? []).includes(selected.id) ? (
               <p className="mt-3 text-sm font-black text-[var(--gold)]">
@@ -6564,6 +7006,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         </div>
       )}
 
+        </Modal>
+      )}
       {tab === "frases" && <PhrasesShopSection state={state} toast={toast} currency={currency} />}
       {tab !== "frases" && items.length === 0 && (
         <div className="gg-panel mt-4 p-5 text-center">
@@ -6601,6 +7045,11 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 {item.christmas && (
                   <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>
                     <Snowflake size={11} aria-hidden />{tr("Natal")}
+                  </span>
+                )}
+                {item.carnival && (
+                  <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#15803d,#db2777)", border: "1px solid rgba(245,197,66,0.7)" }}>
+                    <PartyPopper size={11} aria-hidden />{tr("Carnaval")}
                   </span>
                 )}
                 {item.id === "cue-gold" && profile.trialCueUntil > Date.now() && (
@@ -6685,25 +7134,37 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                       )}
                     </div>
                   ) : item.currency === "gems" ? (
-                    <button
-                      type="button"
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300/60 bg-sky-500/25 px-3 py-2 text-sm font-black text-sky-100 disabled:opacity-45"
-                      onClick={() => buy.mutate(item)}
-                      disabled={buy.isPending || profile.gems < item.price}
-                    >
-                      <Gem size={15} className="text-sky-300" /> {fmt(item.price)}
-                      {profile.gems < item.price ? tr(" — diamantes insuficientes") : ""}
-                    </button>
+                    <div>
+                      <button
+                        type="button"
+                        className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300/60 bg-sky-500/25 px-3 py-2 text-sm font-black text-sky-100 disabled:opacity-45"
+                        onClick={() => buy.mutate(item)}
+                        disabled={buy.isPending || profile.gems < item.price}
+                      >
+                        <Gem size={15} className="text-sky-300" /> {fmt(item.price)}
+                      </button>
+                      {profile.gems < item.price && (
+                        <button type="button" className="mt-1 w-full py-1.5 text-xs font-black text-sky-300 underline" onClick={goRecharge}>
+                          {tr("Faltam {n} — conseguir", { n: fmt(item.price - profile.gems) })}
+                        </button>
+                      )}
+                    </div>
                   ) : (
-                    <button
-                      type="button"
-                      className="gg-btn-gold flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-45"
-                      onClick={() => buy.mutate(item)}
-                      disabled={buy.isPending || profile.coins < item.price}
-                    >
-                      <Coins size={15} /> {item.price === 0 ? tr("Grátis") : fmt(item.price)}
-                      {profile.coins < item.price ? tr(" — moedas insuficientes") : ""}
-                    </button>
+                    <div>
+                      <button
+                        type="button"
+                        className="gg-btn-gold flex min-h-11 w-full items-center justify-center gap-1.5 px-3 py-2 text-sm disabled:opacity-45"
+                        onClick={() => buy.mutate(item)}
+                        disabled={buy.isPending || profile.coins < item.price}
+                      >
+                        <Coins size={15} /> {item.price === 0 ? tr("Grátis") : fmt(item.price)}
+                      </button>
+                      {profile.coins < item.price && (
+                        <button type="button" className="mt-1 w-full py-1.5 text-xs font-black text-[var(--gold)] underline" onClick={goAds}>
+                          {tr("Faltam {n} — ganhar moedas", { n: fmt(item.price - profile.coins) })}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -6898,6 +7359,27 @@ function DownloadAppAdPanel({ onClose }: { onClose: () => void }) {
 }
 
 // ------------------------------------------------------- Assistir e Ganhar --
+/** v3.0 (lote A/G5): pede o nonce do anúncio ao servidor ANTES de
+ * mostrar e devolve no resgate — o servidor mede o tempo mínimo e
+ * garante uso único. Se o pedido falhar (servidor antigo, sessão
+ * legada), segue sem nonce: o fluxo atual não quebra. */
+async function requestAdNonce(profileId: number, placement: "assistir" | "roleta"): Promise<string | undefined> {
+  try {
+    const r = await api.startAdView({ profileId, placement });
+    return r.nonce;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Rótulo da trilha de anúncios gerado do valor (K/M/B), nunca texto
+ * fixo tipo "3.000 moedas" vindo do catálogo (auditoria M8). */
+function adTierLabel(tier: (typeof AD_TIERS)[number]): string {
+  if (tier.kind === "coins" && tier.amount !== undefined) return tr("{n} moedas", { n: fmt(tier.amount) });
+  if (tier.kind === "gems" && tier.amount !== undefined) return tr("{n} diamantes", { n: fmt(tier.amount) });
+  return tr(tier.label);
+}
+
 function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back: () => void; toast: (m: string) => void; goRecharge: () => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
@@ -6945,11 +7427,13 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
   // teste) deixa false, e o servidor só credita a simulada quando a
   // variável GG_ALLOW_SIMULATED_ADS está ligada no servidor local.
   const adRealRef = useRef(false);
+  const adNonceRef = useRef<string | undefined>(undefined);
 
   const watch = useMutation({
     mutationFn: async () =>
       api.watchAd({
         profileId: profile.id,
+        adNonce: adNonceRef.current,
         // Versão 2.49: a recompensa só é creditada com anúncio real
         // no app (nativeAd) assistido até o fim (watchedMs) — o
         // servidor nega sem esses dois campos.
@@ -6980,19 +7464,21 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
     adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
+      adNonceRef.current = await requestAdNonce(profile.id, "roleta");
+      adNonceRef.current = await requestAdNonce(profile.id, "assistir");
       const rAdMob = nativeAdMob()
         ? await tryShowNativeRewardedAd(admobUnitId).catch((e): { ok: boolean; error?: string } => ({
             ok: false,
             error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
           }))
-        : { ok: false, error: tr("plugin AdMob indisponível") };
+        : { ok: false, error: tr("sem anúncio agora") };
       const rUnity =
         !rAdMob.ok && nativeUnityAds()
           ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId).catch((e): { ok: boolean; error?: string } => ({
               ok: false,
               error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
             }))
-          : { ok: false, error: tr("plugin Unity Ads indisponível") };
+          : { ok: false, error: tr("sem anúncio agora") };
       setNativeAdBusy(false);
       if (rAdMob.ok || rUnity.ok) {
         adRealRef.current = true;
@@ -7002,13 +7488,12 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       // Mostra o motivo REAL de cada rede (ex.: "AdMob 3 (sem
       // inventário): No ad config.") para distinguir falta de
       // inventário (lado das contas) de erro de plugin.
-      toast(
-        tr("O anúncio premiado não carregou agora. AdMob: {a}. Unity: {u}. Tente de novo em instantes.", { a: rAdMob.error ?? tr("sem inventário"), u: rUnity.error ?? tr("sem inventário") }),
-      );
+      toast(tr("O anúncio não carregou agora. Tente de novo em alguns instantes."));
       return;
     }
     if (isLocalTestHost()) {
       adRealRef.current = false;
+      adNonceRef.current = await requestAdNonce(profile.id, "assistir");
       // M-06 (v2.47): só abre o link do anunciante se a origem for
       // confiável (https:// válido) — origem desconhecida não abre.
       if (adLink && !openTrustedExternalLink(adLink)) {
@@ -7018,7 +7503,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       return;
     }
     if (isNativeApp()) {
-      toast(tr("Nenhum plugin de anúncio foi encontrado neste aplicativo. Atualize o app para a versão mais recente e tente de novo."));
+      toast(tr("O anúncio não está disponível neste aparelho agora. Atualize o app e tente de novo."));
       return;
     }
     setAdDownloadOpen(true);
@@ -7027,7 +7512,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
     mutationFn: async (tier: number) => api.claimAdReward({ profileId: profile.id, tier }),
     onSuccess: (_r, tier) => {
       const def = AD_TIERS.find((t) => t.views === tier);
-      toast(tr("Recompensa resgatada: {label}", { label: def ? tr(def.label) : "" }));
+      toast(tr("Recompensa resgatada: {label}", { label: def ? adTierLabel(def) : "" }));
       invalidate();
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
@@ -7067,7 +7552,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
           {Math.min(views, tier.views)} / {tier.views}
         </span>
         {icon}
-        <span className="text-xs leading-tight font-black">{tr(tier.label)}</span>
+        <span className="text-xs leading-tight font-black">{adTierLabel(tier)}</span>
         {isClaimed ? (
           <span className="flex items-center gap-1 text-xs font-black text-green-400">
             <Check size={14} /> {tr("Resgatado")}
@@ -7078,7 +7563,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
             className="gg-btn-gold px-3 py-1.5 text-xs"
             onClick={() => claim.mutate(tier.views)}
             disabled={claim.isPending}
-            aria-label={tr("Resgatar recompensa de {n} visualizações: {label}", { n: tier.views, label: tr(tier.label) })}
+            aria-label={tr("Resgatar recompensa de {n} visualizações: {label}", { n: tier.views, label: adTierLabel(tier) })}
           >{tr("Resgatar")}</button>
         ) : (
           <span className="flex items-center gap-1 text-xs font-bold text-[var(--dim)]">
@@ -7350,7 +7835,7 @@ function admobErrorLabel(code: number): string {
     case 2:
       return tr("erro de rede");
     case 3:
-      return tr("sem inventário");
+      return tr("sem anúncio agora");
     default:
       return tr("código {n}", { n: code });
   }
@@ -7359,7 +7844,7 @@ function admobErrorLabel(code: number): string {
 async function tryShowNativeRewardedAd(unitId: string): Promise<{ ok: boolean; error?: string }> {
   const admob = nativeAdMob();
   if (!admob?.prepareRewardVideoAd || !admob?.showRewardVideoAd)
-    return { ok: false, error: tr("plugin AdMob indisponível") };
+    return { ok: false, error: tr("sem anúncio agora") };
   // O plugin rejeita o prepare só com adError.message (ex.: "No ad
   // config.") e PERDE o código numérico do LoadAdError — mas ele
   // também emite o evento onRewardedVideoAdFailedToLoad com
@@ -7444,7 +7929,7 @@ async function tryShowNativeUnityRewardedAd(
 ): Promise<{ ok: boolean; error?: string }> {
   const unity = nativeUnityAds();
   if (!unity?.initialize || !unity?.loadRewarded || !unity?.showRewarded)
-    return { ok: false, error: tr("plugin Unity Ads indisponível") };
+    return { ok: false, error: tr("sem anúncio agora") };
   try {
     await withTimeout(unity.initialize({ gameId, testMode: false }), 15000);
     await withTimeout(unity.loadRewarded({ placementId }), 20000);
@@ -7528,6 +8013,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   // teste) deixa false, e o servidor só credita a simulada quando a
   // variável GG_ALLOW_SIMULATED_ADS está ligada no servidor local.
   const adRealRef = useRef(false);
+  const adNonceRef = useRef<string | undefined>(undefined);
   const spinTimer = useRef<number | undefined>(undefined);
   // Som da roleta (Versão 2.51): WebAudio gerado no código, sem arquivo
   // externo — um "tique" a cada segmento que passa e um sonzinho de
@@ -7695,6 +8181,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
     mutationFn: async () =>
       api.watchRouletteAd({
         profileId: profile.id,
+        adNonce: adNonceRef.current,
         // Versão 2.49: as rodadas só são creditadas com anúncio real
         // no app (nativeAd) assistido até o fim (watchedMs) — o
         // servidor nega sem esses dois campos.
@@ -7730,14 +8217,14 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
             ok: false,
             error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
           }))
-        : { ok: false, error: tr("plugin AdMob indisponível") };
+        : { ok: false, error: tr("sem anúncio agora") };
       const rUnity =
         !rAdMob.ok && nativeUnityAds()
           ? await tryShowNativeUnityRewardedAd(unityGameId, unityPlacementId).catch((e): { ok: boolean; error?: string } => ({
               ok: false,
               error: e instanceof Error ? tr(e.message) : tr("falha ao carregar o anúncio"),
             }))
-          : { ok: false, error: tr("plugin Unity Ads indisponível") };
+          : { ok: false, error: tr("sem anúncio agora") };
       setNativeAdBusy(false);
       if (rAdMob.ok || rUnity.ok) {
         adRealRef.current = true;
@@ -7747,13 +8234,12 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       // Mostra o motivo REAL de cada rede (ex.: "AdMob 3 (sem
       // inventário): No ad config.") para distinguir falta de
       // inventário (lado das contas) de erro de plugin.
-      toast(
-        tr("O anúncio premiado não carregou agora. AdMob: {a}. Unity: {u}. Tente de novo em instantes.", { a: rAdMob.error ?? tr("sem inventário"), u: rUnity.error ?? tr("sem inventário") }),
-      );
+      toast(tr("O anúncio não carregou agora. Tente de novo em alguns instantes."));
       return;
     }
     if (isLocalTestHost()) {
       adRealRef.current = false;
+      adNonceRef.current = await requestAdNonce(profile.id, "roleta");
       // M-06 (v2.47): só abre o link do anunciante se a origem for
       // confiável (https:// válido) — origem desconhecida não abre.
       if (adLink && !openTrustedExternalLink(adLink)) {
@@ -7763,7 +8249,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       return;
     }
     if (isNativeApp()) {
-      toast(tr("Nenhum plugin de anúncio foi encontrado neste aplicativo. Atualize o app para a versão mais recente e tente de novo."));
+      toast(tr("O anúncio não está disponível neste aparelho agora. Atualize o app e tente de novo."));
       return;
     }
     setAdDownloadOpen(true);
@@ -7948,7 +8434,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
             <div className="min-w-0 flex-1">
               <p className="text-sm font-black">{tr("Anúncio premiado — +{n} rodadas por anúncio", { n: spinsPerAd })}</p>
               <p className="text-xs font-semibold text-[var(--dim)]">
-                {tr("Bloco “{name}” • assista até o fim para ganhar {n} rodadas", { name: admobName, n: spinsPerAd })}
+                {tr("Assista até o fim para ganhar {n} rodadas", { n: spinsPerAd })}
               </p>
               <p className="text-xs font-semibold text-[var(--dim)]">
                 {tr("{a} de {b} anúncios nesta janela de 12h", { a: data?.adsUsed ?? 0, b: data?.adsLimit ?? 15 })}
@@ -7999,7 +8485,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       {adOpen && (
         <RewardedAdOverlay
           blockName={admobName}
-          rewardText={tr("Prêmio deste bloco: {n} rodadas, só ao assistir até o fim.", { n: spinsPerAd })}
+          rewardText={tr("Prêmio: {n} rodadas, só ao assistir até o fim.", { n: spinsPerAd })}
           secs={adSecs}
           totalSecs={5}
           countingText={tr("Suas {n} rodadas chegam em {s}s…", { n: spinsPerAd, s: adSecs })}
@@ -8228,14 +8714,16 @@ function RechargeScreen({
             <Gem size={14} className="text-sky-300" aria-hidden />{tr("Diamantes")}</p>
           <p className="text-xl font-black text-sky-200 tabular-nums">{fmt(profile.gems)}</p>
         </div>
-        <p className="col-span-2 text-center text-[11px] font-semibold text-[var(--dim)]">{tr("Moedas e diamantes são virtuais e valem só dentro do jogo: sem apostas, sem saques e sem conversão de volta para dinheiro.")}</p>
+        <p className="col-span-2 text-center text-[11px] font-semibold text-[var(--dim)]">{tr("Moedas e diamantes são virtuais, valem só dentro do jogo e não podem ser sacados nem convertidos em dinheiro. A aposta online é só em moedas do jogo.")}</p>
       </div>
 
       <h2 className="mt-5 flex items-center gap-2 text-base font-black tracking-wide">
         <Banknote size={18} className="text-green-400" aria-hidden />{tr("Recarregar")}<span className="text-xs font-bold text-[var(--dim)]">{tr("— Pix, cartão ou boleto")}</span>
       </h2>
-      {offersQ.isPending ? (
-        <p className="mt-3 text-sm font-bold text-[var(--dim)]">{tr("Carregando pacotes…")}</p>
+      {offersQ.isError && !offersQ.data ? (
+        <QueryErrorState message={tr("Não foi possível carregar os pacotes.")} onRetry={() => void offersQ.refetch()} retrying={offersQ.isFetching} />
+      ) : offersQ.isPending ? (
+        <p className="mt-3 text-sm font-bold text-[var(--dim)]" role="status">{tr("Carregando pacotes…")}</p>
       ) : offersQ.data ? (
         <>
           <div className="mt-4 grid grid-cols-2 items-stretch gap-3 pt-1 min-[560px]:grid-cols-3">
@@ -8625,8 +9113,10 @@ function PassScreen({
           <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#f5c542]" style={{ width: `${pct}%` }} />
         </div>
         <p className="mt-1.5 text-xs font-bold text-[var(--dim)]">{tr("Vitória vale 100 pts, derrota 40 pts e cada bola encaçapada +5 pts. Jogue partidas para subir de nível.")}</p>
-        {passQ.isPending ? (
-          <p className="mt-3 text-sm font-bold text-[var(--dim)]">{tr("Carregando o passe…")}</p>
+        {passQ.isError && !pass ? (
+          <QueryErrorState message={tr("Não foi possível carregar o Passe de Elite.")} onRetry={() => void passQ.refetch()} retrying={passQ.isFetching} />
+        ) : passQ.isPending ? (
+          <p className="mt-3 text-sm font-bold text-[var(--dim)]" role="status">{tr("Carregando o passe…")}</p>
         ) : eliteOwned ? (
           <p className="mt-3 flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
             <Crown size={16} aria-hidden />{tr("Passe de Elite ativo — trilha Elite liberada!")}</p>
@@ -9170,7 +9660,7 @@ function MedalsTrophiesCard({
                   />
                   <span className="text-[10px] leading-tight font-black break-words" style={{ color: earned ? meta.color : "var(--dim)" }}>{meta.label}</span>
                   {earned && (
-                    <span className="text-[9px] leading-tight font-bold text-[var(--dim)]">
+                    <span className="text-[10px] leading-tight font-bold text-[var(--dim)]">
                       {earned.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(earned.seasonLabel)}
                     </span>
                   )}
@@ -9276,7 +9766,7 @@ function RareCueShowcase({
                   {rankOf(item)}
                 </span>
                 {equipped && (
-                  <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-[var(--gold)] px-1.5 py-0.5 text-[9px] font-black text-black">
+                  <span className="absolute top-1.5 right-1.5 z-10 rounded-full bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black text-black">
                     {tr("Equipado")}
                   </span>
                 )}
@@ -9334,7 +9824,7 @@ function AchievementsGrid({ achievements }: { achievements: string[] }) {
             }}
           >
             {unlocked ? achIconShared(a.icon, 20) : <Lock size={18} aria-hidden />}
-            <span className="text-[9px] leading-tight font-black">{tr(a.title)}</span>
+            <span className="text-[10px] leading-tight font-black">{tr(a.title)}</span>
           </div>
         );
       })}
@@ -9561,6 +10051,24 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       <UsedCueCard cueId={profile.equippedCue} onDetails={() => go("shop")} />
       <MedalsTrophiesCard medals={state.medals} wins={profile.wins} />
       <StatsRow wins={profile.wins} losses={profile.losses} winRate={winRate} />
+
+      {/* v3.0: conquistas visíveis no perfil (antes só num atalho da
+          home) — progresso, grade e caminho para a tela completa. */}
+      <ProfileSectionTitle icon={<Award size={16} aria-hidden />}>{tr("Conquistas")}</ProfileSectionTitle>
+      <div className="gg-card-round p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-black">
+            {tr("{a} de {b} desbloqueadas", { a: state.achievements.length, b: ACHIEVEMENTS.length })}
+          </p>
+          <button type="button" className="gg-btn-ghost min-h-11 px-3 py-2 text-sm" onClick={() => go("achievements")}>
+            {tr("Ver conquistas")}
+          </button>
+        </div>
+        <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={Math.round((state.achievements.length / Math.max(1, ACHIEVEMENTS.length)) * 100)} aria-label={tr("Progresso das conquistas")}>
+          <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#f5c542]" style={{ width: `${Math.round((state.achievements.length / Math.max(1, ACHIEVEMENTS.length)) * 100)}%` }} />
+        </div>
+        <AchievementsGrid achievements={state.achievements} />
+      </div>
       <RareCueShowcase ownedItems={state.ownedItems} equippedCue={profile.equippedCue} onShop={() => go("shop")} />
 
       <ProfileSectionTitle icon={<Swords size={16} aria-hidden />}>{tr("Histórico de partidas")}</ProfileSectionTitle>
@@ -9710,7 +10218,10 @@ function ChristmasScreen({
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
   });
 
-  const christmasItems = getShopItems().filter((i) => i.christmas);
+  const isCarnaval = christmas.theme === "carnaval";
+  // v3.0: a vitrine segue o tema — Natal mostra itens de Natal,
+  // Carnaval mostra os do Carnaval
+  const christmasItems = getShopItems().filter((i) => (isCarnaval ? i.carnival : i.christmas));
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10" style={{ overflowX: "clip" }}>
@@ -9829,9 +10340,11 @@ function ChristmasScreen({
       </div>
 
       {/* vitrine dos itens de Natal (só no tema Natal) */}
-      {isNatal && (<>
+      {(isNatal || isCarnaval) && (<>
       <h2 className="mt-5 flex items-center gap-2 text-base font-black">
-        <Snowflake size={18} className="text-sky-200" aria-hidden /> {tr("Itens de Natal na loja")}
+        {isCarnaval
+          ? <><PartyPopper size={18} className="text-pink-300" aria-hidden /> {tr("Itens do Carnaval na loja")}</>
+          : <><Snowflake size={18} className="text-sky-200" aria-hidden /> {tr("Itens de Natal na loja")}</>}
       </h2>
       <div className="mt-2 grid grid-cols-2 gap-2.5">
         {christmasItems.map((item) => {
@@ -9858,8 +10371,8 @@ function ChristmasScreen({
                     <ItemPreviewLazy item={item} height={110} spin={item.category === "tacos"} />
                   </span>
                 )}
-                <span className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-black tracking-wide text-white uppercase" style={{ background: "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>
-                  <Snowflake size={10} aria-hidden />{tr("Natal")}
+                <span className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: isCarnaval ? "linear-gradient(90deg,#15803d,#db2777)" : "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>
+                  {isCarnaval ? <><PartyPopper size={10} aria-hidden />{tr("Carnaval")}</> : <><Snowflake size={10} aria-hidden />{tr("Natal")}</>}
                 </span>
               </span>
               <span className="block p-2.5">
@@ -9879,7 +10392,9 @@ function ChristmasScreen({
         })}
       </div>
       <p className="mt-3 text-center text-xs font-semibold text-[var(--dim)]">
-        {tr("Os itens de Natal ficam à venda só durante o evento. Quem comprar ou ganhar continua usando depois.")}
+        {isCarnaval
+          ? tr("Os itens do Carnaval ficam à venda só durante o evento. Quem comprar ou ganhar continua usando depois.")
+          : tr("Os itens de Natal ficam à venda só durante o evento. Quem comprar ou ganhar continua usando depois.")}
       </p>
       </>)}
     </div>
@@ -9904,8 +10419,10 @@ function LeagueScreen({ state, back }: { state: GameState; back: () => void }) {
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title={tr("Liga GG")} onBack={back} />
-      {leagueQ.isPending && !lg ? (
-        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]">{tr("Carregando a Liga…")}</p>
+      {leagueQ.isError && !lg ? (
+        <QueryErrorState message={tr("Não foi possível carregar a Liga GG.")} onRetry={() => void leagueQ.refetch()} retrying={leagueQ.isFetching} />
+      ) : leagueQ.isPending && !lg ? (
+        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]" role="status">{tr("Carregando a Liga…")}</p>
       ) : (
         <>
           <div className="gg-panel mt-4 p-4 text-center">
@@ -9944,8 +10461,10 @@ function LeagueScreen({ state, back }: { state: GameState; back: () => void }) {
                   {tr("Próxima divisão:")} {tr(LEAGUE_DIVISION_NAMES[division + 1] ?? "Iniciante")} — {tr("Faltam {n} pontos", { n: fmt(next.points - points) })}
                 </p>
               </>
-            ) : (
+            ) : divisions && division >= divisions.length - 1 ? (
               <p className="mt-2 text-xs font-black text-[var(--gold)]">{tr("Você já está na divisão mais alta!")}</p>
+            ) : (
+              <p className="mt-2 text-xs font-black text-[var(--dim)]">{tr("Carregando as divisões…")}</p>
             )}
           </div>
 
@@ -9966,7 +10485,7 @@ function LeagueScreen({ state, back }: { state: GameState; back: () => void }) {
                     <span className="flex items-center gap-2 font-black">
                       <span className="truncate">{tr(LEAGUE_DIVISION_NAMES[i] ?? "Iniciante")}</span>
                       {isCurrent && (
-                        <span className="shrink-0 rounded bg-[var(--gold)] px-1.5 py-px text-[9px] font-black tracking-wide text-black uppercase">
+                        <span className="shrink-0 rounded bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black tracking-wide text-black uppercase">
                           {tr("SUA POSIÇÃO")}
                         </span>
                       )}
@@ -10071,8 +10590,10 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
         </div>
       )}
 
-      {lbQ.isPending ? (
-        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]">{tr("Carregando o Ranking Global…")}</p>
+      {lbQ.isError && !lb ? (
+        <QueryErrorState message={tr("Não foi possível carregar o Ranking Global.")} onRetry={() => void lbQ.refetch()} retrying={lbQ.isFetching} />
+      ) : lbQ.isPending ? (
+        <p className="mt-6 text-center text-sm font-bold text-[var(--dim)]" role="status">{tr("Carregando o Ranking Global…")}</p>
       ) : rows.length === 0 ? (
         <div className="gg-panel mt-4 p-5 text-center">
           <p className="font-black">{tr("Ninguém pontuou nesta temporada ainda")}</p>
@@ -10158,7 +10679,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
   const claim = useMutation({
     mutationFn: async (missionId: string) => api.claimMission({ profileId: profile.id, missionId }),
     onSuccess: (r) => {
-      toast(tr(r.rewardCurrency === "gems" ? tr("Missão coletada: +{n} diamantes!") : tr("Missão coletada: +{n} moedas!"), { n: r.reward }));
+      toast(tr(r.rewardCurrency === "gems" ? tr("Missão coletada: +{n} diamantes!") : tr("Missão coletada: +{n} moedas!"), { n: fmt(r.reward) }));
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao coletar.")),
@@ -10186,7 +10707,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
                   <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#38bdf8]" style={{ width: `${pct}%` }} />
                 </div>
                 <p className="mt-0.5 text-[11px] font-bold text-[var(--dim)] tabular-nums">
-                  {progress} / {target}
+                  {fmt(progress)} / {fmt(target)}
                 </p>
               </div>
               {claimed ? (
@@ -10276,17 +10797,20 @@ function AchievementsScreen({ state, back }: { state: GameState; back: () => voi
       <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
         {tr("{a} de {b} desbloqueadas", { a: unlocked.size, b: ACHIEVEMENTS.length })}
       </p>
-      <div className="mt-3 grid grid-cols-2 gap-3 max-sm:grid-cols-1 min-[420px]:max-sm:grid-cols-2">
+      <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/50" role="progressbar" aria-valuenow={Math.round((unlocked.size / Math.max(1, ACHIEVEMENTS.length)) * 100)} aria-label={tr("Progresso das conquistas")}>
+        <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#f5c542]" style={{ width: `${Math.round((unlocked.size / Math.max(1, ACHIEVEMENTS.length)) * 100)}%` }} />
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
         {ACHIEVEMENTS.map((a) => {
           const has = unlocked.has(a.id);
           return (
-            <div key={a.id} className="gg-panel flex items-center gap-3 p-4" style={has ? undefined : { opacity: 0.55 }}>
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface2)]">
+            <div key={a.id} className="gg-panel flex min-w-0 flex-col gap-2 p-3" style={has ? undefined : { opacity: 0.65 }}>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface2)]">
                 {iconFor(a.icon)}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-black">{tr(a.title)}</p>
-                <p className="text-xs font-semibold text-[var(--dim)]">{tr(a.desc)}</p>
+                <p className="text-xs font-semibold text-[var(--dim)]">{compactTextNumbers(tr(a.desc))}</p>
                 {has ? (
                   <p className="mt-0.5 text-xs font-black text-green-400">{tr("Desbloqueada")}</p>
                 ) : (
