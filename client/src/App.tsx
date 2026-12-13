@@ -2375,7 +2375,7 @@ function GameScreen({
     // 13px no 9 Ball) numa faixa própria embaixo do nome.
     return (
       <div
-        className="relative min-w-0 flex-1 overflow-hidden"
+        className="relative min-w-0 flex-1" // v2.84: sem overflow-hidden, senão corta a pílula de nível
         style={{
           borderRadius: 16,
           background: active
@@ -2415,18 +2415,25 @@ function GameScreen({
             )}
             {level !== undefined && (
               <span
-                className="absolute -bottom-1.5 flex items-center justify-center"
-                style={{ [isP0 ? "right" : "left"]: -5 } as React.CSSProperties}
+                // v2.84 (print do dono: "quase n da pra ver o level"):
+                // pílula dourada legível de relance, sobre a borda
+                // inferior da foto sem cobrir rosto nem nome.
+                className="absolute -bottom-2 z-20 flex h-[18px] items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"
+                style={{
+                  [isP0 ? "left" : "right"]: -2, // alinhada à foto, dentro da placa
+                  background: "linear-gradient(180deg, #ffe08a, #f5c542 55%, #d99a06)",
+                  border: "1.5px solid rgba(74,47,4,0.9)",
+                  boxShadow: "0 3px 8px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.65)",
+                  color: "#3a2402",
+                  fontSize: 10,
+                  fontWeight: 900,
+                  lineHeight: 1,
+                } as React.CSSProperties}
                 role="img"
                 aria-label={tr("Nível {level}", { level })}
               >
-                <Star size={18} className="text-[#8a5c00]" fill="#f5c542" strokeWidth={1.4} aria-hidden />
-                <span
-                  className="absolute leading-none font-black whitespace-nowrap text-[#4a2f04]"
-                  style={{ fontSize: level >= 100 ? 6 : level >= 10 ? 7.5 : 8.5 }}
-                >
-                  {level}
-                </span>
+                <Star size={10} fill="#3a2402" strokeWidth={1.6} aria-hidden />
+                {tr("Nv. {level}", { level })}
               </span>
             )}
           </div>
@@ -2448,7 +2455,7 @@ function GameScreen({
         {/* casinhas das bolas: vazias na mesa aberta; depois da definição
             mostram as bolas do grupo e saem ao encaçapar (regra intacta) */}
         <div
-          className="mt-1.5 flex items-center justify-center gap-[2px] rounded-full px-1 py-[3px]"
+          className="mt-3 flex items-center justify-center gap-[2px] rounded-full px-1 py-[3px]" // v2.84: respiro p/ pílula de nível não encostar nas casinhas
           style={{
             background: "rgba(0,0,0,0.42)",
             border: "1px solid rgba(130,160,255,0.22)",
@@ -2540,14 +2547,14 @@ function GameScreen({
 
       {/* player plates with the 0-0 score between them, like the
           reference: avatar + name + level star + ball tray per side */}
-      <div className="flex items-stretch gap-1.5 px-2 pt-1">
+      <div className="flex items-stretch gap-2 px-2 pt-1">
         {plate(0)}
         {/* the centre carries ONLY the score, exactly like the
             reference — the 45s turn clock (Versão 2.25, 45s na v2.68) lives in the
             side column, where the decorative match clock used to be */}
-        <div className="flex w-[42px] shrink-0 items-center justify-center">
+        <div className="flex w-[38px] shrink-0 items-center justify-center">
           <span
-            className="flex items-center justify-center rounded-2xl px-1 py-2 text-[17px] leading-none whitespace-nowrap text-white tabular-nums"
+            className="flex items-center justify-center rounded-2xl px-1 py-2 text-[15.5px] leading-none whitespace-nowrap text-white tabular-nums"
             style={{
               fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
               fontWeight: 900,
@@ -2708,8 +2715,8 @@ function GameScreen({
             role="timer"
             aria-label={tr("Tempo da jogada: {t} segundos restantes", { t: timeLeft })}
           >
-            <Clock size={12} className={`shrink-0 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
-            <span className={`text-[12.5px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`}>
+            <Clock size={11} className={`shrink-0 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
+            <span className={`text-[12px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`}>
               0:{String(timeLeft).padStart(2, "0")}
             </span>
           </div>
@@ -4273,7 +4280,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.83</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.84</p>
         </Modal>
       )}
     </div>

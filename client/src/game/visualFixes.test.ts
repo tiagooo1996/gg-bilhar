@@ -7,31 +7,20 @@ import { cueAimScaleZ, cueNaturalLength, fxTrailKind } from "./engine";
 import { effectiveCueDesign } from "./cueArt";
 import { fxKindOf } from "./ShopArt";
 
-describe("base do taco visível na mira (B-A3)", () => {
+describe("taco com comprimento fixo na mira (v2.84)", () => {
   const aspect390 = 390 / 844;
-  test("saída (branca embaixo, mirando para cima): base cabe na tela", () => {
-    for (const shape of ["broom", "rocketship", "katana", "reindeer", "blackanime", "christmas-art"]) {
-      const scale = cueAimScaleZ(-0.6, 0, 0, 0.078, shape, aspect390);
-      const buttX = -0.6 - 0.078 * 0.9 - cueNaturalLength(shape) * 0.9 * scale;
-      // área visível em pé vai até ~-1,66 no eixo longo
-      expect(buttX).toBeGreaterThan(-1.62);
-      expect(scale).toBeGreaterThanOrEqual(0.38);
-      expect(scale).toBeLessThan(1);
+  test("escala não muda com posição, direção, força nem tela", () => {
+    for (const shape of ["broom", "rocketship", "katana", "reindeer", "blackanime", "christmas-art", undefined]) {
+      const scales = [
+        cueAimScaleZ(-0.6, 0, 0, 0.078, shape, aspect390),
+        cueAimScaleZ(0.6, 0, Math.PI, 0.378, shape, aspect390),
+        cueAimScaleZ(0, 0.5, Math.PI / 2, 0.2, shape, 360 / 800),
+        cueAimScaleZ(0.9, -0.4, -2.1, 0.078, shape, 0.5),
+      ];
+      expect(new Set(scales).size).toBe(1);
+      // comprimento renderizado igual para todos os tacos
+      expect(cueNaturalLength(shape) * 0.9 * scales[0]!).toBeCloseTo(0.80, 6);
     }
-  });
-  test("branca no centro mirando para o fundo: taco quase inteiro", () => {
-    const scale = cueAimScaleZ(0.6, 0, 0, 0.078, "broom", aspect390);
-    expect(scale).toBeGreaterThan(0.85);
-  });
-  test("mira de lado perto da tabela: encurta mais, sem sumir", () => {
-    const scale = cueAimScaleZ(0, 0.5, Math.PI / 2, 0.078, "rocketship", aspect390);
-    expect(scale).toBeGreaterThanOrEqual(0.38);
-    expect(scale).toBeLessThan(0.6);
-  });
-  test("360px também cabe", () => {
-    const scale = cueAimScaleZ(-0.6, 0, 0, 0.078, "rocketship", 360 / 800);
-    const buttX = -0.6 - 0.078 * 0.9 - cueNaturalLength("rocketship") * 0.9 * scale;
-    expect(buttX).toBeGreaterThan(-1.66);
   });
 });
 
