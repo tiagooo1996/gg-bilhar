@@ -2337,8 +2337,12 @@ function GameScreen({
     // mais degraus — o nome aparece COMPLETO, sem reticências.
     // com o selo ✓ ao lado, desce um degrau para o nome seguir completo
     const nameLen = name.length + (nameBadge !== "player" ? 2 : 0);
+    // v2.83 (print do dono): no Android a fonte é mais larga que no
+    // teste local e "ADMIN GG" + selo cortava com reticências. Degraus
+    // um ponto menores, avatar de 32px e sem o ponto amarelo da vez
+    // (a borda dourada já mostra quem joga) — nome COMPLETO sempre.
     const nameSize =
-      nameLen >= 20 ? 6.5 : nameLen >= 18 ? 7 : nameLen >= 16 ? 7.5 : nameLen >= 14 ? 8.5 : nameLen >= 12 ? 10 : nameLen >= 10 ? 11.5 : nameLen >= 8 ? 13.5 : 15.5;
+      nameLen >= 20 ? 6 : nameLen >= 18 ? 6.5 : nameLen >= 16 ? 7 : nameLen >= 14 ? 8 : nameLen >= 12 ? 9 : nameLen >= 10 ? 10 : nameLen >= 8 ? 11.5 : 13.5;
     // level on the gold star: the player's real profile level; an AI
     // opponent shows its difficulty persona's level and an online
     // opponent their own real level
@@ -2381,7 +2385,7 @@ function GameScreen({
           boxShadow: active
             ? "0 0 0 1px rgba(0,0,0,0.55), 0 0 16px rgba(245,197,66,0.45), 0 8px 20px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.22)"
             : "0 0 0 1px rgba(0,0,0,0.55), 0 8px 20px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14)",
-          padding: "6px 7px 7px",
+          padding: "6px 6px 7px",
         }}
       >
         {/* filete dourado/roxo no topo da placa */}
@@ -2390,12 +2394,12 @@ function GameScreen({
           className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-full"
           style={{ background: active ? "linear-gradient(90deg, transparent, #f5c542, transparent)" : "linear-gradient(90deg, transparent, rgba(168,85,247,0.8), transparent)" }}
         />
-        <div className="flex min-w-0 items-center gap-1.5" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
+        <div className="flex min-w-0 items-center gap-1" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
           <div
             className="relative flex shrink-0 items-center justify-center text-white"
             style={{
-              width: 36,
-              height: 36,
+              width: 32,
+              height: 32,
               borderRadius: avatarKey.startsWith("foto-") ? 10 : 12,
               background: avatarDef.bg,
               border: `2px solid ${frameBorder}`,
@@ -2407,7 +2411,7 @@ function GameScreen({
             {plateImg ? (
               <img src={plateImg} alt="" className="h-full w-full object-cover" style={{ borderRadius: avatarKey.startsWith("foto-") ? 8 : 10 }} />
             ) : (
-              <AvatarIcon size={22} strokeWidth={2.2} aria-hidden />
+              <AvatarIcon size={20} strokeWidth={2.2} aria-hidden />
             )}
             {level !== undefined && (
               <span
@@ -2438,11 +2442,8 @@ function GameScreen({
             }}
             title={name}
           >
-            <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.round(nameSize)} />
+            <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.max(9, Math.round(nameSize) - 1)} />
           </p>
-          {active && (
-            <span aria-hidden className="absolute top-2 h-2 w-2 rounded-full" style={{ [isP0 ? "right" : "left"]: 8, background: "#f5c542", boxShadow: "0 0 8px rgba(245,197,66,0.95)" } as React.CSSProperties} />
-          )}
         </div>
         {/* casinhas das bolas: vazias na mesa aberta; depois da definição
             mostram as bolas do grupo e saem ao encaçapar (regra intacta) */}
@@ -2533,19 +2534,7 @@ function GameScreen({
           >
             <MoreHorizontal size={20} aria-hidden />
           </button>
-          <button
-            type="button"
-            aria-label={tr("Pausar partida")}
-            className="flex h-10 w-10 items-center justify-center rounded-2xl text-white"
-            style={{
-              background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
-              border: "1.5px solid rgba(168,85,247,0.65)",
-              boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
-            }}
-            onClick={openMenu}
-          >
-            <Pause size={20} fill="currentColor" aria-hidden />
-          </button>
+          
         </div>
       </div>
 
@@ -2556,9 +2545,9 @@ function GameScreen({
         {/* the centre carries ONLY the score, exactly like the
             reference — the 45s turn clock (Versão 2.25, 45s na v2.68) lives in the
             side column, where the decorative match clock used to be */}
-        <div className="flex w-[46px] shrink-0 items-center justify-center">
+        <div className="flex w-[42px] shrink-0 items-center justify-center">
           <span
-            className="flex items-center justify-center rounded-2xl px-1.5 py-2 text-[19px] leading-none whitespace-nowrap text-white tabular-nums"
+            className="flex items-center justify-center rounded-2xl px-1 py-2 text-[17px] leading-none whitespace-nowrap text-white tabular-nums"
             style={{
               fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
               fontWeight: 900,
@@ -2599,7 +2588,7 @@ function GameScreen({
       {hud && !gameOver && (
         <div className="flex px-2 pt-1">
           <div
-            className="flex min-w-0 items-center rounded-full px-3 py-1.5"
+            className="flex w-full min-w-0 items-center justify-center rounded-2xl px-3 py-1.5"
             style={{
               background: "linear-gradient(155deg, rgba(37,99,235,0.55), rgba(13,6,32,0.96) 58%)",
               border: "1px solid rgba(96,165,250,0.65)",
@@ -2607,7 +2596,7 @@ function GameScreen({
             }}
             role="status"
           >
-            <p className="overflow-hidden text-[11px] leading-tight font-bold whitespace-nowrap text-ellipsis text-white" style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}>
+            <p className="text-center text-[10.5px] leading-snug font-bold break-words text-white" style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}>
               {chatPhrase ??
                 (tr(hud.message) ||
                   // v2.65: numa partida ONLINE o adversário é uma pessoa
@@ -2618,7 +2607,7 @@ function GameScreen({
                     : isLive
                       ? tr("Vez de {name}", { name: cfg.opponentName })
                       : tr("A IA está pensando…"))) +
-                  (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 42 ? ` · ${tr(hud.subMessage)}` : "")}
+                  (!chatPhrase && hud.subMessage && hud.message.length + hud.subMessage.length <= 64 ? ` · ${tr(hud.subMessage)}` : "")}
             </p>
           </div>
         </div>
@@ -2701,7 +2690,7 @@ function GameScreen({
 
         {/* side column, top to bottom like the reference: turn clock,
             pause, ability (or camera zoom), chat, spin disc, power bar */}
-        <div className="flex w-[68px] shrink-0 flex-col items-center gap-2 px-1">
+        <div className="flex w-[68px] shrink-0 flex-col items-center gap-2 pr-2 pl-1">
           {/* the TURN clock pill (Versão 2.25; 45s na v2.68): the 45
               seconds of the current play, counting down live — at zero
               the turn passes with a foul. It must fit INSIDE the
@@ -2713,14 +2702,14 @@ function GameScreen({
             className="flex w-full items-center justify-center gap-1 rounded-full px-1 py-1.5"
             style={{
               background: "linear-gradient(155deg, rgba(124,58,237,0.45), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
-              border: `1.5px solid ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && myTurn && !gameOver ? "rgba(248,113,113,0.95)" : "rgba(245,197,66,0.85)"}`,
+              border: `1.5px solid ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "rgba(248,113,113,0.95)" : "rgba(245,197,66,0.85)"}`,
               boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
             }}
             role="timer"
             aria-label={tr("Tempo da jogada: {t} segundos restantes", { t: timeLeft })}
           >
-            <Clock size={13} className={`shrink-0 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && myTurn && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
-            <span className={`text-[13px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && myTurn && !gameOver ? "text-red-400" : "text-white"}`}>
+            <Clock size={12} className={`shrink-0 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
+            <span className={`text-[12.5px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`}>
               0:{String(timeLeft).padStart(2, "0")}
             </span>
           </div>
@@ -4284,7 +4273,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.82</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.83</p>
         </Modal>
       )}
     </div>

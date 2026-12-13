@@ -971,7 +971,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         color: new THREE.Color(item.felt).multiplyScalar(0.8),
         roughness: 0.95,
       });
-      const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd7dbe0, roughness: 0.2, metalness: 1 });
+      const chromeMat = new THREE.MeshStandardMaterial({ color: 0x7d848c, roughness: 0.5, metalness: 0.55 });
       const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.28, metalness: 1 });
       const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.09, 1.36), feltMat);
       const railT = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.13, 0.14), railMat);
@@ -1000,13 +1000,18 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       // six pockets with chrome rims
       const holeMat = new THREE.MeshBasicMaterial({ color: 0x020204 });
       for (const [px, pz] of [[-1.25, -0.68], [1.25, -0.68], [-1.25, 0.68], [1.25, 0.68], [0, -0.68], [0, 0.68]] as const) {
-        const hole = new THREE.Mesh(new THREE.CircleGeometry(0.078, 24), holeMat);
+        const hole = new THREE.Mesh(new THREE.CircleGeometry(0.082, 28), holeMat);
         hole.rotation.x = -Math.PI / 2;
-        hole.position.set(px, 0.047, pz);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.081, 0.01, 8, 24), chromeMat);
+        hole.position.set(px, 0.03, pz);
+        const wall = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.082, 0.068, 0.04, 28, 1, true),
+          new THREE.MeshStandardMaterial({ color: 0x120b06, roughness: 0.95, side: THREE.BackSide }),
+        );
+        wall.position.set(px, 0.045, pz);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.005, 10, 32), chromeMat);
         rim.rotation.x = Math.PI / 2;
-        rim.position.set(px, 0.052, pz);
-        group.add(hole, rim);
+        rim.position.set(px, 0.066, pz);
+        group.add(hole, wall, rim);
       }
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(2.6, 0.3, 1.5),

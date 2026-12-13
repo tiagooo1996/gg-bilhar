@@ -34,8 +34,8 @@ import frameUrl from "../assets/gem-frame.glb";
 export type ModelKey = "skullbat" | "gohanstaff" | "saiyanicon" | "gemframe";
 
 const MODELS: Record<ModelKey, { url: string; emissive?: string; intensity?: number }> = {
-  skullbat: { url: batUrl, emissive: "#39ff14", intensity: 0.55 },
-  gohanstaff: { url: staffUrl, emissive: "#38bdf8", intensity: 0.5 },
+  skullbat: { url: batUrl, emissive: "#39ff14", intensity: 0.34 },
+  gohanstaff: { url: staffUrl, emissive: "#38bdf8", intensity: 0.3 },
   saiyanicon: { url: iconUrl },
   gemframe: { url: frameUrl },
 };
