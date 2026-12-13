@@ -70,6 +70,7 @@ import {
   type PrivilegedTransport,
 } from "@hatch/space-sdk";
 import { Actions } from "./actions";
+import { createIpRateLimiter } from "./ipRateLimit";
 import { PrivilegedHandlers } from "./privileged";
 import * as schema from "./schema";
 import {
@@ -345,34 +346,12 @@ function errorMessage(e: unknown): string {
   return "Erro interno do servidor.";
 }
 
-// A5 — rate limiting global por IP (backstop contra floods): 1500
-// requisições por IP a cada 5 minutos. O limite é generoso de
-// propósito — dois aparelhos na mesma rede (polling de partida ao
-// vivo) não podem esbarrar nele; um script a 100 req/s esbarra em
-// segundos. Os limites finos (login, PIN, pedidos) vivem nas ações.
-// Em memória, por processo: o deploy atual tem uma réplica só.
-const IP_RATE_LIMIT = 1500;
-const IP_RATE_WINDOW_MS = 5 * 60_000;
-const ipBuckets = new Map<string, { count: number; resetAt: number }>();
+// A5 — rate limiting global por IP (backstop contra floods), com
+// balde próprio e maior para as ações da partida ao vivo (v2.80).
+// Lógica e números em ./ipRateLimit.ts, cobertos por teste.
+const ipAllowed = createIpRateLimiter();
 
-function ipAllowed(ip: string): boolean {
-  const now = Date.now();
-  const bucket = ipBuckets.get(ip);
-  if (!bucket || bucket.resetAt <= now) {
-    ipBuckets.set(ip, { count: 1, resetAt: now + IP_RATE_WINDOW_MS });
-    return true;
-  }
-  bucket.count += 1;
-  if (bucket.count > IP_RATE_LIMIT) return false;
-  if (ipBuckets.size > 10_000) {
-    for (const [k, b] of ipBuckets) {
-      if (b.resetAt <= now) ipBuckets.delete(k);
-    }
-  }
-  return true;
-}
-
-async function handleActions(req: Request): Promise<Response> {
+async function handleActions(req: Request, ip: string): Promise<Response> {
   let body: unknown;
   try {
     body = await req.json();
@@ -387,6 +366,10 @@ async function handleActions(req: Request): Promise<Response> {
     body && typeof body === "object" && "args" in body
       ? (body as { args: unknown }).args
       : {};
+  // A5: limite por IP depois de saber a ação (balde ao vivo separado).
+  if (!ipAllowed(ip, actionName)) {
+    return json({ error: "Muitas requisições. Aguarde um pouco e tente de novo." }, 429);
+  }
   const def = (Actions as Record<string, unknown>)[actionName];
   if (!def || !isAction(def)) {
     return json({ error: `Ação desconhecida: ${actionName || "(vazia)"}` }, 404);
@@ -521,10 +504,7 @@ const server = Bun.serve({
         // A5: limite global por IP (x-forwarded-for do proxy do Render).
         const ip =
           req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-        if (!ipAllowed(ip)) {
-          return json({ error: "Muitas requisições. Aguarde um pouco e tente de novo." }, 429);
-        }
-        return await handleActions(req);
+        return await handleActions(req, ip);
       }
       if (pathname === "/healthz" && req.method === "GET") {
         return json({
