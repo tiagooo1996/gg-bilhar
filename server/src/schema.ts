@@ -60,3 +60,4 @@ export const adminAuditLog = active.adminAuditLog as typeof sqliteSchema.adminAu
 export const passClaims = active.passClaims as typeof sqliteSchema.passClaims;
 export const tournamentStageBonuses =
   active.tournamentStageBonuses as typeof sqliteSchema.tournamentStageBonuses;
+export const chestHistory = active.chestHistory as typeof sqliteSchema.chestHistory;

@@ -79,6 +79,14 @@ export const profiles = sqliteTable("profiles", {
   // Quando o cargo foi dado (epoch-ms; 0 = sem cargo) — o salário
   // mensal de admin só cai a partir do dia 1º do mês seguinte.
   roleGrantedAt: integer("role_granted_at").notNull().default(0),
+  // Loja Premium (v2.91, migração 0031/0018): VIP GG (epoch-ms do fim;
+  // 0 = sem VIP; renovar estende), dia da última coleta dos diamantes
+  // diários do VIP, Pacote Iniciante já comprado (1 = nunca mais) e
+  // baús GG guardados (comprados/ganhados, ainda não abertos).
+  vipUntil: integer("vip_until").notNull().default(0),
+  vipDailyDay: text("vip_daily_day").notNull().default(""),
+  starterPackClaimed: integer("starter_pack_claimed").notNull().default(0),
+  chestCount: integer("chest_count").notNull().default(0),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),
@@ -200,7 +208,7 @@ export const passProgress = sqliteTable("pass_progress", {
 export const purchaseOrders = sqliteTable("purchase_orders", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   profileId: integer("profile_id").notNull(),
-  kind: text("kind", { enum: ["gemas", "moedas", "passe-elite"] }).notNull(),
+  kind: text("kind", { enum: ["gemas", "moedas", "passe-elite", "vip", "pacote-iniciante"] }).notNull(),
   packId: text("pack_id").notNull().default(""),
   title: text("title").notNull(),
   amountCents: integer("amount_cents").notNull(),
@@ -619,3 +627,17 @@ export const tournamentStageBonuses = sqliteTable("tournament_stage_bonuses", {
 }, (t) => [
   uniqueIndex("tournament_stage_bonuses_uq").on(t.tournamentId, t.profileId, t.stage),
 ]);
+
+// Baú GG (v2.91, migração 0031/0018): histórico de aberturas — o
+// sorteio é do servidor e cada abertura fica registrada (prêmio,
+// item e se o duplicado virou moedas/diamantes).
+export const chestHistory = sqliteTable("chest_history", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  prizeKind: text("prize_kind").notNull(),
+  prizeLabel: text("prize_label").notNull().default(""),
+  amount: integer("amount").notNull().default(0),
+  itemId: text("item_id").notNull().default(""),
+  converted: integer("converted").notNull().default(0),
+  createdAt: integer("created_at").notNull().default(0),
+});

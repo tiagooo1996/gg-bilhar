@@ -1254,6 +1254,126 @@ function LeagueEditor({ toast, callerId }: { toast: (m: string) => void; callerI
   );
 }
 
+// ------------------------------------------------------ Loja Premium --
+// Versão 2.91: o dono edita VIP GG, Pacote Iniciante e Baú GG —
+// preços, benefícios, chances e conversões de duplicado. Vale na hora.
+type PremiumConfigData = ApiResponse<typeof api, "adminGetSettings">["premiumConfig"];
+
+function PremiumEditor({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const settingsQ = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }) });
+  const [draft, setDraft] = useState<PremiumConfigData | null>(null);
+  const [grantId, setGrantId] = useState("");
+  const [grantQty, setGrantQty] = useState("1");
+  const config = draft ?? settingsQ.data?.premiumConfig ?? null;
+
+  const save = useMutation({
+    mutationFn: async () => api.adminUpdatePremiumShop({ ...adminAuth(callerId), config: config! }),
+    onSuccess: () => {
+      toast("Loja Premium salva — preços, benefícios e chances já estão valendo.");
+      setDraft(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["premium-shop"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar a Loja Premium."),
+  });
+  const grant = useMutation({
+    mutationFn: async () => api.adminGrantChest({ ...adminAuth(callerId), profileId: intOf(grantId), quantity: Math.max(1, intOf(grantQty)) }),
+    onSuccess: (r) => toast(`Baús entregues — o jogador agora tem ${r.chestCount} guardado(s).`),
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao entregar baús."),
+  });
+
+  if (!config) {
+    return (
+      <div className="gg-panel p-4">
+        <p className="font-black">Loja Premium — VIP, Pacote Iniciante e Baú GG</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Carregando a configuração…</p>
+      </div>
+    );
+  }
+  const setVip = (patch: Partial<PremiumConfigData["vip"]>) => setDraft({ ...config, vip: { ...config.vip, ...patch } });
+  const setStarter = (patch: Partial<PremiumConfigData["starter"]>) => setDraft({ ...config, starter: { ...config.starter, ...patch } });
+  const setChest = (patch: Partial<PremiumConfigData["chest"]>) => setDraft({ ...config, chest: { ...config.chest, ...patch } });
+  const setPrize = (i: number, patch: Partial<PremiumConfigData["chest"]["prizes"][number]>) =>
+    setChest({ prizes: config.chest.prizes.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+  const totalChance = config.chest.prizes.reduce((s, p) => s + p.chance, 0);
+  const prizeLabel = (kind: string) =>
+    kind === "coins" ? "Moedas" : kind === "gems" ? "Diamantes" : kind === "item-raro" ? "Item raro" : kind === "item-epico" ? "Item épico" : "Item lendário";
+
+  return (
+    <div className="gg-panel p-4">
+      <p className="font-black">Loja Premium — VIP GG, Pacote Iniciante e Baú GG</p>
+      <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+        Preços em R$ são em centavos (1490 = R$ 14,90). O VIP é compra única do período, sem cobrança
+        automática. O Pacote Iniciante só aparece até a primeira compra da conta. As chances do baú são
+        mostradas ao jogador antes de abrir.
+      </p>
+
+      <p className="mt-4 font-black text-[var(--gold)]">VIP GG</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <NumField label="Preço R$ (centavos)" value={String(config.vip.priceCents)} onChange={(v) => setVip({ priceCents: Math.max(50, intOf(v)) })} min={50} />
+        <NumField label="Preço em diamantes" value={String(config.vip.gemsPrice)} onChange={(v) => setVip({ gemsPrice: Math.max(1, intOf(v)) })} min={1} />
+        <NumField label="Dias de VIP" value={String(config.vip.days)} onChange={(v) => setVip({ days: Math.max(1, intOf(v)) })} min={1} />
+        <NumField label="Diamantes por dia" value={String(config.vip.dailyGems)} onChange={(v) => setVip({ dailyGems: Math.max(0, intOf(v)) })} min={0} />
+        <NumField label="Bônus % moedas na vitória" value={String(config.vip.winBonusPct)} onChange={(v) => setVip({ winBonusPct: Math.max(0, intOf(v)) })} min={0} />
+        <NumField label="Rodadas extras da roleta/dia" value={String(config.vip.extraSpins)} onChange={(v) => setVip({ extraSpins: Math.max(0, intOf(v)) })} min={0} />
+      </div>
+      <label className="mt-2 block">
+        <span className={labelCls}>Link de pagamento manual do VIP (opcional)</span>
+        <input className={inputCls} value={config.vip.payLink} onChange={(e) => setVip({ payLink: e.target.value })} placeholder="https://…" />
+      </label>
+
+      <p className="mt-4 font-black text-cyan-200">Pacote Iniciante (oferta única)</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <NumField label="Preço R$ (centavos)" value={String(config.starter.priceCents)} onChange={(v) => setStarter({ priceCents: Math.max(50, intOf(v)) })} min={50} />
+        <NumField label="Valor riscado (centavos)" value={String(config.starter.compareCents)} onChange={(v) => setStarter({ compareCents: Math.max(0, intOf(v)) })} min={0} />
+        <NumField label="Moedas do pacote" value={String(config.starter.coins)} onChange={(v) => setStarter({ coins: Math.max(0, intOf(v)) })} min={0} />
+        <NumField label="Diamantes do pacote" value={String(config.starter.gems)} onChange={(v) => setStarter({ gems: Math.max(0, intOf(v)) })} min={0} />
+        <label className="block">
+          <span className={labelCls}>Item do pacote (id)</span>
+          <input className={inputCls} value={config.starter.itemId} onChange={(e) => setStarter({ itemId: e.target.value })} />
+        </label>
+      </div>
+      <label className="mt-2 block">
+        <span className={labelCls}>Link de pagamento manual do pacote (opcional)</span>
+        <input className={inputCls} value={config.starter.payLink} onChange={(e) => setStarter({ payLink: e.target.value })} placeholder="https://…" />
+      </label>
+
+      <p className="mt-4 font-black text-purple-300">Baú GG</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <NumField label="Preço em diamantes" value={String(config.chest.gemsPrice)} onChange={(v) => setChest({ gemsPrice: Math.max(1, intOf(v)) })} min={1} />
+        <NumField label="Duplicado raro vira (moedas)" value={String(config.chest.dupCoinsRaro)} onChange={(v) => setChest({ dupCoinsRaro: Math.max(0, intOf(v)) })} min={0} />
+        <NumField label="Duplicado épico vira (moedas)" value={String(config.chest.dupCoinsEpico)} onChange={(v) => setChest({ dupCoinsEpico: Math.max(0, intOf(v)) })} min={0} />
+        <NumField label="Duplicado lendário vira (diamantes)" value={String(config.chest.dupGemsLendario)} onChange={(v) => setChest({ dupGemsLendario: Math.max(0, intOf(v)) })} min={0} />
+      </div>
+      <div className="mt-2 space-y-2">
+        {config.chest.prizes.map((p, i) => (
+          <div key={i} className="grid grid-cols-3 items-end gap-2 rounded-xl border border-[var(--border)] bg-black/30 p-2.5">
+            <p className="pb-2 text-sm font-black">{prizeLabel(p.kind)}</p>
+            <NumField label="Quantidade" value={String(p.amount)} onChange={(v) => setPrize(i, { amount: Math.max(0, intOf(v)) })} min={0} />
+            <NumField label="Chance %" value={String(p.chance)} onChange={(v) => setPrize(i, { chance: Math.max(0, Math.min(100, Number(v) || 0)) })} min={0} max={100} />
+          </div>
+        ))}
+      </div>
+      <p className="mt-1 text-[11px] font-semibold text-[var(--dim)]">Soma das chances: {totalChance}% (o sorteio normaliza pela soma).</p>
+
+      <button type="button" className="gg-btn-primary mt-4 w-full py-3" disabled={save.isPending || !draft} onClick={() => save.mutate()}>
+        {save.isPending ? "Salvando…" : "Salvar Loja Premium"}
+      </button>
+
+      <p className="mt-5 font-black">Entregar baús a um jogador</p>
+      <p className="mt-1 text-xs font-semibold text-[var(--dim)]">Para evento, missão ou presente: o baú fica guardado na conta e o jogador abre quando quiser.</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <NumField label="Id do jogador" value={grantId} onChange={setGrantId} min={1} />
+        <NumField label="Quantidade de baús" value={grantQty} onChange={setGrantQty} min={1} />
+        <button type="button" className="gg-btn-gold self-end px-3 py-2 text-sm disabled:opacity-45" disabled={grant.isPending || intOf(grantId) <= 0} onClick={() => grant.mutate()}>
+          Entregar baús
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const CHRISTMAS_MISSION_LABELS_ADMIN = [
   "Missão 1 — Jogar partidas",
   "Missão 2 — Encaçapar bolas",
@@ -3807,7 +3927,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "cargos" | "itens" | "recarga" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -3890,6 +4010,7 @@ export function AdminScreen({
     cargos: { title: "Cargos / Equipe", desc: "Dar e tirar o cargo de admin (painel limitado de moderação) e o salário mensal em diamantes da equipe." },
     itens: { title: "Loja e Itens", desc: "Crie, edite e remova itens do catálogo da loja — valem na hora no jogo." },
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
+    premium: { title: "Loja Premium", desc: "VIP GG, Pacote Iniciante e Baú GG — preços, benefícios, chances do baú e entrega de baús." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
     evento: { title: "Central de Eventos", desc: "Trocar o evento ativo, criar eventos novos (Ano Novo, Carnaval, Páscoa) e editar nome, datas, presente diário e missões." },
@@ -4087,6 +4208,7 @@ export function AdminScreen({
         {isOwner && tabBtn("cargos", "Cargos / Equipe", <Shield size={16} aria-hidden />)}
         {isOwner && tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
         {isOwner && tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
+        {isOwner && tabBtn("premium", "Premium", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
         {isOwner && tabBtn("evento", "Evento", <Gift size={16} aria-hidden />)}
@@ -4195,6 +4317,7 @@ export function AdminScreen({
       {isOwner && tab === "cargos" && <CargosTab toast={toast} callerId={currentProfileId} profiles={cargosProfilesQ.data?.profiles ?? profiles} />}
       {isOwner && tab === "itens" && <ItemsTab toast={toast} catalog={catalogQ.data} callerId={currentProfileId} />}
       {isOwner && tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "premium" && <PremiumEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "evento" && <EventCenterEditor toast={toast} callerId={currentProfileId} />}

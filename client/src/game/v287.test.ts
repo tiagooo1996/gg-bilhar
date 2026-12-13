@@ -23,7 +23,7 @@ describe("v2.87 medalhas Ouro/Prata/Bronze com arte própria", () => {
   test("cabeçalho do taco equipado sem sobreposição", () => {
     expect(app).toContain("flex flex-wrap items-center justify-between");
   });
-  test("rodapé v2.89", () => {
-    expect(app).toContain("GG Bilhar v2.89</p>");
+  test("rodapé v2.91", () => {
+    expect(app).toContain("GG Bilhar v2.91</p>");
   });
 });

@@ -4,7 +4,7 @@
 // únicos do banco local — só muda o dialeto, para o servidor standalone
 // usar o Postgres do Supabase quando DATABASE_URL estiver configurada.
 // O DDL real (criação das tabelas) NÃO está aqui: ele vive em
-// supabase/migrations/0001–0017.sql, que o servidor aplica na subida
+// supabase/migrations/0001–0018.sql, que o servidor aplica na subida
 // (ou o dono roda no SQL Editor do Supabase). Este arquivo só diz ao
 // drizzle como montar as consultas.
 //
@@ -112,6 +112,11 @@ export const profiles = pgTable("profiles", {
   // Quando o cargo foi dado (epoch-ms; 0 = sem cargo) — o salário
   // mensal de admin só cai a partir do dia 1º do mês seguinte.
   roleGrantedAt: bigint("role_granted_at", { mode: "number" }).notNull().default(0),
+  // Loja Premium (v2.91, migração 0018) — ver o comentário no schema SQLite.
+  vipUntil: bigint("vip_until", { mode: "number" }).notNull().default(0),
+  vipDailyDay: text("vip_daily_day").notNull().default(""),
+  starterPackClaimed: integer("starter_pack_claimed").notNull().default(0),
+  chestCount: integer("chest_count").notNull().default(0),
   equippedCue: text("equipped_cue").notNull().default("cue-classic"),
   equippedTable: text("equipped_table").notNull().default("table-blue"),
   equippedEffect: text("equipped_effect").notNull().default("fx-none"),
@@ -224,7 +229,7 @@ export const passProgress = pgTable("pass_progress", {
 export const purchaseOrders = pgTable("purchase_orders", {
   id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
   profileId: integer("profile_id").notNull(),
-  kind: text("kind", { enum: ["gemas", "moedas", "passe-elite"] }).notNull(),
+  kind: text("kind", { enum: ["gemas", "moedas", "passe-elite", "vip", "pacote-iniciante"] }).notNull(),
   packId: text("pack_id").notNull().default(""),
   title: text("title").notNull(),
   amountCents: integer("amount_cents").notNull(),
@@ -558,3 +563,15 @@ export const tournamentStageBonuses = pgTable("tournament_stage_bonuses", {
 }, (t) => [
   uniqueIndex("tournament_stage_bonuses_uq").on(t.tournamentId, t.profileId, t.stage),
 ]);
+
+// Baú GG (v2.91, migração 0018): espelho Postgres de chest_history.
+export const chestHistory = pgTable("chest_history", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  prizeKind: text("prize_kind").notNull(),
+  prizeLabel: text("prize_label").notNull().default(""),
+  amount: integer("amount").notNull().default(0),
+  itemId: text("item_id").notNull().default(""),
+  converted: integer("converted").notNull().default(0),
+  createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
+});

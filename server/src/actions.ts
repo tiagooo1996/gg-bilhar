@@ -189,6 +189,8 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "cue-foguete-espacial": { price: 1500, slot: "cue", currency: "gems" },
   "cue-katana": { price: 1800, slot: "cue", currency: "gems" },
   "cue-black-anime": { price: 2100, slot: "cue", currency: "gems" },
+  // VIP GG (v2.91): moldura exclusiva entregue na compra do VIP.
+  "frame-vip": { price: 0, slot: "frame", rewardOnly: true },
 };
 
 /** Itens compráveis do Evento de Natal: fora da janela do evento a
@@ -796,6 +798,8 @@ async function getLinkSetting(ctx: Ctx, key: string): Promise<string> {
  * the pass, otherwise the link set on that pack ("" when none). */
 async function payLinkForPackId(ctx: Ctx, packId: string): Promise<string> {
   if (packId === "passe-elite") return getLinkSetting(ctx, "elitePassPayLink");
+  if (packId === "vip-gg") return (await getPremiumConfig(ctx)).vip.payLink;
+  if (packId === "pacote-iniciante") return (await getPremiumConfig(ctx)).starter.payLink;
   const packs = await getRechargePacks(ctx);
   return packs.find((p) => p.id === packId)?.payLink ?? "";
 }
@@ -832,6 +836,198 @@ async function getInfinitePayConfig(ctx: Ctx): Promise<InfinitePayConfig> {
 
 type PurchaseOrderRow = typeof schema.purchaseOrders.$inferSelect;
 
+
+// ------------------------------------------------------ Loja Premium --
+// Versão 2.91: VIP GG (30 dias, renovável manualmente — SEM cobrança
+// automática recorrente), Pacote Iniciante (oferta única até a
+// primeira compra) e Baú GG (sorteio no servidor com chances
+// mostradas ao jogador). Preços, benefícios e chances são dados
+// editáveis pelo dono no Painel Admin (game_settings
+// "premiumShopConfig"); os padrões abaixo valem até ele salvar.
+// Moedas/diamantes continuam virtuais: sem saque nem conversão.
+
+const premiumPrizeSchema = z.object({
+  kind: z.enum(["coins", "gems", "item-raro", "item-epico", "item-lendario"]),
+  amount: z.number().int().min(0).max(10000000),
+  chance: z.number().min(0).max(100),
+});
+const premiumConfigSchema = z.object({
+  vip: z.object({
+    priceCents: z.number().int().min(50).max(1000000),
+    gemsPrice: z.number().int().min(1).max(100000),
+    days: z.number().int().min(1).max(365),
+    dailyGems: z.number().int().min(0).max(10000),
+    winBonusPct: z.number().int().min(0).max(500),
+    extraSpins: z.number().int().min(0).max(20),
+    payLink: z.string().max(500),
+  }),
+  starter: z.object({
+    priceCents: z.number().int().min(50).max(1000000),
+    compareCents: z.number().int().min(0).max(1000000),
+    coins: z.number().int().min(0).max(10000000),
+    gems: z.number().int().min(0).max(100000),
+    itemId: z.string().min(1).max(60),
+    payLink: z.string().max(500),
+  }),
+  chest: z.object({
+    gemsPrice: z.number().int().min(1).max(100000),
+    prizes: z.array(premiumPrizeSchema).min(1).max(12),
+    dupCoinsRaro: z.number().int().min(0).max(1000000),
+    dupCoinsEpico: z.number().int().min(0).max(1000000),
+    dupGemsLendario: z.number().int().min(0).max(100000),
+  }),
+});
+type PremiumConfig = z.infer<typeof premiumConfigSchema>;
+
+const DEFAULT_PREMIUM_CONFIG: PremiumConfig = {
+  vip: { priceCents: 1490, gemsPrice: 900, days: 30, dailyGems: 15, winBonusPct: 20, extraSpins: 1, payLink: "" },
+  starter: { priceCents: 499, compareCents: 1990, coins: 20000, gems: 120, itemId: "cue-neon", payLink: "" },
+  chest: {
+    gemsPrice: 150,
+    prizes: [
+      { kind: "coins", amount: 5000, chance: 35 },
+      { kind: "coins", amount: 15000, chance: 20 },
+      { kind: "gems", amount: 30, chance: 18 },
+      { kind: "gems", amount: 80, chance: 10 },
+      { kind: "item-raro", amount: 0, chance: 9 },
+      { kind: "item-epico", amount: 0, chance: 6 },
+      { kind: "item-lendario", amount: 0, chance: 2 },
+    ],
+    dupCoinsRaro: 1500,
+    dupCoinsEpico: 4000,
+    dupGemsLendario: 120,
+  },
+};
+
+// Pools de itens do Baú GG por raridade — só itens reais do catálogo
+// (nada de foto travada, item de passe ou de evento).
+const CHEST_ITEM_POOLS: Record<string, string[]> = {
+  "item-raro": ["cue-pro-black", "cue-silver", "table-green", "table-madeira-clara", "avatar-fox", "avatar-shark", "fx-fire", "fx-ice", "skin-foguete"],
+  "item-epico": ["cue-neon", "cue-gold", "cue-red", "cue-aurora", "table-black", "balls-neon", "avatar-robot", "fx-bolt", "frame-gold", "skin-tridente", "skin-venom", "cue-vassoura"],
+  "item-lendario": ["cue-crystal", "cue-legend", "cue-eclipse", "balls-douradas", "avatar-skull", "fx-star", "frame-diamond", "skin-inferno", "skin-dragon-king", "cue-katana"],
+};
+const PREMIUM_ITEM_NAMES: Record<string, string> = {
+  "cue-pro-black": "Taco Profissional Preto", "cue-silver": "Taco Prata",
+  "table-green": "Mesa Verde Clássica", "table-madeira-clara": "Mesa Madeira Clara",
+  "avatar-fox": "Avatar Raposa", "avatar-shark": "Avatar Tubarão",
+  "fx-fire": "Rastro de Fogo", "fx-ice": "Rastro de Gelo", "skin-foguete": "Foguete",
+  "cue-neon": "Taco Roxo Neon", "cue-gold": "Taco Dourado da Coroa",
+  "cue-red": "Taco Vermelho Chamas", "cue-aurora": "Taco Aurora Boreal",
+  "table-black": "Mesa Preta Premium", "balls-neon": "Bolas Neon",
+  "avatar-robot": "Avatar Robô", "fx-bolt": "Rastro de Raio",
+  "frame-gold": "Moldura Dourada", "skin-tridente": "Tridente Flamejante",
+  "skin-venom": "Venom", "cue-vassoura": "Taco Vassoura",
+  "cue-crystal": "Taco de Cristal", "cue-legend": "Taco Lendário GG",
+  "cue-eclipse": "Taco Eclipse Dourado", "balls-douradas": "Bolas Douradas",
+  "avatar-skull": "Avatar Caveira", "fx-star": "Rastro de Estrelas",
+  "frame-diamond": "Moldura Diamante", "skin-inferno": "Inferno",
+  "skin-dragon-king": "Dragon King", "cue-katana": "Taco Katana",
+  "frame-vip": "Moldura VIP GG",
+};
+
+async function getPremiumConfig(ctx: Ctx): Promise<PremiumConfig> {
+  const raw = await getTextSetting(ctx, "premiumShopConfig");
+  if (!raw) return DEFAULT_PREMIUM_CONFIG;
+  try {
+    const parsed = premiumConfigSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) return parsed.data;
+  } catch { /* JSON corrompido cai no padrão */ }
+  return DEFAULT_PREMIUM_CONFIG;
+}
+
+function vipActiveAt(profile: { vipUntil?: number | null }, nowMs: number = Date.now()): boolean {
+  return (profile.vipUntil ?? 0) > nowMs;
+}
+
+/** Entrega o VIP: estende a partir do fim atual (renovação não perde
+ * dias) ou de agora, e libera a Moldura VIP GG no inventário. */
+async function grantVip(ctx: Ctx, profileId: number, config: PremiumConfig): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const profile = await loadProfile(ctx, profileId);
+  const base = Math.max(Date.now(), profile.vipUntil ?? 0);
+  const vipUntil = base + config.vip.days * 24 * 60 * 60 * 1000;
+  await db.update(schema.profiles).set({ vipUntil }).where(eq(schema.profiles.id, profileId));
+  if (!(await ownsItem(ctx, profileId, "frame-vip"))) {
+    await db.insert(schema.inventory).values({ profileId, itemId: "frame-vip" }).catch(() => {});
+  }
+  return vipUntil;
+}
+
+/** Pacote Iniciante disponível: nunca comprado E nenhuma compra com
+ * dinheiro real paga ainda (a oferta some depois da primeira compra). */
+async function starterAvailable(ctx: Ctx, profile: ProfileRow): Promise<boolean> {
+  if ((profile.starterPackClaimed ?? 0) === 1) return false;
+  const db = ctx.db<typeof schema>();
+  const paid = await db
+    .select({ id: schema.purchaseOrders.id })
+    .from(schema.purchaseOrders)
+    .where(and(eq(schema.purchaseOrders.profileId, profile.id), eq(schema.purchaseOrders.status, "pago")))
+    .limit(1);
+  return !paid[0];
+}
+
+/** Entrega o Pacote Iniciante uma única vez (trava atômica no
+ * starter_pack_claimed): moedas + diamantes + item do pacote. */
+async function grantStarterPack(ctx: Ctx, profileId: number, config: PremiumConfig): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const flipped = await db
+    .update(schema.profiles)
+    .set({ starterPackClaimed: 1 })
+    .where(and(eq(schema.profiles.id, profileId), eq(schema.profiles.starterPackClaimed, 0)))
+    .returning({ id: schema.profiles.id });
+  if (!flipped[0]) throw new Error("O Pacote Iniciante já foi comprado nesta conta.");
+  if (config.starter.coins > 0) {
+    const after = await creditCoins(ctx, profileId, config.starter.coins);
+    await addLedger(ctx, profileId, config.starter.coins, "Pacote Iniciante", after ?? config.starter.coins, { currency: "coins", idempotencyKey: `starter:${profileId}:coins` });
+  }
+  if (config.starter.gems > 0) {
+    const after = await creditGems(ctx, profileId, config.starter.gems);
+    await addLedger(ctx, profileId, config.starter.gems, "Pacote Iniciante", after ?? config.starter.gems, { currency: "gems", idempotencyKey: `starter:${profileId}:gems` });
+  }
+  if (ITEM_PRICES[config.starter.itemId] && !(await ownsItem(ctx, profileId, config.starter.itemId))) {
+    await db.insert(schema.inventory).values({ profileId, itemId: config.starter.itemId }).catch(() => {});
+  }
+}
+
+const premiumPublicConfigSchema = premiumConfigSchema;
+const premiumStateSchema = z.object({
+  config: premiumPublicConfigSchema,
+  vipActive: z.boolean(),
+  vipUntil: z.number(),
+  vipDailyAvailable: z.boolean(),
+  starterAvailable: z.boolean(),
+  chestCount: z.number(),
+  history: z.array(z.object({
+    id: z.number(), prizeKind: z.string(), prizeLabel: z.string(),
+    amount: z.number(), itemId: z.string(), converted: z.boolean(), createdAt: z.number(),
+  })),
+});
+
+async function premiumState(ctx: Ctx, profile: ProfileRow) {
+  const db = ctx.db<typeof schema>();
+  const config = await getPremiumConfig(ctx);
+  const hist = await db
+    .select()
+    .from(schema.chestHistory)
+    .where(eq(schema.chestHistory.profileId, profile.id))
+    .orderBy(desc(schema.chestHistory.id))
+    .limit(10);
+  const active = vipActiveAt(profile);
+  return {
+    config,
+    vipActive: active,
+    vipUntil: profile.vipUntil ?? 0,
+    vipDailyAvailable: active && profile.vipDailyDay !== todayKey(),
+    starterAvailable: await starterAvailable(ctx, profile),
+    chestCount: profile.chestCount ?? 0,
+    history: hist.map((h) => ({
+      id: h.id, prizeKind: h.prizeKind, prizeLabel: h.prizeLabel,
+      amount: h.amount, itemId: h.itemId, converted: h.converted === 1,
+      createdAt: h.createdAt,
+    })),
+  };
+}
+
 /** Credits a paid order exactly once: the atomic claim flips
  * aguardando_pagamento → pago and only the winning call credits
  * (diamantes/moedas on the profile + ledger line, or the Elite Pass).
@@ -852,7 +1048,11 @@ async function creditPaidOrder(ctx: Ctx, order: PurchaseOrderRow): Promise<void>
   if (won.length === 0) throw new Error("Este pedido já foi confirmado ou cancelado.");
   try {
     const profile = await loadProfile(ctx, order.profileId);
-    if (order.kind === "passe-elite") {
+    if (order.kind === "vip") {
+      await grantVip(ctx, profile.id, await getPremiumConfig(ctx));
+    } else if (order.kind === "pacote-iniciante") {
+      await grantStarterPack(ctx, profile.id, await getPremiumConfig(ctx));
+    } else if (order.kind === "passe-elite") {
       const pass = await loadPass(ctx, profile.id);
       await db
         .update(schema.passProgress)
@@ -2140,6 +2340,9 @@ const profileShape = z.object({
   // acima do cargo e nunca vem da coluna role.
   role: z.enum(["player", "admin"]),
   isOwner: z.boolean(),
+  // VIP GG (v2.91): selo no nome/perfil e fim do período.
+  vipActive: z.boolean(),
+  vipUntil: z.number(),
 });
 
 type ProfileRow = typeof schema.profiles.$inferSelect;
@@ -2188,6 +2391,8 @@ async function toProfile(ctx: Ctx, row: ProfileRow) {
     deleted: (row.deleted ?? 0) === 1,
     role: row.role === "admin" ? ("admin" as const) : ("player" as const),
     isOwner: await isOwnerProfile(ctx, row.id),
+    vipActive: vipActiveAt(row),
+    vipUntil: row.vipUntil ?? 0,
   };
 }
 
@@ -4286,6 +4491,13 @@ async function applyMatchResult(
     const league = await applyLeagueMatch(ctx, profile, input.won);
     if (input.won && league.bonusPct > 0) {
       coinsEarned += Math.round(((winBase + diffBonus) * league.bonusPct) / 100);
+    }
+  }
+  // VIP GG (v2.91): bônus de moedas nas vitórias enquanto o VIP vale.
+  if (input.won && vipActiveAt(profile)) {
+    const cfg = await getPremiumConfig(ctx);
+    if (cfg.vip.winBonusPct > 0) {
+      coinsEarned += Math.round(((winBase + diffBonus) * cfg.vip.winBonusPct) / 100);
     }
   }
   let level = profile.level;
@@ -6888,6 +7100,7 @@ export const Actions = {
       likeCount: z.number(),
       likedByMe: z.boolean(),
       badgeRole: badgeRoleSchema,
+      vipActive: z.boolean(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -6955,6 +7168,7 @@ export const Actions = {
         likeCount: Number(likeRows[0]?.n ?? 0),
         likedByMe: likedRows.length > 0,
         badgeRole: await badgeRoleOf(ctx, target),
+        vipActive: vipActiveAt(target),
       };
     },
   }),
@@ -8629,10 +8843,12 @@ export const Actions = {
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       await loadRouletteState(ctx, profile.id);
+      // VIP GG (v2.91): giro(s) extra(s) junto da rodada grátis do dia.
+      const vipExtra = vipActiveAt(profile) ? (await getPremiumConfig(ctx)).vip.extraSpins : 0;
       const flipped = await db
         .update(schema.rouletteState)
         .set({
-          spins: sql`${schema.rouletteState.spins} + 1`,
+          spins: sql`${schema.rouletteState.spins} + ${1 + vipExtra}`,
           dailyDay: todayKey(),
         })
         .where(
@@ -9177,6 +9393,226 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------------- Loja Premium --
+  // Versão 2.91: VIP GG, Pacote Iniciante e Baú GG. Dinheiro real
+  // entra pelo createPurchaseOrder (packId vip-gg / pacote-iniciante)
+  // com o mesmo fluxo InfinitePay/manual; diamantes compram VIP e
+  // baú direto aqui. Tudo server-authoritative.
+
+  getPremiumShop: defineAction({
+    description:
+      "Loja Premium (v2.91): VIP GG, Pacote Iniciante e Baú GG — config editável no Admin (preços, benefícios e chances do baú mostradas ao jogador) e o estado do perfil (VIP ativo/até quando, diário disponível, pacote disponível, baús guardados e histórico de aberturas).",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: premiumStateSchema,
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      return premiumState(ctx, profile);
+    },
+  }),
+
+  buyVipWithGems: defineAction({
+    description:
+      "VIP GG (v2.91): buys/renews the VIP period with virtual diamonds. Renewing extends from the current end (no days lost); grants the exclusive Moldura VIP GG. No automatic recurring charge exists.",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: z.object({ gems: z.number(), vipUntil: z.number() }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getPremiumConfig(ctx);
+      const gems = await debitGems(ctx, profile.id, config.vip.gemsPrice);
+      if (gems === null) throw new Error("Diamantes insuficientes para o VIP GG.");
+      const vipUntil = await grantVip(ctx, profile.id, config);
+      await addLedger(ctx, profile.id, -config.vip.gemsPrice, "VIP GG", gems, { currency: "gems" });
+      ctx.invalidateQueries();
+      return { gems, vipUntil };
+    },
+  }),
+
+  claimVipDaily: defineAction({
+    description:
+      "VIP GG (v2.91): claims today's VIP daily diamonds (Brasília day, atomic flip — once per day while VIP is active).",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: z.object({ gems: z.number(), amount: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      if (!vipActiveAt(profile)) throw new Error("Seu VIP GG não está ativo.");
+      const config = await getPremiumConfig(ctx);
+      const flipped = await db
+        .update(schema.profiles)
+        .set({ vipDailyDay: todayKey() })
+        .where(and(eq(schema.profiles.id, profile.id), ne(schema.profiles.vipDailyDay, todayKey())))
+        .returning({ id: schema.profiles.id });
+      if (!flipped[0]) throw new Error("Os diamantes VIP de hoje já foram coletados. Volte amanhã!");
+      const after = await creditGems(ctx, profile.id, config.vip.dailyGems);
+      const gems = after ?? profile.gems + config.vip.dailyGems;
+      await addLedger(ctx, profile.id, config.vip.dailyGems, "VIP GG — diamantes do dia", gems, {
+        currency: "gems",
+        idempotencyKey: `vip-daily:${profile.id}:${todayKey()}`,
+      });
+      ctx.invalidateQueries();
+      return { gems, amount: config.vip.dailyGems };
+    },
+  }),
+
+  buyChest: defineAction({
+    description:
+      "Baú GG (v2.91): buys one chest with virtual diamonds into the profile's stored chests (open later with openChest).",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: z.object({ gems: z.number(), chestCount: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getPremiumConfig(ctx);
+      const gems = await debitGems(ctx, profile.id, config.chest.gemsPrice);
+      if (gems === null) throw new Error("Diamantes insuficientes para o Baú GG.");
+      const rows = await db
+        .update(schema.profiles)
+        .set({ chestCount: sql`${schema.profiles.chestCount} + 1` })
+        .where(eq(schema.profiles.id, profile.id))
+        .returning({ chestCount: schema.profiles.chestCount });
+      await addLedger(ctx, profile.id, -config.chest.gemsPrice, "Baú GG", gems, { currency: "gems" });
+      ctx.invalidateQueries();
+      return { gems, chestCount: rows[0]?.chestCount ?? (profile.chestCount ?? 0) + 1 };
+    },
+  }),
+
+  openChest: defineAction({
+    description:
+      "Baú GG (v2.91): opens one stored chest — the draw happens ON THE SERVER with the admin-configured chances (shown to the player before opening). Duplicate items convert to coins/diamonds; every opening is recorded in chest_history.",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: z.object({
+      prizeKind: z.string(), prizeLabel: z.string(), amount: z.number(),
+      itemId: z.string(), converted: z.boolean(),
+      coins: z.number(), gems: z.number(), chestCount: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      const config = await getPremiumConfig(ctx);
+      // gasto atômico do baú guardado
+      const spent = await db
+        .update(schema.profiles)
+        .set({ chestCount: sql`${schema.profiles.chestCount} - 1` })
+        .where(and(eq(schema.profiles.id, profile.id), sql`${schema.profiles.chestCount} > 0`))
+        .returning({ chestCount: schema.profiles.chestCount });
+      if (!spent[0]) throw new Error("Você não tem Baú GG guardado. Compre um com diamantes.");
+      // sorteio ponderado pelas chances do Admin (normalizado)
+      const prizes = config.chest.prizes.filter((p) => p.chance > 0);
+      const total = prizes.reduce((s, p) => s + p.chance, 0);
+      const buf = new Uint32Array(2);
+      crypto.getRandomValues(buf);
+      let r = ((buf[0] ?? 0) / 4294967296) * total;
+      let prize = prizes[prizes.length - 1]!;
+      for (const p of prizes) {
+        r -= p.chance;
+        if (r < 0) { prize = p; break; }
+      }
+      let prizeLabel = "";
+      let amount = prize.amount;
+      let itemId = "";
+      let converted = false;
+      let coins = profile.coins;
+      let gems = profile.gems;
+      if (prize.kind === "coins") {
+        prizeLabel = `${prize.amount.toLocaleString("pt-BR")} moedas`;
+        const after = await creditCoins(ctx, profile.id, prize.amount);
+        coins = after ?? profile.coins + prize.amount;
+        await addLedger(ctx, profile.id, prize.amount, "Baú GG", coins, { currency: "coins" });
+      } else if (prize.kind === "gems") {
+        prizeLabel = `${prize.amount.toLocaleString("pt-BR")} diamantes`;
+        const after = await creditGems(ctx, profile.id, prize.amount);
+        gems = after ?? profile.gems + prize.amount;
+        await addLedger(ctx, profile.id, prize.amount, "Baú GG", gems, { currency: "gems" });
+      } else {
+        const pool = CHEST_ITEM_POOLS[prize.kind] ?? [];
+        itemId = pool[Math.floor(((buf[1] ?? 0) / 4294967296) * pool.length)] ?? pool[0] ?? "";
+        prizeLabel = PREMIUM_ITEM_NAMES[itemId] ?? itemId;
+        if (itemId && (await ownsItem(ctx, profile.id, itemId))) {
+          // duplicado vira moeda — nunca item repetido inútil
+          converted = true;
+          if (prize.kind === "item-lendario") {
+            amount = config.chest.dupGemsLendario;
+            const after = await creditGems(ctx, profile.id, amount);
+            gems = after ?? profile.gems + amount;
+            await addLedger(ctx, profile.id, amount, `Baú GG — duplicado (${prizeLabel})`, gems, { currency: "gems" });
+          } else {
+            amount = prize.kind === "item-epico" ? config.chest.dupCoinsEpico : config.chest.dupCoinsRaro;
+            const after = await creditCoins(ctx, profile.id, amount);
+            coins = after ?? profile.coins + amount;
+            await addLedger(ctx, profile.id, amount, `Baú GG — duplicado (${prizeLabel})`, coins, { currency: "coins" });
+          }
+        } else if (itemId) {
+          await db.insert(schema.inventory).values({ profileId: profile.id, itemId }).catch(() => {});
+          amount = 0;
+        }
+      }
+      await db.insert(schema.chestHistory).values({
+        profileId: profile.id, prizeKind: prize.kind, prizeLabel,
+        amount, itemId, converted: converted ? 1 : 0, createdAt: Date.now(),
+      });
+      ctx.invalidateQueries();
+      return {
+        prizeKind: prize.kind, prizeLabel, amount, itemId, converted,
+        coins, gems, chestCount: spent[0].chestCount,
+      };
+    },
+  }),
+
+  adminUpdatePremiumShop: defineAction({
+    description:
+      "Admin (dono): salva a config da Loja Premium — preços/benefícios do VIP, Pacote Iniciante e preço/chances/conversões do Baú GG. Vale na hora.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      config: premiumConfigSchema,
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      assertHttpLink(args.config.vip.payLink, "link de pagamento do VIP");
+      assertHttpLink(args.config.starter.payLink, "link de pagamento do Pacote Iniciante");
+      if (!ITEM_PRICES[args.config.starter.itemId]) {
+        throw new Error("Item do Pacote Iniciante desconhecido no catálogo.");
+      }
+      const totalChance = args.config.chest.prizes.reduce((s, p) => s + p.chance, 0);
+      if (totalChance <= 0) throw new Error("O Baú GG precisa de pelo menos um prêmio com chance maior que zero.");
+      await setTextSetting(ctx, "premiumShopConfig", JSON.stringify(args.config));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminGrantChest: defineAction({
+    description:
+      "Admin (dono): entrega baús GG guardados a um jogador (evento, missão ou presente do dono).",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      profileId: z.number().int().positive(),
+      quantity: z.number().int().min(1).max(100),
+    }),
+    response: z.object({ chestCount: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await loadProfile(ctx, args.profileId);
+      const rows = await db
+        .update(schema.profiles)
+        .set({ chestCount: sql`${schema.profiles.chestCount} + ${args.quantity}` })
+        .where(eq(schema.profiles.id, args.profileId))
+        .returning({ chestCount: schema.profiles.chestCount });
+      ctx.invalidateQueries();
+      return { chestCount: rows[0]?.chestCount ?? args.quantity };
+    },
+  }),
+
   checkAdminAccess: defineAction({
     description:
       "Returns whether the calling profile is the game owner (allowed to open the Painel Admin). Used by the lobby to show the Admin button and by the Admin screen to refuse non-owners before loading any admin data.",
@@ -9416,12 +9852,25 @@ export const Actions = {
       checkRateLimit(`order:${args.profileId}`, RATE_LIMITS.purchaseOrderPerProfile.limit, RATE_LIMITS.purchaseOrderPerProfile.windowMs);
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
-      let kind: "gemas" | "moedas" | "passe-elite";
+      let kind: "gemas" | "moedas" | "passe-elite" | "vip" | "pacote-iniciante";
       let title: string;
       let amountCents: number;
       let gems = 0;
       let coins = 0;
-      if (args.packId === "passe-elite") {
+      if (args.packId === "vip-gg") {
+        const cfg = await getPremiumConfig(ctx);
+        kind = "vip";
+        title = `VIP GG — ${cfg.vip.days} dias`;
+        amountCents = cfg.vip.priceCents;
+      } else if (args.packId === "pacote-iniciante") {
+        if (!(await starterAvailable(ctx, profile))) {
+          throw new Error("O Pacote Iniciante é uma oferta única e já não está disponível nesta conta.");
+        }
+        const cfg = await getPremiumConfig(ctx);
+        kind = "pacote-iniciante";
+        title = "Pacote Iniciante GG";
+        amountCents = cfg.starter.priceCents;
+      } else if (args.packId === "passe-elite") {
         const pass = await loadPass(ctx, profile.id);
         if (pass.eliteOwned === 1) {
           throw new Error("Você já tem o Passe de Elite desta temporada.");
@@ -9533,7 +9982,7 @@ export const Actions = {
       const packs = await getRechargePacks(ctx);
       const eliteLink = await getLinkSetting(ctx, "elitePassPayLink");
       return {
-        orders: rows.map((o) => ({
+        orders: await Promise.all(rows.map(async (o) => ({
           id: o.id,
           title: o.title,
           amountCents: o.amountCents,
@@ -9543,9 +9992,11 @@ export const Actions = {
             o.checkoutUrl ||
             (o.packId === "passe-elite"
               ? eliteLink
-              : (packs.find((p) => p.id === o.packId)?.payLink ?? "")),
+              : o.packId === "vip-gg" || o.packId === "pacote-iniciante"
+                ? await payLinkForPackId(ctx, o.packId)
+                : (packs.find((p) => p.id === o.packId)?.payLink ?? "")),
           autoCheckout: o.orderNsu.length > 0,
-        })),
+        }))),
       };
     },
   }),
@@ -11300,6 +11751,8 @@ export const Actions = {
       // Liga GG (Versão 2.66): as 8 divisões com pontos, bônus % e
       // prêmio de fim de temporada — o dono edita tudo no Admin.
       leagueConfig: leagueConfigSchema,
+      // Loja Premium (Versão 2.91): VIP, Pacote Iniciante e Baú GG.
+      premiumConfig: premiumConfigSchema,
       // Evento de Natal GG (Versão 2.72): janela, presente e missões.
       christmasConfig: christmasConfigSchema,
       // A4: avisa no Admin quando o ADMIN_EMAIL não está configurado
@@ -11321,6 +11774,7 @@ export const Actions = {
         infinitePayRedirectUrl: ip.redirectUrl,
         passConfig: await getPassConfig(ctx),
         leagueConfig: await getLeagueConfig(ctx),
+        premiumConfig: await getPremiumConfig(ctx),
         christmasConfig: await getChristmasConfig(ctx),
         ownerEmailConfigured: ADMIN_EMAIL.length > 0,
       };

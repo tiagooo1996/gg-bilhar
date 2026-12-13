@@ -56,11 +56,13 @@ export function PlayerName({
   badgeRole = "player",
   className = "",
   badgeSize = 14,
+  vip = false,
 }: {
   name: string;
   badgeRole?: BadgeRole;
   className?: string;
   badgeSize?: number;
+  vip?: boolean;
 }) {
   const color =
     badgeRole === "owner" ? "#ff4d4d" : badgeRole === "admin" ? "#ffd21f" : undefined;
@@ -71,6 +73,18 @@ export function PlayerName({
         <>
           {" "}
           <VerifiedBadge role={badgeRole} size={badgeSize} />
+        </>
+      )}
+      {vip && (
+        <>
+          {" "}
+          <span
+            className="inline-block shrink-0 rounded px-1 align-[1px] text-[9px] font-black tracking-wide"
+            style={{ background: "linear-gradient(135deg,#f5c542,#b45309)", color: "#1a1000" }}
+            aria-label={tr("Jogador VIP GG")}
+          >
+            VIP
+          </span>
         </>
       )}
     </span>

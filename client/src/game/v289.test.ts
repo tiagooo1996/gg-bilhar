@@ -47,7 +47,7 @@ describe("v2.89 home limpa com fonte maior do Android", () => {
     expect(app).toContain('data.name.length > 12 ? "text-[15px]"');
   });
 
-  test("rodapé v2.89", () => {
-    expect(app).toContain("GG Bilhar v2.89</p>");
+  test("rodapé v2.91", () => {
+    expect(app).toContain("GG Bilhar v2.91</p>");
   });
 });

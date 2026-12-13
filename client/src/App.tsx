@@ -462,9 +462,9 @@ function Modal({
           começa com roxo a 28% de opacidade e a tela de trás aparecia
           por trás do modal no print do dono. */}
       <div className="gg-panel-solid gg-pop max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-b-none p-5 sm:rounded-b-[14px]">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-lg font-black">{title}</h2>
-          <button type="button" onClick={onClose} aria-label={tr("Fechar")} className="gg-btn-ghost flex h-9 w-9 items-center justify-center">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="min-w-0 flex-1 text-lg font-black">{title}</h2>
+          <button type="button" onClick={onClose} aria-label={tr("Fechar")} className="gg-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center">
             <X size={18} />
           </button>
         </div>
@@ -2486,7 +2486,7 @@ function GameScreen({
             }}
             title={name}
           >
-            <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.max(9, Math.round(nameSize) - 1)} />
+            <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.max(9, Math.round(nameSize) - 1)} vip={isP0 && profile.vipActive} />
           </p>
           {level !== undefined && (
             <span
@@ -3753,7 +3753,7 @@ function Lobby({
         </div>
         <div className="flex items-center gap-3">
           <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} frameArt={frameArt} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
-          <p className="min-w-0 flex-1 truncate leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 13 : profile.name.length > 11 ? 15 : 18 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} /></p>
+          <p className="min-w-0 flex-1 truncate leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 13 : profile.name.length > 11 ? 15 : 18 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} vip={profile.vipActive} /></p>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
               round buttons with 16px icons inside a single fitted capsule
@@ -4197,20 +4197,20 @@ function Lobby({
               <button
                 key={d}
                 type="button"
-                className="gg-btn-ghost flex w-full items-center gap-3 px-4 py-3 text-left"
+                className="gg-btn-ghost flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left"
                 onClick={() => {
                   setSheet(null);
                   startMatch({ config: buildConfig(sheet, "ai", d) });
                 }}
               >
                 <Bot size={22} className="text-[var(--accent)]" aria-hidden />
-                <span className="flex-1">
+                <span className="min-w-0 flex-1 basis-40">
                   <span className="block font-black">{tr(AI_NAMES[d] ?? tr("IA"))}</span>
                   <span className="block text-xs font-semibold text-[var(--dim)]">
                     {d === "facil" ? tr("Para aquecer: a IA erra bastante.") : d === "medio" ? tr("Calcula ângulos e procura a caçapa.") : tr("Planeja sequências e joga posicional.")}
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-1 text-xs font-black whitespace-nowrap text-[var(--gold)]">
+                <span className="ml-auto flex max-w-full shrink-0 items-center gap-1 text-xs font-black text-[var(--gold)]">
                   <Coins size={13} /> {tr("Prêmio: {n}", { n: d === "facil" ? 150 : d === "medio" ? 210 : 270 })}
                 </span>
               </button>
@@ -4224,7 +4224,7 @@ function Lobby({
               }}
             >
               <Users size={22} className="text-[var(--accent)]" aria-hidden />
-              <span className="flex-1">
+              <span className="min-w-0 flex-1">
                 <span className="block font-black">{tr("2 jogadores (local)")}</span>
                 <span className="block text-xs font-semibold text-[var(--dim)]">{tr("Revezem no mesmo aparelho, sem moedas.")}</span>
               </span>
@@ -4258,7 +4258,7 @@ function Lobby({
             <div className="divide-y divide-[rgba(168,85,247,0.18)]">
               <button
                 type="button"
-                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-left"
                 onClick={() => {
                   const next = !soundOn;
                   setSoundOn(next);
@@ -4269,17 +4269,19 @@ function Lobby({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(168,85,247,0.2)] text-[var(--accent)]">
                   {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
                 </span>
-                <span className="min-w-0 flex-1 text-[15px] font-bold">{tr("Som do jogo")}</span>
-                <span className={`shrink-0 text-[11px] font-black tracking-wide ${soundOn ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>
-                  {soundOn ? tr("LIGADO") : tr("DESLIGADO")}
-                </span>
-                <span
-                  aria-hidden
-                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${soundOn ? "bg-[var(--accent)] shadow-[0_0_10px_rgba(168,85,247,0.55)]" : "bg-black/50"}`}
-                >
+                <span className="min-w-28 flex-1 text-[15px] font-bold">{tr("Som do jogo")}</span>
+                <span className="ml-auto flex shrink-0 items-center gap-3">
+                  <span className={`text-[11px] font-black tracking-wide ${soundOn ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>
+                    {soundOn ? tr("LIGADO") : tr("DESLIGADO")}
+                  </span>
                   <span
-                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${soundOn ? "left-[22px]" : "left-0.5"}`}
-                  />
+                    aria-hidden
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${soundOn ? "bg-[var(--accent)] shadow-[0_0_10px_rgba(168,85,247,0.55)]" : "bg-black/50"}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${soundOn ? "left-[22px]" : "left-0.5"}`}
+                    />
+                  </span>
                 </span>
               </button>
               <button
@@ -4294,11 +4296,15 @@ function Lobby({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[rgba(245,197,66,0.16)] text-[var(--gold)]">
                   <CalendarCheck size={16} />
                 </span>
-                <span className={`min-w-0 flex-1 text-[15px] font-bold ${state.canClaimDaily ? "" : "opacity-55"}`}>{tr("Recompensa diária")}</span>
-                <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-black whitespace-nowrap ${state.canClaimDaily ? "border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] text-[var(--gold)]" : "border-[var(--border)] bg-black/30 text-[var(--dim)] opacity-70"}`}>
-                  {state.canClaimDaily
-                    ? `+${fmt(state.dailyStreak.nextCoins)} ${tr("moedas")}${state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}`
-                    : tr("Coletada hoje · amanhã +{n}", { n: fmt(state.dailyStreak.nextCoins) })}
+                {/* v2.90: duas linhas — o selo longo espremia o rótulo
+                    até a palavra vazar por trás do selo (print do dono). */}
+                <span className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+                  <span className={`text-[15px] leading-tight font-bold ${state.canClaimDaily ? "" : "opacity-55"}`}>{tr("Recompensa diária")}</span>
+                  <span className={`max-w-full rounded-full border px-2.5 py-1 text-xs leading-tight font-black ${state.canClaimDaily ? "border-[rgba(245,197,66,0.55)] bg-[rgba(245,197,66,0.14)] text-[var(--gold)]" : "border-[var(--border)] bg-black/30 text-[var(--dim)] opacity-70"}`}>
+                    {state.canClaimDaily
+                      ? `+${fmt(state.dailyStreak.nextCoins)} ${tr("moedas")}${state.dailyStreak.nextGems > 0 ? ` +${state.dailyStreak.nextGems} ${tr("diamantes")}` : ""}`
+                      : tr("Coletada hoje · amanhã +{n}", { n: fmt(state.dailyStreak.nextCoins) })}
+                  </span>
                 </span>
               </button>
               <div className="px-3.5 py-2.5">
@@ -4315,7 +4321,7 @@ function Lobby({
                       type="button"
                       aria-pressed={lang === l}
                       onClick={() => setLang(l)}
-                      className={`rounded-lg px-3 py-1.5 text-[13px] font-black whitespace-nowrap ${
+                      className={`min-w-0 rounded-lg px-3 py-1.5 text-[13px] leading-tight font-black ${
                         lang === l
                           ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
                           : "text-[var(--dim)]"
@@ -4349,7 +4355,7 @@ function Lobby({
                         setAimSens(opt.id);
                         saveAimSensitivity(opt.id);
                       }}
-                      className={`rounded-lg px-2 py-1.5 text-[13px] font-black whitespace-nowrap ${
+                      className={`min-w-0 rounded-lg px-2 py-1.5 text-[13px] leading-tight font-black ${
                         aimSens === opt.id
                           ? "bg-[var(--accent)] text-white shadow-[0_2px_8px_rgba(168,85,247,0.5)]"
                           : "text-[var(--dim)]"
@@ -4374,7 +4380,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.89</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.91</p>
         </Modal>
       )}
     </div>
@@ -5497,6 +5503,263 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
   );
 }
 
+// ------------------------------------------------------ Loja Premium --
+// Versão 2.91: VIP GG, Pacote Iniciante e Baú GG no topo da Loja.
+// Preços/benefícios/chances vêm do servidor (Admin edita); dinheiro
+// real segue o fluxo de pedidos existente (InfinitePay/manual) e
+// nada é creditado antes da confirmação do pagamento.
+type PremiumView = "vip" | "starter" | "chest";
+
+function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: string) => void }) {
+  const { profile } = state;
+  const queryClient = useQueryClient();
+  const [view, setView] = useState<PremiumView | null>(null);
+  const [order, setOrder] = useState<{ orderId: number; payLink: string; amountCents: number } | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [prize, setPrize] = useState<{ prizeLabel: string; amount: number; converted: boolean; prizeKind: string } | null>(null);
+  const q = useQuery({
+    queryKey: ["premium-shop", profile.id],
+    queryFn: () => api.getPremiumShop({ profileId: profile.id }),
+  });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["premium-shop", profile.id] });
+    void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? tr(e.message) : tr("Algo deu errado. Tente de novo."));
+  const buyVip = useMutation({
+    mutationFn: () => api.buyVipWithGems({ profileId: profile.id }),
+    onSuccess: () => { toast(tr("VIP GG ativo! Aproveite os benefícios.")); refresh(); },
+    onError: fail,
+  });
+  const claimDaily = useMutation({
+    mutationFn: () => api.claimVipDaily({ profileId: profile.id }),
+    onSuccess: (r) => { toast(tr("VIP GG: +{n} diamantes de hoje!", { n: fmt(r.amount) })); refresh(); },
+    onError: fail,
+  });
+  const buyChest = useMutation({
+    mutationFn: () => api.buyChest({ profileId: profile.id }),
+    onSuccess: () => { toast(tr("Baú GG guardado! Abra quando quiser.")); refresh(); },
+    onError: fail,
+  });
+  const openChest = useMutation({
+    mutationFn: () => api.openChest({ profileId: profile.id }),
+    onSuccess: (r) => {
+      setOpening(true);
+      setPrize(null);
+      window.setTimeout(() => { setOpening(false); setPrize(r); refresh(); }, 1100);
+    },
+    onError: fail,
+  });
+  const createOrder = useMutation({
+    mutationFn: (packId: string) => api.createPurchaseOrder({ profileId: profile.id, packId }),
+    onSuccess: (r) => {
+      setOrder({ orderId: r.orderId, payLink: r.payLink, amountCents: r.amountCents });
+      toast(tr("Pedido #{id} criado — aguardando pagamento.", { id: r.orderId }));
+    },
+    onError: fail,
+  });
+  const checkOrder = useMutation({
+    mutationFn: (orderId: number) => api.checkOrderPayment({ profileId: profile.id, orderId }),
+    onSuccess: (r) => { toast(tr(r.message)); if (r.credited) { setOrder(null); refresh(); } },
+    onError: fail,
+  });
+
+  const data = q.data;
+  if (!data) return null;
+  const { config } = data;
+  const vipDaysLeft = data.vipActive ? Math.max(1, Math.ceil((data.vipUntil - Date.now()) / 86400000)) : 0;
+  const starterItem = getShopItems().find((i) => i.id === config.starter.itemId);
+  const prizeText = (p: (typeof config.chest.prizes)[number]) =>
+    p.kind === "coins"
+      ? tr("{n} moedas", { n: fmt(p.amount) })
+      : p.kind === "gems"
+        ? tr("{n} diamantes", { n: fmt(p.amount) })
+        : p.kind === "item-raro"
+          ? tr("Item raro")
+          : p.kind === "item-epico"
+            ? tr("Item épico")
+            : tr("Item lendário");
+
+  const orderBox = order && (
+    <div className="mt-3 rounded-xl border border-[rgba(245,197,66,0.5)] bg-[rgba(245,197,66,0.10)] p-3">
+      <p className="text-sm font-black">{tr("Pedido #{id} — {price}: aguardando pagamento.", { id: order.orderId, price: fmtBrl(order.amountCents) })}</p>
+      <p className="mt-1 text-xs font-semibold text-[var(--dim)]">{tr("Pague no link e depois toque em Já paguei — verificar. A entrega é automática quando o pagamento confirma.")}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {order.payLink ? (
+          <a href={order.payLink} target="_blank" rel="noreferrer" className="gg-btn-gold flex items-center gap-1.5 px-3 py-2 text-sm">
+            <ExternalLink size={15} aria-hidden /> {tr("Pagar agora")}
+          </a>
+        ) : null}
+        <button type="button" className="gg-btn-primary px-3 py-2 text-sm" disabled={checkOrder.isPending} onClick={() => checkOrder.mutate(order.orderId)}>
+          {tr("Já paguei — verificar")}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="mt-4" aria-label={tr("Loja Premium")}>
+      <h2 className="flex items-center gap-2 text-base font-black">
+        <Crown size={18} className="text-[var(--gold)]" aria-hidden /> {tr("Loja Premium")}
+      </h2>
+      <div className="mt-2 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
+        <button type="button" onClick={() => { setView("vip"); setOrder(null); }} className="rounded-2xl border border-[rgba(245,197,66,0.55)] bg-[linear-gradient(160deg,rgba(245,197,66,0.20),rgba(124,58,237,0.25))] p-3 text-left">
+          <Crown size={26} className="text-[var(--gold)]" aria-hidden />
+          <p className="mt-1 text-sm font-black">VIP GG</p>
+          <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">
+            {data.vipActive
+              ? tr("Ativo — {n} dias restantes", { n: vipDaysLeft })
+              : tr("{n} diamantes por dia e muito mais", { n: fmt(config.vip.dailyGems) })}
+          </p>
+          <p className="mt-1.5 text-sm font-black text-[var(--gold)]">{fmtBrl(config.vip.priceCents)} <span className="text-[11px] text-[var(--dim)]">/ {config.vip.days} {tr("dias")}</span></p>
+        </button>
+        {data.starterAvailable ? (
+          <button type="button" onClick={() => { setView("starter"); setOrder(null); }} className="rounded-2xl border border-[rgba(34,211,238,0.55)] bg-[linear-gradient(160deg,rgba(34,211,238,0.18),rgba(124,58,237,0.25))] p-3 text-left">
+            <Gift size={26} className="text-cyan-300" aria-hidden />
+            <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
+            <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única da primeira compra")}</p>
+            <p className="mt-1.5 text-sm font-black text-cyan-200">
+              {config.starter.compareCents > config.starter.priceCents && (
+                <span className="mr-1.5 text-[11px] text-[var(--dim)] line-through">{fmtBrl(config.starter.compareCents)}</span>
+              )}
+              {fmtBrl(config.starter.priceCents)}
+            </p>
+          </button>
+        ) : (
+          <div className="rounded-2xl border border-[var(--border)] bg-black/25 p-3 opacity-60">
+            <Gift size={26} className="text-[var(--dim)]" aria-hidden />
+            <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
+            <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única já aproveitada")}</p>
+          </div>
+        )}
+        <button type="button" onClick={() => { setView("chest"); setPrize(null); }} className="rounded-2xl border border-[rgba(168,85,247,0.6)] bg-[linear-gradient(160deg,rgba(168,85,247,0.25),rgba(37,99,235,0.20))] p-3 text-left">
+          <Package size={26} className="text-purple-300" aria-hidden />
+          <p className="mt-1 text-sm font-black">{tr("Baú GG")}</p>
+          <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">
+            {data.chestCount > 0 ? tr("{n} guardado(s) — toque para abrir", { n: fmt(data.chestCount) }) : tr("Moedas, diamantes e itens raros")}
+          </p>
+          <p className="mt-1.5 flex items-center gap-1 text-sm font-black text-sky-200"><Gem size={14} className="text-sky-300" aria-hidden /> {fmt(config.chest.gemsPrice)}</p>
+        </button>
+      </div>
+
+      {view === "vip" && (
+        <Modal title="VIP GG" onClose={() => setView(null)}>
+          <div className="flex flex-col items-center text-center">
+            <Crown size={54} className="text-[var(--gold)]" aria-hidden />
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+              {data.vipActive
+                ? tr("Seu VIP está ativo por mais {n} dias. Renovar estende o prazo sem perder dias.", { n: vipDaysLeft })
+                : tr("Benefícios por {n} dias, sem cobrança automática: você renova quando quiser.", { n: config.vip.days })}
+            </p>
+          </div>
+          <ul className="mt-3 space-y-1.5 text-sm font-semibold">
+            <li className="flex items-center gap-2"><Gem size={16} className="shrink-0 text-sky-300" aria-hidden /> {tr("{n} diamantes todo dia ao entrar", { n: fmt(config.vip.dailyGems) })}</li>
+            <li className="flex items-center gap-2"><Coins size={16} className="shrink-0 text-[var(--gold)]" aria-hidden /> {tr("+{n}% de moedas nas vitórias", { n: config.vip.winBonusPct })}</li>
+            <li className="flex items-center gap-2"><Gift size={16} className="shrink-0 text-purple-300" aria-hidden /> {tr("{n} rodada(s) extra(s) da roleta todo dia", { n: config.vip.extraSpins })}</li>
+            <li className="flex items-center gap-2"><Crown size={16} className="shrink-0 text-[var(--gold)]" aria-hidden /> {tr("Moldura VIP GG exclusiva e selo VIP no nome")}</li>
+          </ul>
+          {data.vipDailyAvailable && (
+            <button type="button" className="gg-btn-gold mt-3 w-full px-3 py-2.5 text-sm" disabled={claimDaily.isPending} onClick={() => claimDaily.mutate()}>
+              {tr("Coletar {n} diamantes de hoje", { n: fmt(config.vip.dailyGems) })}
+            </button>
+          )}
+          <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+            <button type="button" className="gg-btn-gold flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm" disabled={createOrder.isPending} onClick={() => createOrder.mutate("vip-gg")}>
+              <Banknote size={16} aria-hidden /> {data.vipActive ? tr("Renovar") : tr("Assinar")} — {fmtBrl(config.vip.priceCents)}
+            </button>
+            <button type="button" className="flex items-center justify-center gap-1.5 rounded-xl border border-sky-300/60 bg-sky-500/25 px-3 py-2.5 text-sm font-black text-sky-100 disabled:opacity-45" disabled={buyVip.isPending || profile.gems < config.vip.gemsPrice} onClick={() => buyVip.mutate()}>
+              <Gem size={16} className="text-sky-300" aria-hidden /> {fmt(config.vip.gemsPrice)} {tr("diamantes")}
+            </button>
+          </div>
+          <p className="mt-2 text-center text-[11px] font-semibold text-[var(--dim)]">{tr("Compra única de {n} dias — sem renovação automática, sem cobrança escondida.", { n: config.vip.days })}</p>
+          {orderBox}
+        </Modal>
+      )}
+
+      {view === "starter" && (
+        <Modal title={tr("Pacote Iniciante")} onClose={() => setView(null)}>
+          <div className="flex flex-col items-center text-center">
+            <Gift size={54} className="text-cyan-300" aria-hidden />
+            <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{tr("Oferta única: só aparece até a sua primeira compra. Depois some para sempre.")}</p>
+          </div>
+          <ul className="mt-3 space-y-1.5 text-sm font-semibold">
+            <li className="flex items-center gap-2"><Coins size={16} className="shrink-0 text-[var(--gold)]" aria-hidden /> {tr("{n} moedas", { n: fmt(config.starter.coins) })}</li>
+            <li className="flex items-center gap-2"><Gem size={16} className="shrink-0 text-sky-300" aria-hidden /> {tr("{n} diamantes", { n: fmt(config.starter.gems) })}</li>
+            <li className="flex items-center gap-2"><Sparkles size={16} className="shrink-0 text-purple-300" aria-hidden /> {starterItem ? itemName(starterItem) : config.starter.itemId}</li>
+          </ul>
+          <button type="button" className="gg-btn-gold mt-3 flex w-full items-center justify-center gap-2 px-3 py-3 text-base" disabled={createOrder.isPending} onClick={() => createOrder.mutate("pacote-iniciante")}>
+            {config.starter.compareCents > config.starter.priceCents && (
+              <span className="text-sm text-black/50 line-through">{fmtBrl(config.starter.compareCents)}</span>
+            )}
+            {tr("Comprar por {price}", { price: fmtBrl(config.starter.priceCents) })}
+          </button>
+          {orderBox}
+        </Modal>
+      )}
+
+      {view === "chest" && (
+        <Modal title={tr("Baú GG")} onClose={() => setView(null)}>
+          <div className="flex flex-col items-center text-center">
+            <div className={opening ? "animate-bounce" : prize ? "gg-pop" : ""}>
+              <Package size={72} className={prize ? "text-[var(--gold)]" : "text-purple-300"} aria-hidden />
+            </div>
+            {opening ? (
+              <p className="mt-2 text-sm font-black">{tr("Abrindo o baú…")}</p>
+            ) : prize ? (
+              <div className="mt-2">
+                <p className="text-xs font-black tracking-wide text-[var(--dim)] uppercase">{tr("Você ganhou")}</p>
+                <p className="text-xl font-black text-[var(--gold)]">{tr(prize.prizeLabel)}</p>
+                {prize.converted && (
+                  <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
+                    {tr("Item repetido convertido em {n} {unit}.", { n: fmt(prize.amount), unit: prize.prizeKind === "item-lendario" ? tr("diamantes") : tr("moedas") })}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2 text-sm font-semibold text-[var(--dim)]">
+                {data.chestCount > 0
+                  ? tr("Você tem {n} baú(s) guardado(s).", { n: fmt(data.chestCount) })
+                  : tr("Compre um baú com diamantes e abra na hora ou guarde para depois.")}
+              </p>
+            )}
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+            <button type="button" className="flex items-center justify-center gap-1.5 rounded-xl border border-sky-300/60 bg-sky-500/25 px-3 py-2.5 text-sm font-black text-sky-100 disabled:opacity-45" disabled={buyChest.isPending || profile.gems < config.chest.gemsPrice} onClick={() => buyChest.mutate()}>
+              <Gem size={16} className="text-sky-300" aria-hidden /> {tr("Comprar")} — {fmt(config.chest.gemsPrice)}
+            </button>
+            <button type="button" className="gg-btn-gold px-3 py-2.5 text-sm disabled:opacity-45" disabled={openChest.isPending || opening || data.chestCount <= 0} onClick={() => openChest.mutate()}>
+              {tr("Abrir baú")} ({fmt(data.chestCount)})
+            </button>
+          </div>
+          <h3 className="mt-4 text-sm font-black">{tr("Chances de cada prêmio")}</h3>
+          <ul className="mt-1.5 space-y-1 text-sm font-semibold">
+            {config.chest.prizes.map((p, i) => (
+              <li key={i} className="flex items-center justify-between gap-3 rounded-lg bg-black/25 px-2.5 py-1.5">
+                <span className="min-w-0">{prizeText(p)}</span>
+                <span className="shrink-0 font-black text-[var(--gold)] tabular-nums">{p.chance}%</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">{tr("Item repetido vira moedas ou diamantes automaticamente. O sorteio é feito no servidor.")}</p>
+          {data.history.length > 0 && (
+            <>
+              <h3 className="mt-4 text-sm font-black">{tr("Últimas aberturas")}</h3>
+              <ul className="mt-1.5 space-y-1 text-xs font-semibold text-[var(--dim)]">
+                {data.history.map((h) => (
+                  <li key={h.id} className="flex items-center justify-between gap-3">
+                    <span className="min-w-0">{tr(h.prizeLabel)}{h.converted ? ` (${tr("convertido")})` : ""}</span>
+                    <span className="shrink-0 tabular-nums">{new Date(h.createdAt).toLocaleDateString(getLocale())}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </Modal>
+      )}
+    </section>
+  );
+}
+
 function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: GameState; back: () => void; toast: (m: string) => void; goAds: () => void; goPass: () => void; goRecharge: () => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
@@ -5704,6 +5967,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title={tr("Loja")} onBack={back} />
       <WalletRow state={state} goRecharge={goRecharge} />
+      <PremiumShopSection state={state} toast={toast} />
       {/* currency split (Versão 2.35): two big parts — Moedas and
           Diamantes — and the category tabs below filter inside the
           chosen part. Items always run comum → lendário in each part. */}
@@ -6110,6 +6374,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                     item.christmas ? (
                       <span className="flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
                         <TreePine size={15} />{tr("Ganhe nas missões de Natal")}</span>
+                    ) : item.id === "frame-vip" ? (
+                      <span className="flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
+                        <Crown size={15} />{tr("Exclusiva do VIP GG")}</span>
                     ) : (
                       <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goAds}>
                         <Gift size={15} />{tr("Ganhar em Assistir e Ganhar")}</button>
