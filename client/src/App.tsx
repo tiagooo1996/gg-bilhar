@@ -302,7 +302,17 @@ export function AvatarBadge({
     // anel desenhado senta sobre a borda do círculo/quadrado, igual
     // ao harness visual da frente visual (inset -4, size + 8)
     return (
-      <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
+      <span
+        className="relative inline-flex shrink-0"
+        style={{
+          width: size,
+          height: size,
+          // Moldura VIP (Versão 2.92): a arte é maior que a caixa do
+          // avatar (anel grosso + coroa) — respiro em volta para não
+          // encostar no nome nem ser cortada pelo cartão.
+          margin: frameArt === "vip" ? Math.round(size * 0.16) : undefined,
+        }}
+      >
         {badge}
         <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
           <FrameArt kind={frameArt} size={size + 8} />
@@ -2466,6 +2476,13 @@ function GameScreen({
             ) : (
               <AvatarIcon size={20} strokeWidth={2.2} aria-hidden />
             )}
+            {isP0 && profile.equippedFrame === "frame-vip" && (
+              // Moldura VIP (Versão 2.92) também na placa da partida:
+              // arte sobre o avatar, sem empurrar nome/nível/casinhas.
+              <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
+                <FrameArt kind="vip" size={40} />
+              </span>
+            )}
           </div>
           {/* v2.85 (pedido do dono: "o nível está por cima da foto"):
               a pílula dourada saiu de cima da foto/avatar (era absolute
@@ -4380,7 +4397,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.91</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.92</p>
         </Modal>
       )}
     </div>
@@ -8483,6 +8500,9 @@ function ProfileAvatar({
         width: size + 6,
         height: size + 6,
         padding: 3,
+        // Moldura VIP (Versão 2.92): respiro para a coroa/anel não
+        // encostar no nome nem ser cortado pelo cartão do perfil.
+        margin: frameArt === "vip" ? Math.round(size * 0.18) : undefined,
         background: ring,
         boxShadow: "0 0 18px rgba(245,197,66,0.28), 0 4px 14px rgba(0,0,0,0.5)",
       }}

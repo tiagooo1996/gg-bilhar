@@ -393,7 +393,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "frame-diamond", name: "Moldura Diamante", category: "molduras", rarity: "lendario", price: 8000, blurb: "Anel cravejado de diamantes para poucos.", frameCss: "#a5f3fc", frameArt: "diamond" },
   // Lote 2026-12-08: a moldura desenhada tem COROA — é um item novo,
   // distinto da "Moldura Dourada" simples que já existia (frame-gold).
-  { id: "frame-vip", name: "Moldura VIP GG", category: "molduras", rarity: "lendario", price: 0, rewardOnly: true, blurb: "Anel dourado VIP com brilho roxo, exclusivo de quem é VIP GG.", frameCss: "#f5c542", crown: true, frameArt: "crown" },
+  { id: "frame-vip", name: "Moldura VIP GG", category: "molduras", rarity: "lendario", price: 0, rewardOnly: true, blurb: "Moldura dourada fina com gemas roxas, coroa e placa VIP, exclusiva de quem é VIP GG.", frameCss: "#f5c542", crown: true, frameArt: "vip" },
   { id: "frame-coroa-dourada", name: "Moldura Dourada da Coroa", category: "molduras", rarity: "lendario", price: 500, currency: "gems", blurb: "Anel de ouro metálico com uma coroa dourada no topo do avatar.", frameCss: "#f5c542", crown: true, frameArt: "crown" },
   // Skins — cue skins in the style of the reference prints: ranked,
   // some priced in gems, one event-exclusive and one ad-track final reward.
@@ -661,7 +661,12 @@ export function applyCatalogSync(
       ...item,
       name: renamed ? builtin.name : item.name,
       locked: builtin?.locked ?? item.locked,
-      frameArt: item.frameArt ?? builtin?.frameArt,
+      // Moldura VIP (Versão 2.92): override salvo antes da arte nova
+      // guarda frameArt "crown" — a arte VIP vence esse valor antigo.
+      frameArt:
+        item.id === "frame-vip" && item.frameArt === "crown"
+          ? "vip"
+          : (item.frameArt ?? builtin?.frameArt),
       christmas: item.christmas ?? builtin?.christmas,
       ballGlow: item.ballGlow ?? builtin?.ballGlow,
       feltPattern: item.feltPattern ?? builtin?.feltPattern,

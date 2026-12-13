@@ -1566,7 +1566,7 @@ const shopItemSchema = z.object({
   // arte desenhada da moldura (pente fino B-A5): sem isto, salvar a
   // moldura no Admin apagava o anel de diamantes/medalha/neon dela
   frameArt: z
-    .enum(["none", "neon", "elite", "gold", "crown", "diamond", "prism", "gems", "medal", "christmas"])
+    .enum(["none", "neon", "elite", "gold", "crown", "diamond", "prism", "gems", "medal", "christmas", "vip"])
     .optional(),
 });
 

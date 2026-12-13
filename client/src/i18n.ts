@@ -305,6 +305,7 @@ const EN: Record<string, string> = {
   "Pague no link e depois toque em Já paguei — verificar. A entrega é automática quando o pagamento confirma.": "Pay at the link, then tap I paid — verify. Delivery is automatic once payment confirms.",
   "Jogador VIP GG": "GG VIP player",
   "Moldura VIP GG": "GG VIP Frame",
+  "Moldura dourada fina com gemas roxas, coroa e placa VIP, exclusiva de quem é VIP GG.": "Slim golden frame with purple gems, a crown and a VIP plaque, exclusive to GG VIP players.",
   "Diamantes insuficientes para o VIP GG.": "Not enough diamonds for GG VIP.",
   "Seu VIP GG não está ativo.": "Your GG VIP is not active.",
   "Os diamantes VIP de hoje já foram coletados. Volte amanhã!": "Today's VIP diamonds were already collected. Come back tomorrow!",

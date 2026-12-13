@@ -11,6 +11,11 @@
 //   selo de desligado — nada de bola branca solta confusa.
 
 import type { ShopItem } from "./catalog";
+// Moldura VIP GG (Versão 2.92): arte própria gerada para o jogo —
+// anel dourado fino e elegante, gemas roxas/azuis, coroa no topo e
+// placa "VIP" embaixo (pedido do Tiago), centro transparente para a
+// foto aparecer (recorte com alfa, miolo centrado no canvas).
+import molduraVip from "../assets/moldura-vip.webp";
 
 export type FrameArtKind =
   | "none"
@@ -22,7 +27,8 @@ export type FrameArtKind =
   | "prism"
   | "gems"
   | "medal"
-  | "christmas";
+  | "christmas"
+  | "vip";
 
 const GEM_COLORS = ["#38bdf8", "#2563eb", "#7dd3fc", "#1d4ed8"];
 
@@ -31,6 +37,32 @@ const GEM_COLORS = ["#38bdf8", "#2563eb", "#7dd3fc", "#1d4ed8"];
  * transparente (a UI posiciona o avatar por baixo, centrado). */
 export function FrameArt({ kind, size = 96 }: { kind: FrameArtKind; size?: number }) {
   if (kind === "none") return null;
+  if (kind === "vip") {
+    // Arte da Moldura VIP: anel fino com coroa acima e placa VIP
+    // abaixo; o miolo transparente é ~61% do canvas, então a imagem
+    // entra a 151% da caixa do avatar e centrada nela — o anel fino
+    // abraça a borda da foto sem cobrir o rosto e o "VIP" fica
+    // legível até em tamanho pequeno.
+    return (
+      <span aria-hidden style={{ display: "block", position: "relative", width: size, height: size, pointerEvents: "none" }}>
+        <img
+          src={molduraVip}
+          alt=""
+          draggable={false}
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: "50%",
+            width: size * 1.51,
+            height: size * 1.51,
+            maxWidth: "none",
+            transform: "translate(-50%, -50%)",
+            filter: "drop-shadow(0 2px 6px rgba(0,0,0,0.55))",
+          }}
+        />
+      </span>
+    );
+  }
   const ring = (stroke: string, width: number, dash?: string, opacity = 1) => (
     <circle
       cx="50"
