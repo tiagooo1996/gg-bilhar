@@ -4464,7 +4464,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.93</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.94</p>
         </Modal>
       )}
     </div>
@@ -5686,9 +5686,9 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
       <h2 className="flex items-center gap-2 text-base font-black">
         <Crown size={18} className="text-[var(--gold)]" aria-hidden /> {tr("Loja Premium")}
       </h2>
-      <div className="mt-2 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-        <button type="button" onClick={() => { setView("vip"); setOrder(null); }} className="rounded-2xl border border-[rgba(245,197,66,0.55)] bg-[linear-gradient(160deg,rgba(245,197,66,0.20),rgba(124,58,237,0.25))] p-3 text-left">
-          <Crown size={26} className="text-[var(--gold)]" aria-hidden />
+      <div className="mt-2 grid grid-cols-3 gap-1.5">
+        <button type="button" onClick={() => { setView("vip"); setOrder(null); }} className="min-w-0 rounded-2xl border border-[rgba(245,197,66,0.55)] bg-[linear-gradient(160deg,rgba(245,197,66,0.20),rgba(124,58,237,0.25))] p-2.5 text-left">
+          <Crown size={20} className="text-[var(--gold)]" aria-hidden />
           <p className="mt-1 text-sm font-black">VIP GG</p>
           <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">
             {data.vipActive
@@ -5698,8 +5698,8 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
           <p className="mt-1.5 text-sm font-black text-[var(--gold)]">{fmtBrl(config.vip.priceCents)} <span className="text-[11px] text-[var(--dim)]">/ {config.vip.days} {tr("dias")}</span></p>
         </button>
         {data.starterAvailable ? (
-          <button type="button" onClick={() => { setView("starter"); setOrder(null); }} className="rounded-2xl border border-[rgba(34,211,238,0.55)] bg-[linear-gradient(160deg,rgba(34,211,238,0.18),rgba(124,58,237,0.25))] p-3 text-left">
-            <Gift size={26} className="text-cyan-300" aria-hidden />
+          <button type="button" onClick={() => { setView("starter"); setOrder(null); }} className="min-w-0 rounded-2xl border border-[rgba(34,211,238,0.55)] bg-[linear-gradient(160deg,rgba(34,211,238,0.18),rgba(124,58,237,0.25))] p-2.5 text-left">
+            <Gift size={20} className="text-cyan-300" aria-hidden />
             <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
             <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única da primeira compra")}</p>
             <p className="mt-1.5 text-sm font-black text-cyan-200">
@@ -5710,14 +5710,14 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
             </p>
           </button>
         ) : (
-          <div className="rounded-2xl border border-[var(--border)] bg-black/25 p-3 opacity-60">
-            <Gift size={26} className="text-[var(--dim)]" aria-hidden />
+          <div className="min-w-0 rounded-2xl border border-[var(--border)] bg-black/25 p-2.5 opacity-60">
+            <Gift size={20} className="text-[var(--dim)]" aria-hidden />
             <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
             <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única já aproveitada")}</p>
           </div>
         )}
-        <button type="button" onClick={() => { setView("chest"); setPrize(null); }} className="rounded-2xl border border-[rgba(168,85,247,0.6)] bg-[linear-gradient(160deg,rgba(168,85,247,0.25),rgba(37,99,235,0.20))] p-3 text-left">
-          <Package size={26} className="text-purple-300" aria-hidden />
+        <button type="button" onClick={() => { setView("chest"); setPrize(null); }} className="min-w-0 rounded-2xl border border-[rgba(168,85,247,0.6)] bg-[linear-gradient(160deg,rgba(168,85,247,0.25),rgba(37,99,235,0.20))] p-2.5 text-left">
+          <Package size={20} className="text-purple-300" aria-hidden />
           <p className="mt-1 text-sm font-black">{tr("Baú GG")}</p>
           <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">
             {data.chestCount > 0 ? tr("{n} guardado(s) — toque para abrir", { n: fmt(data.chestCount) }) : tr("Moedas, diamantes e itens raros")}
@@ -5925,16 +5925,16 @@ function PhrasesShopSection({
 
   return (
     <section aria-label={tr("Frases rápidas da loja")}>
-      <div className="mt-4 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2.5">
-        <p className="text-xs leading-relaxed font-semibold text-[var(--gold)]">
+      <div className="mt-3 rounded-xl border border-[rgba(245,197,66,0.45)] bg-[rgba(245,197,66,0.10)] px-3 py-2">
+        <p className="text-[11px] leading-snug font-semibold text-[var(--gold)]">
           {tr("Frases para mandar ao adversário durante a partida online. Equipe até {n} — as equipadas são as que aparecem no botão de chat da mesa.", { n: data.maxEquipped })}
         </p>
-        <p className="mt-2 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">
+        <p className="mt-1.5 text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">
           {tr("Equipadas ({a}/{b})", { a: equipped.length, b: data.maxEquipped })}
         </p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <div className="mt-1 flex flex-wrap gap-1">
           {equipped.map((id) => (
-            <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--gold)] bg-black/35 px-2.5 py-1 text-xs font-black text-white">
+            <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--gold)] bg-black/35 px-2 py-0.5 text-[11px] font-black text-white">
               <MessageCircle size={12} className="shrink-0 text-[var(--gold)]" aria-hidden />
               <span className="min-w-0 break-words">{tr(byId.get(id)?.text ?? id)}</span>
             </span>
@@ -5942,7 +5942,7 @@ function PhrasesShopSection({
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 items-stretch gap-3 min-[420px]:grid-cols-2">
+      <div className="mt-2.5 grid grid-cols-2 items-stretch gap-2">
         {visible.map((phrase) => {
           const has = phrase.free || owned.has(phrase.id);
           const isEquipped = equipped.includes(phrase.id);
@@ -5953,21 +5953,21 @@ function PhrasesShopSection({
               style={isEquipped ? { borderColor: "var(--gold)" } : undefined}
             >
               <div
-                className="relative flex min-h-[92px] flex-1 items-center justify-center px-4 py-4"
+                className="flex flex-1 items-start gap-1.5 px-2 pt-2 pb-1.5"
                 style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
               >
                 <span
-                  className="absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-lg text-base font-black italic"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-black italic"
                   style={{ background: "rgba(5,2,12,0.72)", color: RARITY_COLORS[phrase.rarity], border: `2px solid ${RARITY_COLORS[phrase.rarity]}` }}
                   aria-label={`Rank ${RANK_FOR_RARITY[phrase.rarity]}`}
                 >
                   {RANK_FOR_RARITY[phrase.rarity]}
                 </span>
-                <span className="relative max-w-full rounded-2xl rounded-bl-sm border border-[rgba(168,85,247,0.55)] bg-[rgba(30,16,56,0.92)] px-4 py-2.5 text-center text-base leading-snug font-black break-words text-white shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+                <span className="min-w-0 flex-1 rounded-xl rounded-bl-sm border border-[rgba(168,85,247,0.55)] bg-[rgba(30,16,56,0.92)] px-2 py-1.5 text-center text-[13px] leading-snug font-black break-words text-white shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
                   {tr(phrase.text)}
                 </span>
               </div>
-              <div className="flex flex-col gap-2 p-3">
+              <div className="flex flex-col gap-1.5 p-2 pt-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className="rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase"
@@ -5975,7 +5975,7 @@ function PhrasesShopSection({
                   >
                     {tr(RARITY_LABELS[phrase.rarity])}
                   </span>
-                  <span className="ml-auto text-[11px] font-black">
+                  <span className="ml-auto text-right text-[10px] leading-tight font-black break-words">
                     {isEquipped ? (
                       <span className="text-green-400">{tr("Equipada")}</span>
                     ) : has ? (
@@ -5988,7 +5988,7 @@ function PhrasesShopSection({
                 {has ? (
                   <button
                     type="button"
-                    className={(isEquipped ? "gg-btn-ghost" : "gg-btn-primary") + " w-full px-3 py-2 text-sm"}
+                    className={(isEquipped ? "gg-btn-ghost" : "gg-btn-primary") + " w-full px-2 py-1.5 text-[13px]"}
                     onClick={() => toggleEquip(phrase)}
                     disabled={setEquipped.isPending}
                     aria-pressed={isEquipped}
@@ -5998,7 +5998,7 @@ function PhrasesShopSection({
                 ) : (
                   <button
                     type="button"
-                    className="gg-btn-gold flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm"
+                    className="gg-btn-gold flex w-full items-center justify-center gap-1 px-2 py-1.5 text-[13px]"
                     onClick={() => buy.mutate(phrase)}
                     disabled={buy.isPending}
                   >
@@ -6577,7 +6577,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </p>
         </div>
       )}
-      <div className={`mt-4 grid items-stretch gap-3 ${tab === "fotos" ? "grid-cols-2" : "grid-cols-1 min-[420px]:grid-cols-2"} ${tab === "frases" ? "hidden" : ""}`}>
+      <div className={`mt-3 grid grid-cols-2 items-stretch gap-2.5 ${tab === "frases" ? "hidden" : ""}`}>
         {items.map((item) => {
           const has = owned.has(item.id);
           const isEquipped = isEquippedFor(item);
@@ -6609,9 +6609,9 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                   </span>
                 )}
               </button>
-              <div className="flex flex-1 flex-col p-3 pt-1">
+              <div className="flex flex-1 flex-col p-2.5 pt-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-black">{itemName(item)}</p>
+                  <p className="min-w-0 text-sm leading-snug font-black break-words">{itemName(item)}</p>
                   <span
                     className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase"
                     style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}

@@ -35,7 +35,7 @@ describe("v2.90 Configurações sem sobreposição", () => {
     expect(app).not.toContain("flex shrink-0 items-center gap-1 text-xs font-black whitespace-nowrap");
   });
 
-  test("rodapé v2.93", () => {
-    expect(app).toContain("GG Bilhar v2.93</p>");
+  test("rodapé v2.94", () => {
+    expect(app).toContain("GG Bilhar v2.94</p>");
   });
 });

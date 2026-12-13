@@ -56,7 +56,7 @@ describe("v2.91 Loja Premium", () => {
     expect(i18n).toContain('"Pacote Iniciante": "Starter Pack"');
   });
 
-  test("rodapé v2.93", () => {
-    expect(app).toContain("GG Bilhar v2.93</p>");
+  test("rodapé v2.94", () => {
+    expect(app).toContain("GG Bilhar v2.94</p>");
   });
 });
