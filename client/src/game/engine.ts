@@ -404,13 +404,11 @@ function makeBallTexture(
   c.height = 256;
   const g = c.getContext("2d")!;
   if (n === 0) {
+    // v2.86: branca limpa, sem ponto vermelho pintado — o ponto de
+    // efeito aparece só no controle de efeito (disco lateral), não
+    // na bola da mesa (print do dono).
     g.fillStyle = "#f8f7f2";
     g.fillRect(0, 0, 512, 256);
-    g.fillStyle = "rgba(220,38,38,0.85)";
-    g.beginPath();
-    g.arc(128, 128, 12, 0, Math.PI * 2);
-    g.arc(384, 128, 12, 0, Math.PI * 2);
-    g.fill();
   } else {
     const color = vividCss(colors[n] ?? "#888");
     const striped = n >= 9;
@@ -1346,6 +1344,47 @@ export const CUE_FIXED_RENDER_LENGTH = 0.98; // v2.85: mais longo (era 0,80) —
 export function cueFixedScaleZ(shape?: string): number {
   return CUE_FIXED_RENDER_LENGTH / (cueNaturalLength(shape) * 0.9);
 }
+/** Comprimento da guia da bola-alvo (v2.86, print do dono: "a linha
+ * não pode chegar até a caçapa se não fica muito fácil"). Antes, se a
+ * direção da bola-alvo passava por uma caçapa, a linha amarela ia
+ * até dentro dela e o halo acendia — entregava a tacada. Agora a
+ * guia comum é só um trecho curto da direção (stub): a Precisão do
+ * taco alonga um pouco, habilidade de mira mostra mais, mas NENHUMA
+ * guia encosta na caçapa — o teto para bem antes da boca mesmo com
+ * a bola colada nela, e também para antes da tabela. */
+export function aimTargetGuideLength(opts: {
+  precisao?: number;
+  ability?: boolean;
+  full?: boolean;
+  pocketAlong?: number | null;
+  railAlong?: number;
+}): number {
+  const prec = Math.max(0, Math.min(100, opts.precisao ?? 70));
+  let len = 0.22 * (0.75 + (prec / 100) * 0.5); // 0,165–0,275 pela Precisão
+  if (opts.ability) len = Math.max(len, 0.42);
+  if (opts.full) len = Math.max(len, 0.62);
+  let cap = Infinity;
+  if (opts.railAlong !== undefined && Number.isFinite(opts.railAlong)) {
+    cap = Math.min(cap, opts.railAlong - 0.03);
+  }
+  if (opts.pocketAlong !== undefined && opts.pocketAlong !== null) {
+    // para ≥0,16 antes do centro da caçapa (boca visível ~0,066):
+    // a ponta da linha nunca entra nem encosta na boca
+    cap = Math.min(cap, opts.pocketAlong - 0.16);
+  }
+  return Math.max(0.03, Math.min(len, cap));
+}
+
+/** Fade mínimo do taco na borda da tela (v2.86): o fade da v2.85
+ * descia a 0,32 e o taco virava fantasma com a branca perto da
+ * tabela (print do dono). Agora o taco inteiro fica sempre legível:
+ * no máximo suaviza até 0,82, e só quando a base já passou da
+ * borda do enquadramento. */
+export function cueFrameFadeTarget(ndcMax: number): number {
+  if (ndcMax <= 1) return 1;
+  return Math.max(0.82, 1 - (ndcMax - 1) * 0.5);
+}
+
 /** Compatibilidade: a escala da mira não depende mais de posição,
  * ângulo, força ou tela — é sempre o comprimento fixo acima. */
 export function cueAimScaleZ(
@@ -6629,16 +6668,16 @@ export class PoolGame {
     }
   }
 
-  /** v2.85: fade elegante do taco quando a BASE sairia da tela
-   * (mira horizontal/perto da borda com o taco mais longo): em vez
-   * de corte feio na lateral, o taco inteiro suaviza até 0,32 de
-   * opacidade conforme a base passa da borda do enquadramento —
-   * tamanho e pivô na ponta intactos, sem deformar. Vale p/ taco
-   * local, adversário online e replay (mesmo caminho). */
+  /** v2.86 (print do dono: taco fantasma com a branca perto da
+   * tabela): o fade da v2.85 descia a 0,32 e apagava o taco. Agora
+   * ele só suaviza até 0,82 e só quando a base já passou da borda
+   * do enquadramento — ponta e corpo sempre legíveis, tamanho e
+   * pivô na ponta intactos. Vale p/ taco local, adversário online
+   * e replay (mesmo caminho). */
   private applyCueFrameFade(mesh: THREE.Group, buttWorld: THREE.Vector3, prev: number): number {
     const v = buttWorld.clone().project(this.camera);
     const m = Math.max(Math.abs(v.x), Math.abs(v.y));
-    const target = m <= 0.9 ? 1 : Math.max(0.32, 1 - (m - 0.9) * 1.6);
+    const target = cueFrameFadeTarget(m);
     const fade = prev + (target - prev) * 0.35;
     mesh.traverse((o) => {
       const anyO = o as THREE.Mesh & THREE.Sprite & THREE.PointLight;
@@ -6815,28 +6854,31 @@ export class PoolGame {
       (this.armedKind === "mira-firme" ||
         fullTraj ||
         (this.abilityTimedActive("assinatura-ouro") && aimDist > 0.9));
-    // Precisão stat: sharper cues draw a longer target guide
-    const precisaoScale = humanAiming ? 0.75 + ((this.cfg.cueStats?.precisao ?? 70) / 100) * 0.5 : 1;
     if (pred.type === "ball") {
       this.ghostRing.visible = true;
       this.ghostRing.position.set(pred.gx, 0.007, pred.gz);
-      // object ball direction — runs into the pocket when one is lined up
+      // v2.86: direção da bola-alvo é só um trecho curto — nunca
+      // chega à caçapa (era a linha amarela até dentro dela). A
+      // Precisão alonga um pouco o trecho e a habilidade de mira
+      // mostra mais, mas o teto para bem antes da boca/tabela.
       const ob = pred.ball!;
       const ox = ob.x - pred.gx;
       const oz = ob.z - pred.gz;
       const ol = Math.hypot(ox, oz) || 1;
-      let targetLen = pred.targetLen * precisaoScale;
-      if (fullTraj && !pred.pocket) {
-        // Mira Neon: the object ball's line runs all the way to the rail
-        const ux = ox / ol;
-        const uz = oz / ol;
-        let t = Infinity;
-        if (ux > 0.0001) t = Math.min(t, (PLAY_W / 2 - BALL_R - ob.x) / ux);
-        if (ux < -0.0001) t = Math.min(t, (-PLAY_W / 2 + BALL_R - ob.x) / ux);
-        if (uz > 0.0001) t = Math.min(t, (PLAY_H / 2 - BALL_R - ob.z) / uz);
-        if (uz < -0.0001) t = Math.min(t, (-PLAY_H / 2 + BALL_R - ob.z) / uz);
-        targetLen = Math.min(t, 2.6);
-      }
+      const ux = ox / ol;
+      const uz = oz / ol;
+      let railAlong = Infinity;
+      if (ux > 0.0001) railAlong = Math.min(railAlong, (PLAY_W / 2 - BALL_R - ob.x) / ux);
+      if (ux < -0.0001) railAlong = Math.min(railAlong, (-PLAY_W / 2 + BALL_R - ob.x) / ux);
+      if (uz > 0.0001) railAlong = Math.min(railAlong, (PLAY_H / 2 - BALL_R - ob.z) / uz);
+      if (uz < -0.0001) railAlong = Math.min(railAlong, (-PLAY_H / 2 + BALL_R - ob.z) / uz);
+      const targetLen = aimTargetGuideLength({
+        precisao: humanAiming ? this.cfg.cueStats?.precisao : 70,
+        ability: extendGuides,
+        full: fullTraj,
+        pocketAlong: pred.pocketAlong,
+        railAlong,
+      });
       this.setRibbon(
         this.targetRibbon,
         ob.x,
@@ -6860,7 +6902,9 @@ export class PoolGame {
           y,
         );
       }
-      if (pred.pocket) {
+      // v2.86: halo na caçapa só com habilidade de mira ativa — na
+      // mira comum nada entrega em qual caçapa a bola cairia
+      if (pred.pocket && (extendGuides || fullTraj)) {
         this.pocketHalo.visible = true;
         this.pocketHalo.position.set(pred.pocket.x, 0.009, pred.pocket.z);
         const pulse = 0.5 + 0.5 * Math.sin(now / 190);
@@ -6891,7 +6935,7 @@ export class PoolGame {
     gz: number;
     ball?: Ball;
     pocket?: { x: number; z: number };
-    targetLen: number;
+    pocketAlong: number | null;
   } {
     let bestT = Infinity;
     let bestBall: Ball | undefined;
@@ -6919,15 +6963,16 @@ export class PoolGame {
     if (bestBall && bestT < railT) {
       const gx = cx + dx * bestT;
       const gz = cz + dz * bestT;
-      // where would the object ball go? if that line passes over a
-      // pocket, the guide runs all the way into it and the pocket lights
+      // v2.86: a caçapa alinhada só é registrada para (a) cortar a
+      // guia curta bem antes da boca e (b) acender o halo quando uma
+      // habilidade de mira está ativa. A guia NUNCA vai até ela.
       let ox = bestBall.x - gx;
       let oz = bestBall.z - gz;
       const ol = Math.hypot(ox, oz) || 1;
       ox /= ol;
       oz /= ol;
       let pocket: { x: number; z: number } | undefined;
-      let targetLen = 0.22; // v2.85: direção da bola-alvo curta (era 0,34); na caçapa vai até ela
+      let pocketAlong: number | null = null;
       for (const p of POCKETS) {
         const px = p.x - bestBall.x;
         const pz = p.z - bestBall.z;
@@ -6936,14 +6981,14 @@ export class PoolGame {
         const perp = Math.abs(px * oz - pz * ox);
         if (perp < POCKET_R * 1.05) {
           pocket = p;
-          targetLen = along;
+          pocketAlong = along;
           break;
         }
       }
-      return { type: "ball", gx, gz, ball: bestBall, pocket, targetLen };
+      return { type: "ball", gx, gz, ball: bestBall, pocket, pocketAlong };
     }
     const t = Math.min(railT, 3);
-    return { type: "rail", gx: cx + dx * t, gz: cz + dz * t, targetLen: 0 };
+    return { type: "rail", gx: cx + dx * t, gz: cz + dz * t, pocketAlong: null };
   }
 
   private updateCamera(dt: number) {
