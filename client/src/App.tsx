@@ -124,6 +124,10 @@ import {
 } from "./game/liveClock";
 import mesaHero from "./assets/mesa-preta-premium.webp";
 import logoImg from "./assets/logo-gg-bilhar.webp";
+import medalhaOuro from "./assets/medalha-ouro.webp";
+import medalhaPrata from "./assets/medalha-prata.webp";
+import medalhaBronze from "./assets/medalha-bronze.webp";
+const SEASON_MEDAL_ART = [medalhaOuro, medalhaPrata, medalhaBronze] as const;
 // v2.79 (velocidade): o Painel Admin só carrega quando o dono abre —
 // fora do bundle inicial que todo jogador baixa na abertura.
 const AdminScreen = lazy(() => import("./Admin").then((m) => ({ default: m.AdminScreen })));
@@ -4364,7 +4368,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.86</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.87</p>
         </Modal>
       )}
     </div>
@@ -8525,9 +8529,9 @@ function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => voi
   const cue = itemById(cueId);
   return (
     <div className="gg-card-round relative mt-3 overflow-hidden px-3.5 py-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="flex min-w-0 items-center gap-2 text-[15px] font-black whitespace-nowrap">
-          <span className="inline-block h-1.5 w-7 shrink-0 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden />{tr("Taco equipado")}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+        <p className="flex min-w-0 flex-1 items-center gap-2 text-[15px] font-black">
+          <span className="inline-block h-1.5 w-7 shrink-0 rounded-full" style={{ background: "linear-gradient(90deg,#8a5a1e,#f5c542)", transform: "rotate(-35deg)" }} aria-hidden /><span className="min-w-0">{tr("Taco equipado")}</span></p>
         <button
           type="button"
           className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--accent)] bg-black/65 px-2.5 py-1 text-[13px] font-black whitespace-nowrap"
@@ -8561,7 +8565,7 @@ function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => voi
 type SeasonMedalLike = { season: string; seasonLabel: string; board: string; place: number };
 
 /** Cartão "Medalhas | Troféus" da foto: medalhas por colocação
- * (Campeão/Veterano/Expert) à esquerda, troféu + vitórias à direita.
+ * (Ouro/Prata/Bronze) à esquerda, troféu + vitórias à direita.
  * Versão 2.56: os rótulos se sobrepunham ("CampeãoVeteranoExpert")
  * porque cada medalha tinha largura fixa de 64px dentro de uma metade
  * de ~131px — 3 × 64px não cabia. Agora as medalhas dividem a metade
@@ -8585,9 +8589,9 @@ function MedalsTrophiesCard({
   wins: number;
 }) {
   const MEDAL_META = [
-    { place: 1, label: tr("Campeão"), color: "#f5c542" },
-    { place: 2, label: tr("Veterano"), color: "#c0c6d4" },
-    { place: 3, label: "Expert", color: "#d08a4e" },
+    { place: 1, label: tr("Ouro"), color: "#f5c542", art: SEASON_MEDAL_ART[0] },
+    { place: 2, label: tr("Prata"), color: "#c0c6d4", art: SEASON_MEDAL_ART[1] },
+    { place: 3, label: tr("Bronze"), color: "#d08a4e", art: SEASON_MEDAL_ART[2] },
   ] as const;
   return (
     <div className="gg-card-round mt-3 overflow-hidden">
@@ -8600,12 +8604,20 @@ function MedalsTrophiesCard({
             {MEDAL_META.map((meta) => {
               const earned = medals.find((m) => m.place === meta.place);
               return (
-                <div key={meta.place} className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center" style={{ opacity: earned ? 1 : 0.4 }}>
-                  <Medal size={30} style={{ color: earned ? meta.color : "var(--dim)" }} fill={earned ? meta.color : "none"} aria-hidden />
-                  <span className="text-[9px] leading-tight font-black break-words">{meta.label}</span>
+                <div key={meta.place} className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
+                  <img
+                    src={meta.art}
+                    alt={meta.label}
+                    width={52}
+                    height={52}
+                    draggable={false}
+                    className="h-[52px] w-[52px] rounded-xl object-cover select-none"
+                    style={earned ? { boxShadow: `0 0 14px ${meta.color}66` } : { filter: "grayscale(1) brightness(0.55)", opacity: 0.55 }}
+                  />
+                  <span className="text-[10px] leading-tight font-black break-words" style={{ color: earned ? meta.color : "var(--dim)" }}>{meta.label}</span>
                   {earned && (
-                    <span className="text-[9px] leading-tight font-bold whitespace-nowrap text-[var(--dim)]">
-                      {earned.board === "nivel" ? tr("Nível") : tr("Vitórias")}
+                    <span className="text-[9px] leading-tight font-bold text-[var(--dim)]">
+                      {earned.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(earned.seasonLabel)}
                     </span>
                   )}
                 </div>
@@ -9566,7 +9578,7 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
                 className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-black"
                 style={{ borderColor: medalColors[m.place - 1] ?? "var(--border)", color: medalColors[m.place - 1] ?? "var(--text)" }}
               >
-                <Medal size={13} aria-hidden /> {tr("{n}º", { n: m.place })} — {m.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(m.seasonLabel)}
+                <img src={SEASON_MEDAL_ART[m.place - 1]} alt="" width={18} height={18} className="h-[18px] w-[18px] rounded object-cover" aria-hidden /> {tr(["Ouro", "Prata", "Bronze"][m.place - 1] ?? "Ouro")} ({tr("{n}º", { n: m.place })}) — {m.board === "nivel" ? tr("Nível") : tr("Vitórias")} • {seasonLabel(m.seasonLabel)}
               </span>
             ))}
           </div>
