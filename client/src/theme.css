@@ -51,12 +51,22 @@
     color: var(--text);
     overscroll-behavior: none;
   }
-  /* Versão 2.35 (lançamento): long words and names wrap inside their
-     box instead of pushing past the game screen's edge. */
+  /* v2.89: texto quebra só entre palavras. O break-word global fazia
+     "Black" virar "Blac/k" e "diamantes" virar "diamante/s" quando um
+     cartão espremia a coluna no Android com fonte maior. Quem precisa
+     partir palavra longa (mensagem de chat com URL) pede break-words
+     explicitamente no elemento. */
   p, h1, h2, h3, h4, li, button, span {
-    overflow-wrap: break-word;
+    overflow-wrap: normal;
+    word-break: normal;
   }
 }
+
+/* v2.89: respiro superior que nunca some. O pt-safe antigo zerava o
+   padding quando o Android não reportava o inset, colando o título na
+   barra de status. */
+.gg-safe-top { padding-top: max(1rem, env(safe-area-inset-top)); }
+.gg-safe-top-sm { padding-top: max(0.5rem, env(safe-area-inset-top)); }
 
 .gg-gold-text {
   background: linear-gradient(180deg, #fff3c4 0%, #f5c542 45%, #b97f10 80%, #f5c542 100%);

@@ -2564,7 +2564,7 @@ function GameScreen({
       {/* top bar copied from the reference screen: round blue back
           button on the left, the golden GG BILHAR logo centred on top,
           and the "…" and "✕" square buttons on the right */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-2 pt-1 pt-safe">
+      <div className="gg-safe-top-sm grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-2">
         <button
           type="button"
           aria-label={tr("Voltar ao lobby")}
@@ -3720,9 +3720,9 @@ function Lobby({
     badgeTone: "red" | "green" = "red",
     badge2?: number,
   ) => (
-    <button type="button" className="gg-panel relative flex flex-col items-center gap-1.5 px-2 py-3" onClick={onClick}>
+    <button type="button" className="gg-panel relative flex min-w-0 flex-col items-center gap-1.5 px-1 py-3" onClick={onClick}>
       <span className="text-[var(--gold)]">{icon}</span>
-      <span className={`max-w-full text-center leading-tight font-bold break-words ${label.length > 10 ? "text-[10px]" : "text-xs"}`}>{label}</span>
+      <span className={`max-w-full text-center leading-tight font-bold tracking-tight whitespace-nowrap ${label.length > 10 ? "text-[9px]" : label.length > 8 ? "text-[10px]" : "text-[11px]"}`}>{label}</span>
       {badge !== undefined && badge > 0 && (
         <span className={`absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black text-white ${badgeTone === "green" ? "bg-green-500" : "bg-red-500"}`}>
           {badge}
@@ -3743,7 +3743,7 @@ function Lobby({
           row below — the old single row (avatar + name + two chips + two
           round buttons) was wider than a phone screen and pushed the
           whole lobby sideways */}
-      <header className="pt-4 pt-safe">
+      <header className="gg-safe-top">
         {/* the official GG Bilhar logo at the very top of the home
             screen (Versão 2.15): the owner's artwork — golden GG with
             crown, crossed cues and the 8 ball */}
@@ -3933,7 +3933,7 @@ function Lobby({
                 : tr("{n} dias seguidos", { n: state.dailyStreak.streak })
               : tr("Sequência de login")}
           </span>
-          <span className="block truncate text-xs font-bold text-[var(--dim)]">
+          <span className="block text-xs leading-snug font-bold text-[var(--dim)]">
             {state.dailyStreak.nextGems > 0
               ? tr("Próximo: dia {n} — +{c} moedas e +{g} diamantes", { n: state.dailyStreak.nextDay, c: fmt(state.dailyStreak.nextCoins), g: state.dailyStreak.nextGems })
               : tr("Próximo: dia {n} — +{c} moedas", { n: state.dailyStreak.nextDay, c: fmt(state.dailyStreak.nextCoins) })}
@@ -3961,7 +3961,7 @@ function Lobby({
           disabled={daily.isPending}
         >
           <Gift size={24} className="shrink-0" aria-hidden />
-          <span className="flex-1">
+          <span className="min-w-0 flex-1">
             <span className="block text-sm font-black">{tr("Recompensa diária disponível")}</span>
             <span className="block text-xs font-bold opacity-80">{tr("Toque para coletar suas moedas de hoje")}</span>
           </span>
@@ -3977,7 +3977,7 @@ function Lobby({
           onClick={() => go("missions")}
         >
           <Target size={24} className="shrink-0 text-[var(--accent)]" aria-hidden />
-          <span className="flex-1">
+          <span className="min-w-0 flex-1">
             <span className="block text-sm font-black">
               {pendingMissions} {pendingMissions === 1 ? tr("missão pronta") : tr("missões prontas")} {tr("para coletar")}
             </span>
@@ -3999,7 +3999,7 @@ function Lobby({
           <span className="flex flex-col gap-2">
             <span className="flex items-center gap-2">
               {bigBall(9, 40)}
-              <span className="block text-base leading-none font-black tracking-wide whitespace-nowrap">9 BALL</span>
+              <span className="block text-base leading-tight font-black tracking-wide">9 BALL</span>
             </span>
             <span className="block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Corrida até a 9, na ordem")}</span>
           </span>
@@ -4030,9 +4030,9 @@ function Lobby({
               >
                 <Trophy size={20} className="text-[#5c3d05]" fill="#f5c542" aria-hidden />
               </span>
-              <span className="gg-gold-text block min-w-0 text-[13px] leading-none font-black tracking-normal whitespace-nowrap min-[380px]:text-base min-[380px]:tracking-wide">{tr("TORNEIO")}</span>
+              <span className="gg-gold-text block min-w-0 text-[13px] leading-tight font-black tracking-normal min-[380px]:text-base min-[380px]:tracking-wide">{tr("TORNEIO")}</span>
             </span>
-            <span className="block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Semanal · prêmio de 5.000 moedas")}</span>
+            <span className="block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Semanal · prêmio de 5K moedas")}</span>
           </span>
           <span className="gg-btn-primary mt-3 inline-flex items-center gap-1 px-3 py-1 text-[12px]">
             <Swords size={12} aria-hidden />{tr("DISPUTAR")}</span>
@@ -4064,7 +4064,7 @@ function Lobby({
             >
               <Globe size={19} className="text-white" aria-hidden />
             </span>
-            <span className="block text-sm leading-none font-black tracking-wide whitespace-nowrap">
+            <span className="block min-w-0 text-[15px] leading-tight font-black tracking-wide">
               ONLINE <span className="gg-gold-text">{tr("· ACHAR PARTIDA")}</span>
             </span>
           </span>
@@ -4074,79 +4074,89 @@ function Lobby({
           <Play size={12} fill="currentColor" aria-hidden />{tr("BUSCAR")}</span>
       </button>
 
-      {/* prize wheel (Versão 2.35): the Roleta de Prêmios entry — wheel
-          icon, what it pays, and the live spin balance as the badge.
-          Spins come from the daily free one, hours of play and ads. */}
+      {/* prize wheel (Versão 2.35; v2.89 layout em duas linhas): a
+          linha única ícone+texto+selo+GIRAR espremia o texto numa
+          coluna estreita no Android com fonte maior ("diamante/s").
+          Agora ícone+título+descrição usam a largura toda e o selo de
+          rodadas + GIRAR ficam numa segunda linha alinhada. */}
       <button
         type="button"
-        className="gg-panel relative mt-3 flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left"
+        className="gg-panel relative mt-3 block w-full overflow-hidden p-3.5 text-left"
         style={{ background: "linear-gradient(150deg, rgba(245,197,66,0.30), rgba(21,11,38,0.95) 68%)" }}
         onClick={() => go("roleta")}
         aria-label={tr("Abrir a Roleta de Prêmios{extra}", { extra: rouletteSpins > 0 ? tr(" ({n} rodadas disponíveis)", { n: rouletteSpins }) : "" })}
       >
-        <RouletteIcon size={46} />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm leading-tight font-black tracking-wide whitespace-nowrap">
-            {tr("ROLETA")} <span className="gg-gold-text">{tr("DE PRÊMIOS")}</span>
+        <span className="flex items-center gap-3">
+          <RouletteIcon size={52} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-base leading-tight font-black tracking-wide">
+              {tr("ROLETA")} <span className="gg-gold-text">{tr("DE PRÊMIOS")}</span>
+            </span>
+            <span className="mt-1 block text-xs leading-snug font-bold text-[var(--dim)]">{tr("Até 5K moedas e 90 diamantes por giro — grátis do dia, 1h de jogo e anúncios.")}</span>
           </span>
-          <span className="mt-0.5 block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Até 5.000 moedas e 90 diamantes por giro — grátis do dia, 1h de jogo e anúncios dão rodadas")}</span>
         </span>
-        {rouletteSpins > 0 && (
-          <span className="flex shrink-0 items-center justify-center rounded-full bg-red-500 px-2 py-0.5 text-[11px] font-black text-white tabular-nums">
+        <span className="mt-3 flex items-center justify-between gap-2">
+          <span className={`inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-black whitespace-nowrap tabular-nums ${rouletteSpins > 0 ? "bg-red-500 text-white" : "bg-black/40 text-[var(--dim)]"}`}>
             {rouletteSpins} {rouletteSpins === 1 ? tr("rodada") : tr("rodadas")}
           </span>
-        )}
-        <span className="gg-btn-gold shrink-0 px-3 py-1.5 text-[12px]">{tr("GIRAR")}</span>
+          <span className="gg-btn-gold shrink-0 px-5 py-2 text-[13px]">{tr("GIRAR")}</span>
+        </span>
       </button>
 
-      {/* equipped cue showcase (Versão 2.23): what you take into the
-          next match, with its rarity and headline stats — one tap to
-          the shop's inventory to swap it */}
+      {/* equipped cue showcase (Versão 2.23; v2.89 duas linhas): a
+          linha única imagem+nome+selos+Trocar quebrava o nome no meio
+          das palavras ("Blac/k Ani/me"). Agora imagem decente + nome
+          inteiro + selos embaixo dele, e stats + Trocar na segunda
+          linha usando a largura toda. */}
       {(() => {
         const cue = itemById(profile.equippedCue);
         const img = ITEM_IMAGES[cue.id];
         return (
           <button
             type="button"
-            className="gg-panel mt-3 flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left"
+            className="gg-panel mt-3 block w-full overflow-hidden p-3.5 text-left"
             onClick={() => go("shop")}
             aria-label={tr("Taco equipado: {name}. Abrir a loja para trocar.", { name: itemName(cue) })}
           >
-            {img ? (
-              <img src={img} alt="" aria-hidden className="h-11 w-11 shrink-0 rounded-lg object-contain" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }} />
-            ) : (
-              <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
-                style={{
-                  background: `linear-gradient(150deg, ${cue.cueColors?.shaft ?? "#7c3aed"}, ${cue.cueColors?.wrap ?? "#2e1065"})`,
-                  boxShadow: cue.cueGlow ? `0 0 14px ${cue.cueGlow}` : undefined,
-                }}
-                aria-hidden
-              >
-                <Zap size={18} className="text-white" fill="currentColor" />
-              </span>
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <span className="min-w-0 text-sm leading-tight font-black break-words">{itemName(cue)}</span>
+            <span className="flex items-center gap-3">
+              {img ? (
+                <img src={img} alt="" aria-hidden className="h-16 w-24 shrink-0 rounded-xl object-contain p-1" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }} />
+              ) : (
                 <span
-                  className="shrink-0 rounded px-1 py-px text-[9px] font-black uppercase"
-                  style={{ color: RARITY_COLORS[cue.rarity], border: `1px solid ${RARITY_COLORS[cue.rarity]}` }}
+                  className="flex h-16 w-24 shrink-0 items-center justify-center rounded-xl"
+                  style={{
+                    background: `linear-gradient(150deg, ${cue.cueColors?.shaft ?? "#7c3aed"}, ${cue.cueColors?.wrap ?? "#2e1065"})`,
+                    boxShadow: cue.cueGlow ? `0 0 14px ${cue.cueGlow}` : undefined,
+                  }}
+                  aria-hidden
                 >
-                  {tr(RARITY_LABELS[cue.rarity])}
+                  <Zap size={22} className="text-white" fill="currentColor" />
                 </span>
-                <span className="shrink-0 text-[11px] font-black italic" style={{ color: RANK_COLORS[rankOf(cue)] }}>
-                  Rank {rankOf(cue)}
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block text-base leading-tight font-black">{itemName(cue)}</span>
+                <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-black whitespace-nowrap uppercase"
+                    style={{ color: RARITY_COLORS[cue.rarity], border: `1px solid ${RARITY_COLORS[cue.rarity]}` }}
+                  >
+                    {tr(RARITY_LABELS[cue.rarity])}
+                  </span>
+                  <span className="shrink-0 text-[11px] font-black whitespace-nowrap italic" style={{ color: RANK_COLORS[rankOf(cue)] }}>
+                    Rank {rankOf(cue)}
+                  </span>
                 </span>
               </span>
-              <span className="mt-0.5 block text-[11px] leading-snug font-bold break-words text-[var(--dim)]">
+            </span>
+            <span className="mt-2.5 flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 text-xs leading-snug font-bold text-[var(--dim)]">
                 {cue.stats
                   ? tr("Precisão {p} · Força {f} · Efeito {e} · Controle {c}", { p: cue.stats.precisao, f: cue.stats.forca, e: cue.stats.efeito, c: cue.stats.controle })
                   : itemBlurb(cue)}
                 {cue.ability ? ` · ${abilityName(cue.ability)}` : ""}
               </span>
+              <span className="gg-btn-ghost shrink-0 px-3 py-1.5 text-[11px]">{tr("Trocar")}</span>
             </span>
-            <span className="gg-btn-ghost shrink-0 px-2.5 py-1.5 text-[11px]">{tr("Trocar")}</span>
           </button>
         );
       })()}
@@ -4172,7 +4182,7 @@ function Lobby({
         <a
           href="/gg-bilhar.apk"
           download="gg-bilhar.apk"
-          className="mt-4 flex items-center justify-center gap-1.5 text-center text-[11px] font-bold text-[var(--dim)] opacity-70"
+          className="mx-auto mt-4 flex max-w-[320px] items-center justify-center gap-1.5 px-2 text-center text-[11px] font-bold text-[var(--dim)] opacity-70"
           aria-label={tr("Baixar o aplicativo GG Bilhar para Android. Jogando no app você ganha 30 diamantes.")}
         >
           <Download size={12} className="shrink-0" aria-hidden /><span className="leading-tight">{tr("Baixar o app para Android · jogue no app e ganhe 30 diamantes")}</span></a>
@@ -4364,7 +4374,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.88</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v2.89</p>
         </Modal>
       )}
     </div>
@@ -5008,7 +5018,7 @@ function FriendChatScreen({
   };
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pb-2" style={{ height: "calc(100dvh - 6.5rem)" }}>
-      <div className="flex items-center gap-3 pt-4 pt-safe">
+      <div className="gg-safe-top flex items-center gap-3">
         <button type="button" onClick={back} aria-label={tr("Voltar para Amigos")} className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
           <ChevronLeft size={22} />
         </button>
@@ -5398,7 +5408,7 @@ function FriendsScreen({
 
 function ScreenHeader({ title, onBack, right }: { title: string; onBack: () => void; right?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 pt-4 pt-safe">
+    <div className="gg-safe-top flex items-center gap-3">
       <button type="button" onClick={onBack} aria-label={tr("Voltar ao lobby")} className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
         <ChevronLeft size={22} />
       </button>
@@ -5457,11 +5467,11 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         onClick={() => go(id)}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        className="relative flex flex-1 flex-col items-center gap-0.5 py-1.5"
+        className="relative flex min-w-0 flex-1 flex-col items-center gap-0.5 px-0.5 py-1.5"
         style={{ color: active ? "var(--gold)" : "var(--dim)" }}
       >
         {icon}
-        <span className={`font-black whitespace-nowrap ${label.length > 11 ? "text-[9px]" : "text-[10px]"}`}>{label}</span>
+        <span className={`font-black tracking-tight whitespace-nowrap ${label.length > 10 ? "text-[9px]" : "text-[10px]"}`}>{label}</span>
         {badge > 0 && (
           <span className="absolute top-0.5 right-1/2 flex h-4.5 min-w-4.5 translate-x-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-black text-white">
             {badge}
@@ -5480,7 +5490,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         {tab("lobby", tr("Início"), <Home size={22} />)}
         {tab("shop", tr("Loja"), <ShoppingCart size={22} />)}
         {tab("recarga", tr("Recarga"), <Wallet size={22} />)}
-        {tab("passe", tr("Passe de Elite"), <Crown size={22} />)}
+        {tab("passe", tr("Passe Elite"), <Crown size={22} />)}
         {tab("missions", tr("Missões"), <Target size={22} />, missionsBadge)}
       </div>
     </nav>
@@ -5701,7 +5711,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
         <button
           type="button"
           aria-pressed={currency === "coins"}
-          className={(currency === "coins" ? "gg-btn-gold" : "gg-btn-ghost") + " flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm"}
+          className={(currency === "coins" ? "gg-btn-gold" : "gg-btn-ghost") + " flex min-w-0 items-center justify-center gap-1.5 px-2 py-2.5 text-[13px] whitespace-nowrap"}
           onClick={() => {
             setCurrency("coins");
             setSelected(null);
@@ -5713,7 +5723,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           type="button"
           aria-pressed={currency === "gems"}
           className={
-            "flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-sm font-black " +
+            "flex min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-[13px] font-black whitespace-nowrap " +
             (currency === "gems"
               ? "border-sky-200/70 bg-sky-500/35 text-sky-50 shadow-[0_6px_18px_rgba(14,165,233,0.35)]"
               : "border-[rgba(168,85,247,0.4)] bg-[rgba(30,16,56,0.85)] text-[var(--text)]")
@@ -5743,13 +5753,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
               type="button"
               role="tab"
               aria-selected={tab === t.id}
-              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " min-w-0 px-1 py-2 text-[11px] whitespace-nowrap min-[380px]:text-[13px]"}
+              className={(tab === t.id ? "gg-btn-primary" : "gg-btn-ghost") + " flex min-w-0 flex-col items-center justify-center px-0.5 py-1.5 leading-tight"}
               onClick={() => {
                 setTab(t.id);
                 setSelected(null);
               }}
             >
-              {t.label} ({count})
+              <span className="max-w-full text-[10px] font-black tracking-tight whitespace-nowrap min-[380px]:text-[11px]">{t.label}</span>
+              <span className="text-[9px] font-black opacity-75 tabular-nums">({count})</span>
             </button>
           );
         })}
@@ -8359,7 +8370,7 @@ function ProfileHeroCard({
   return (
     <div className="gg-card-round relative overflow-hidden p-3.5">
       <div className="flex items-center gap-3.5">
-        <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} frameArt={data.frameArt} size={76} />
+        <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} frameArt={data.frameArt} size={68} />
         <div className="min-w-0 flex-1">
           {editingName ? (
             <div className="min-w-0">
@@ -8384,7 +8395,7 @@ function ProfileHeroCard({
             </div>
           ) : (
             <div className="flex items-center gap-1.5">
-              <h2 className="truncate text-[18px] leading-tight font-black whitespace-nowrap" title={data.name}>
+              <h2 className={`min-w-0 leading-tight font-black ${data.name.length > 12 ? "text-[15px]" : data.name.length > 9 ? "text-[16px]" : "text-[18px]"}`} title={data.name}>
                 <PlayerName name={data.name} badgeRole={data.badgeRole ?? "player"} badgeSize={16} />
               </h2>
               {onEditName && (
@@ -8399,7 +8410,7 @@ function ProfileHeroCard({
               )}
             </div>
           )}
-          <p className="mt-1.5 flex flex-nowrap items-center gap-1.5 text-sm font-black">
+          <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm font-black">
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[rgba(168,85,247,0.2)] px-2 py-0.5 whitespace-nowrap text-[var(--accent)]">
               <Star size={12} aria-hidden /> {tr("Nível {level}", { level: fmt(data.level) })}
             </span>
@@ -8954,7 +8965,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       {/* topo igual à foto de referência: voltar, título central, engrenagem */}
-      <div className="flex items-center gap-3 pt-4 pt-safe">
+      <div className="gg-safe-top flex items-center gap-3">
         <button type="button" onClick={back} aria-label={tr("Voltar ao lobby")} className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
           <ChevronLeft size={22} aria-hidden />
         </button>

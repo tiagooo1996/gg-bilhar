@@ -76,7 +76,7 @@ describe("v2.88 números compactos K/M/B em todo o jogo", () => {
     expect(admin).toContain("Saldo de ${profile.name} definido: ${fmt(r.coins)}");
   });
 
-  test("rodapé v2.88", () => {
-    expect(app).toContain("GG Bilhar v2.88</p>");
+  test("rodapé v2.89", () => {
+    expect(app).toContain("GG Bilhar v2.89</p>");
   });
 });
