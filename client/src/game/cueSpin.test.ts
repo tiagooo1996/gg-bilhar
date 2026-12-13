@@ -6,7 +6,7 @@ import { CUE_SPIN_PERIOD_MS, cueSpinAngle } from "./cueSpin";
 // ponta) e contínuo, sem salto entre frames.
 describe("cueSpinAngle", () => {
   test("volta completa em 3,6s (antes ~6,9s)", () => {
-    expect(CUE_SPIN_PERIOD_MS).toBe(3600);
+    expect(CUE_SPIN_PERIOD_MS).toBe(2600);
     expect(Math.abs(cueSpinAngle(CUE_SPIN_PERIOD_MS))).toBeCloseTo(Math.PI * 2, 10);
     // em 1s já passou de um quarto de volta — o giro antigo levava
     // ~1,7s para isso

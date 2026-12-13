@@ -232,6 +232,13 @@
       "when": 1797500000000,
       "tag": "0033_liga_sentinela",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797600000000,
+      "tag": "0034_fragmentos_tacos",
+      "breakpoints": true
     }
   ]
 }

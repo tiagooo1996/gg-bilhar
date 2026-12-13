@@ -73,6 +73,9 @@ type PriceDef = {
   unlockOnlineWins?: number;
   staffOnly?: boolean;
   ownerOnly?: boolean;
+  // v3.2: taco exclusivo de fragmentos — buyItem recusa sempre;
+  // override do Admin nunca destrava (resolveItemDef preserva).
+  fragmentOnly?: boolean;
 };
 
 const ITEM_PRICES: Record<string, PriceDef> = {
@@ -205,6 +208,16 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "avatar-leao": { price: 1500, slot: "avatar" },
   "frame-neon-roxo-gg": { price: 400, slot: "frame", currency: "gems" },
   "skin-carnaval": { price: 6500, slot: "cue" },
+  // v3.2: tacos de fragmentos — nunca vendáveis, só forjando.
+  "cue-frag-bambu": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-retro": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-tsunami": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-vulcao": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-fenix": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-tempestade": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-samurai": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-dragao-celestial": { price: 0, slot: "cue", fragmentOnly: true },
+  "cue-frag-rei-gg": { price: 0, slot: "cue", fragmentOnly: true },
 };
 
 /** Itens compráveis do Evento de Natal: fora da janela do evento a
@@ -340,10 +353,13 @@ const AD_TIERS: Record<number, { coins?: number; gems?: number; trialHours?: num
 // segment the server picked.
 interface RoulettePrize {
   id: string;
-  kind: "coins" | "gems";
+  // v3.2: "fragment" = fragmentos de taco (cueIds = quais tacos
+  // podem cair; o sorteio do taco é do servidor).
+  kind: "coins" | "gems" | "fragment";
   amount: number;
   chance: number; // percentage weight; the draw normalizes by the total
   color: string;
+  cueIds?: string[];
 }
 
 // AdMob (Versão 2.37): IDs reais do dono, criados no painel do
@@ -403,6 +419,9 @@ const DEFAULT_ROULETTE_PRIZES: RoulettePrize[] = [
   { id: "moedas-2000", kind: "coins", amount: 2000, chance: 12, color: "#2563eb" },
   { id: "diamantes-90", kind: "gems", amount: 90, chance: 3, color: "#67e8f9" },
   { id: "moedas-5000", kind: "coins", amount: 5000, chance: 4, color: "#f5c542" },
+  // v3.2: segmento de fragmento — o dono ajusta chance/quantidade/
+  // tacos no Admin da Roleta (o % nunca aparece para o jogador).
+  { id: "fragmento-1", kind: "fragment", amount: 1, chance: 5, color: "#a855f7", cueIds: ["cue-frag-bambu", "cue-frag-retro", "cue-frag-tsunami", "cue-frag-vulcao", "cue-frag-fenix", "cue-frag-tempestade", "cue-frag-samurai", "cue-frag-dragao-celestial", "cue-frag-rei-gg"] },
 ];
 
 /** The wheel ALWAYS alternates moedas / diamantes (owner's rule):
@@ -422,6 +441,12 @@ function interleaveRoulettePrizes(prizes: RoulettePrize[]): RoulettePrize[] {
     const g = gems[i];
     if (g) out.push(g);
   }
+  // v3.2: segmentos de fragmento espalhados pela roda, nunca agrupados
+  const frags = prizes.filter((p) => p.kind === "fragment");
+  frags.forEach((f, i) => {
+    const pos = Math.min(out.length, Math.floor(((i + 1) * (out.length + 1)) / (frags.length + 1)));
+    out.splice(pos, 0, f);
+  });
   return out;
 }
 
@@ -431,9 +456,11 @@ const roulettePrizeSchema = z.object({
     .min(1)
     .max(40)
     .regex(/^[a-z0-9-]+$/, "Use apenas letras minúsculas, números e hífens no id do prêmio."),
-  kind: z.enum(["coins", "gems"]),
+  kind: z.enum(["coins", "gems", "fragment"]),
   amount: z.number().int().min(1).max(1000000),
   chance: z.number().min(0).max(100),
+  // v3.2: tacos que podem cair no prêmio de fragmento (Admin).
+  cueIds: z.array(z.string().min(1).max(60)).max(9).optional(),
   color: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "A cor do prêmio precisa ser um hexadecimal como #f5c542."),
@@ -556,7 +583,7 @@ async function getUnityAds(ctx: Ctx): Promise<{
 // getRoulette or spinRoulette, so no screen can show it to the player.
 const roulettePublicPrizeSchema = z.object({
   id: z.string(),
-  kind: z.enum(["coins", "gems"]),
+  kind: z.enum(["coins", "gems", "fragment"]),
   amount: z.number(),
   color: z.string(),
 });
@@ -866,7 +893,7 @@ type PurchaseOrderRow = typeof schema.purchaseOrders.$inferSelect;
 // Moedas/diamantes continuam virtuais: sem saque nem conversão.
 
 const premiumPrizeSchema = z.object({
-  kind: z.enum(["coins", "gems", "item-raro", "item-epico", "item-lendario"]),
+  kind: z.enum(["coins", "gems", "item-raro", "item-epico", "item-lendario", "fragment"]),
   amount: z.number().int().min(0).max(10000000),
   chance: z.number().min(0).max(100),
 });
@@ -904,7 +931,8 @@ const DEFAULT_PREMIUM_CONFIG: PremiumConfig = {
   chest: {
     gemsPrice: 150,
     prizes: [
-      { kind: "coins", amount: 5000, chance: 35 },
+      { kind: "coins", amount: 5000, chance: 30 },
+      { kind: "fragment", amount: 2, chance: 5 },
       { kind: "coins", amount: 15000, chance: 20 },
       { kind: "gems", amount: 30, chance: 18 },
       { kind: "gems", amount: 80, chance: 10 },
@@ -1058,6 +1086,279 @@ async function premiumState(ctx: Ctx, profile: ProfileRow) {
       createdAt: h.createdAt,
     })),
   };
+}
+
+// ------------------------------------------------- Fragmentos de tacos --
+// v3.2: 9 tacos exclusivos que NÃO se compram com moedas/diamantes —
+// só forjando com fragmentos. Fragmento só nasce no servidor:
+// roleta (prêmio configurável no Admin da Roleta), vitória online
+// contra jogador real (drop editável), Baú GG (prêmio editável),
+// missões diárias/semanais (config abaixo) e missões de evento
+// (rewardFragments por missão). A config vive em game_settings
+// ("fragmentsConfig"), editável pelo dono no Admin → Fragmentos e
+// valendo na hora. O saldo vive em cue_fragments (migração
+// 0021/0034); forjar debita atomicamente e entrega uma vez só.
+// Fragmento de taco já possuído converte em moedas (dupCoins).
+
+export const FRAGMENT_CUES = [
+  { cueId: "cue-frag-bambu", name: "Taco de Bambu", rarity: "comum", required: 5, dupCoins: 250 },
+  { cueId: "cue-frag-retro", name: "Taco Retrô", rarity: "comum", required: 5, dupCoins: 250 },
+  { cueId: "cue-frag-tsunami", name: "Taco Tsunami", rarity: "raro", required: 12, dupCoins: 600 },
+  { cueId: "cue-frag-vulcao", name: "Taco Vulcão", rarity: "raro", required: 12, dupCoins: 600 },
+  { cueId: "cue-frag-fenix", name: "Taco Fênix", rarity: "epico", required: 40, dupCoins: 1500 },
+  { cueId: "cue-frag-tempestade", name: "Taco Tempestade", rarity: "epico", required: 40, dupCoins: 1500 },
+  { cueId: "cue-frag-samurai", name: "Taco Samurai", rarity: "epico", required: 40, dupCoins: 1500 },
+  { cueId: "cue-frag-dragao-celestial", name: "Taco Dragão Celestial", rarity: "lendario", required: 100, dupCoins: 5000 },
+  { cueId: "cue-frag-rei-gg", name: "Taco Rei GG", rarity: "lendario", required: 100, dupCoins: 5000 },
+] as const;
+const FRAGMENT_CUE_IDS = FRAGMENT_CUES.map((c) => c.cueId) as unknown as string[];
+const fragmentCueIdSchema = z.enum([
+  "cue-frag-bambu", "cue-frag-retro", "cue-frag-tsunami", "cue-frag-vulcao",
+  "cue-frag-fenix", "cue-frag-tempestade", "cue-frag-samurai",
+  "cue-frag-dragao-celestial", "cue-frag-rei-gg",
+]);
+
+const fragmentsConfigSchema = z.object({
+  cues: z.array(z.object({
+    cueId: fragmentCueIdSchema,
+    required: z.number().int().min(1).max(100000),
+    active: z.boolean(),
+    dupCoins: z.number().int().min(0).max(1000000),
+  })).length(9),
+  onlineDrop: z.object({
+    enabled: z.boolean(),
+    chancePct: z.number().min(0).max(100),
+    min: z.number().int().min(1).max(100),
+    max: z.number().int().min(1).max(100),
+    cueIds: z.array(fragmentCueIdSchema).max(9),
+  }),
+  mission: z.object({
+    enabled: z.boolean(),
+    amount: z.number().int().min(1).max(100),
+    cueIds: z.array(fragmentCueIdSchema).max(9),
+  }),
+});
+type FragmentsConfig = z.infer<typeof fragmentsConfigSchema>;
+
+const DEFAULT_FRAGMENTS_CONFIG: FragmentsConfig = {
+  cues: FRAGMENT_CUES.map((c) => ({
+    cueId: c.cueId as FragmentsConfig["cues"][number]["cueId"],
+    required: c.required,
+    active: true,
+    dupCoins: c.dupCoins,
+  })),
+  onlineDrop: {
+    enabled: true,
+    chancePct: 15,
+    min: 1,
+    max: 3,
+    cueIds: [...FRAGMENT_CUE_IDS] as FragmentsConfig["onlineDrop"]["cueIds"],
+  },
+  mission: {
+    enabled: true,
+    amount: 1,
+    cueIds: [...FRAGMENT_CUE_IDS] as FragmentsConfig["mission"]["cueIds"],
+  },
+};
+
+async function getFragmentsConfig(ctx: Ctx): Promise<FragmentsConfig> {
+  const raw = await getTextSetting(ctx, "fragmentsConfig");
+  if (!raw) return DEFAULT_FRAGMENTS_CONFIG;
+  try {
+    const parsed = fragmentsConfigSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) {
+      // normaliza: os 9 tacos sempre presentes, na ordem fixa
+      const byId = new Map(parsed.data.cues.map((c) => [c.cueId, c]));
+      return {
+        ...parsed.data,
+        cues: DEFAULT_FRAGMENTS_CONFIG.cues.map((d) => byId.get(d.cueId) ?? d),
+      };
+    }
+  } catch { /* JSON corrompido cai no padrão */ }
+  return DEFAULT_FRAGMENTS_CONFIG;
+}
+
+const fragmentAwardSchema = z.object({
+  cueId: z.string(),
+  amount: z.number(),
+  progress: z.number(),
+  required: z.number(),
+  convertedCoins: z.number(),
+  owned: z.boolean(),
+  canForge: z.boolean(),
+});
+type FragmentAward = z.infer<typeof fragmentAwardSchema>;
+
+function fragmentCueName(cueId: string): string {
+  return FRAGMENT_CUES.find((c) => c.cueId === cueId)?.name ?? cueId;
+}
+
+async function fragmentBalance(ctx: Ctx, profileId: number, cueId: string): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ amount: schema.cueFragments.amount })
+    .from(schema.cueFragments)
+    .where(and(eq(schema.cueFragments.profileId, profileId), eq(schema.cueFragments.cueId, cueId)))
+    .limit(1);
+  return rows[0]?.amount ?? 0;
+}
+
+/** Credita fragmentos de UM taco (só o servidor chama). Se o jogador
+ * já possui o taco, converte em moedas na hora (dupCoins por
+ * fragmento). Devolve os dados do aviso "+N fragmentos X/Y". */
+async function grantFragments(
+  ctx: Ctx,
+  profileId: number,
+  cueId: string,
+  amount: number,
+  source: string,
+): Promise<FragmentAward | null> {
+  if (!FRAGMENT_CUE_IDS.includes(cueId) || amount <= 0) return null;
+  const config = await getFragmentsConfig(ctx);
+  const cueCfg = config.cues.find((c) => c.cueId === cueId);
+  if (!cueCfg) return null;
+  const db = ctx.db<typeof schema>();
+  if (await ownsItem(ctx, profileId, cueId)) {
+    const convertedCoins = amount * cueCfg.dupCoins;
+    if (convertedCoins > 0) {
+      const after = await creditCoins(ctx, profileId, convertedCoins);
+      await addLedger(ctx, profileId, convertedCoins, `Fragmento repetido — ${fragmentCueName(cueId)} (${source})`, after ?? convertedCoins, { currency: "coins" });
+    }
+    return {
+      cueId, amount, progress: await fragmentBalance(ctx, profileId, cueId),
+      required: cueCfg.required, convertedCoins, owned: true, canForge: false,
+    };
+  }
+  const rows = await db
+    .insert(schema.cueFragments)
+    .values({ profileId, cueId, amount, updatedAt: Date.now() })
+    .onConflictDoUpdate({
+      target: [schema.cueFragments.profileId, schema.cueFragments.cueId],
+      set: {
+        amount: sql`${schema.cueFragments.amount} + ${amount}`,
+        updatedAt: Date.now(),
+      },
+    })
+    .returning({ amount: schema.cueFragments.amount });
+  const progress = rows[0]?.amount ?? amount;
+  return {
+    cueId, amount, progress, required: cueCfg.required,
+    convertedCoins: 0, owned: false, canForge: progress >= cueCfg.required,
+  };
+}
+
+/** Sorteia um taco participante (ativo e, se a fonte restringe, da
+ * lista dela) e credita os fragmentos. Null se nenhum participa. */
+async function grantRandomFragments(
+  ctx: Ctx,
+  profileId: number,
+  amount: number,
+  cueIds: string[] | undefined,
+  source: string,
+): Promise<FragmentAward | null> {
+  const config = await getFragmentsConfig(ctx);
+  const pool = config.cues
+    .filter((c) => c.active && (!cueIds || cueIds.length === 0 || cueIds.includes(c.cueId)))
+    .map((c) => c.cueId);
+  if (pool.length === 0) return null;
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const cueId = pool[Math.floor(((buf[0] ?? 0) / 4294967296) * pool.length)] ?? pool[0]!;
+  return grantFragments(ctx, profileId, cueId, amount, source);
+}
+
+/** Estado de fragmentos do jogador para a tela/loja. */
+async function fragmentsState(ctx: Ctx, profileId: number) {
+  const db = ctx.db<typeof schema>();
+  const config = await getFragmentsConfig(ctx);
+  const rows = await db
+    .select()
+    .from(schema.cueFragments)
+    .where(eq(schema.cueFragments.profileId, profileId));
+  const inv = await db
+    .select({ itemId: schema.inventory.itemId })
+    .from(schema.inventory)
+    .where(eq(schema.inventory.profileId, profileId));
+  const owned = new Set(inv.map((r) => r.itemId));
+  const balances = new Map(rows.map((r) => [r.cueId, r.amount]));
+  return {
+    cues: config.cues.map((c) => {
+      const amount = balances.get(c.cueId) ?? 0;
+      const has = owned.has(c.cueId);
+      return {
+        cueId: c.cueId,
+        required: c.required,
+        active: c.active,
+        dupCoins: c.dupCoins,
+        amount,
+        owned: has,
+        canForge: !has && amount >= c.required,
+      };
+    }),
+  };
+}
+
+/** Forja o taco: debita os fragmentos atomicamente (só se o saldo
+ * cobrir), entrega UMA vez (índice único do inventário; corrida
+ * perdedora recebe os fragmentos de volta) e converte o que sobrar
+ * em moedas. */
+async function forgeFragmentCue(ctx: Ctx, profileId: number, cueId: string) {
+  if (!FRAGMENT_CUE_IDS.includes(cueId)) throw new Error("Taco de fragmentos desconhecido.");
+  const config = await getFragmentsConfig(ctx);
+  const cueCfg = config.cues.find((c) => c.cueId === cueId)!;
+  const db = ctx.db<typeof schema>();
+  if (await ownsItem(ctx, profileId, cueId)) {
+    throw new Error("Você já possui este taco.");
+  }
+  const debited = await db
+    .update(schema.cueFragments)
+    .set({
+      amount: sql`${schema.cueFragments.amount} - ${cueCfg.required}`,
+      updatedAt: Date.now(),
+    })
+    .where(and(
+      eq(schema.cueFragments.profileId, profileId),
+      eq(schema.cueFragments.cueId, cueId),
+      sql`${schema.cueFragments.amount} >= ${cueCfg.required}`,
+    ))
+    .returning({ amount: schema.cueFragments.amount });
+  const leftover = debited[0]?.amount;
+  if (leftover === undefined) {
+    const have = await fragmentBalance(ctx, profileId, cueId);
+    throw new Error(`Faltam fragmentos: você tem ${have} de ${cueCfg.required} para forjar o ${fragmentCueName(cueId)}.`);
+  }
+  try {
+    await db.insert(schema.inventory).values({ profileId, itemId: cueId });
+  } catch {
+    // corrida: outra forja entregou primeiro — devolve os fragmentos
+    await db
+      .update(schema.cueFragments)
+      .set({ amount: sql`${schema.cueFragments.amount} + ${cueCfg.required}`, updatedAt: Date.now() })
+      .where(and(eq(schema.cueFragments.profileId, profileId), eq(schema.cueFragments.cueId, cueId)));
+    throw new Error("Você já possui este taco.");
+  }
+  // sobra vira moedas (fragmento de taco possuído converte)
+  let convertedCoins = 0;
+  if (leftover > 0) {
+    const zeroed = await db
+      .update(schema.cueFragments)
+      .set({ amount: sql`${schema.cueFragments.amount} - ${leftover}`, updatedAt: Date.now() })
+      .where(and(
+        eq(schema.cueFragments.profileId, profileId),
+        eq(schema.cueFragments.cueId, cueId),
+        sql`${schema.cueFragments.amount} >= ${leftover}`,
+      ))
+      .returning({ amount: schema.cueFragments.amount });
+    if (zeroed[0]) {
+      convertedCoins = leftover * cueCfg.dupCoins;
+      if (convertedCoins > 0) {
+        const after = await creditCoins(ctx, profileId, convertedCoins);
+        await addLedger(ctx, profileId, convertedCoins, `Fragmentos restantes — ${fragmentCueName(cueId)}`, after ?? convertedCoins, { currency: "coins" });
+      }
+    }
+  }
+  const profile = await loadProfile(ctx, profileId);
+  return { cueId, convertedCoins, coins: profile.coins, remaining: await fragmentBalance(ctx, profileId, cueId) };
 }
 
 // ------------------------------------------------- Frases rápidas --
@@ -1658,6 +1959,7 @@ const abilitySchema = z.object({
     "furia-dragao",
     "chama-tripla",
     "sorte-aipo",
+    "renascimento-fenix",
   ]),
   name: z.string().trim().min(1).max(60),
   desc: z.string().max(300),
@@ -1687,6 +1989,8 @@ const shopItemSchema = z.object({
   eventOnly: z.boolean().optional(),
   rewardOnly: z.boolean().optional(),
   passOnly: z.boolean().optional(),
+  fragmentOnly: z.boolean().optional(),
+  fragmentCost: z.number().int().min(1).max(100000).optional(),
   cueColors: z
     .object({
       shaft: z.string().min(1).max(30),
@@ -1698,7 +2002,7 @@ const shopItemSchema = z.object({
   cueShape: z
     .enum([
       "trident", "glove", "umbrella", "rocket", "racket", "celery", "saber", "pen", "dragon", "ice", "prism",
-      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond", "reindeer", "broom", "rocketship", "katana", "blackanime",
+      "inferno", "frostbite", "thunder", "phantom", "dragonking", "phoenix", "divine", "venom", "skullbat", "gohanstaff", "bloodmoon", "arcane", "ocean", "diamond", "reindeer", "broom", "rocketship", "katana", "blackanime", "fragmento",
     ])
     .optional(),
   cueDesign: z
@@ -1780,6 +2084,8 @@ async function resolveItemDef(ctx: Ctx, itemId: string): Promise<PriceDef | null
       unlockOnlineWins: ITEM_PRICES[itemId]?.unlockOnlineWins,
       staffOnly: ITEM_PRICES[itemId]?.staffOnly,
       ownerOnly: ITEM_PRICES[itemId]?.ownerOnly,
+      // v3.2: taco de fragmentos nunca vira vendável por override.
+      fragmentOnly: ITEM_PRICES[itemId]?.fragmentOnly,
     };
   }
   return ITEM_PRICES[itemId] ?? null;
@@ -2176,6 +2482,10 @@ const christmasMissionSchema = z.object({
   rewardCoins: z.number().int().min(0).max(1000000),
   rewardGems: z.number().int().min(0).max(10000),
   itemId: z.string().min(1).max(60).optional(),
+  // v3.2: fragmentos de taco como prêmio da missão do evento
+  // (0/ausente = sem fragmento; fragmentCueId vazio = sorteio).
+  rewardFragments: z.number().int().min(0).max(1000).optional(),
+  fragmentCueId: z.string().min(1).max(60).optional(),
 });
 const christmasConfigSchema = z.object({
   enabled: z.boolean(),
@@ -2459,6 +2769,8 @@ async function christmasView(ctx: Ctx, profileId: number) {
       rewardCoins: def.rewardCoins,
       rewardGems: def.rewardGems,
       itemId: def.itemId ?? null,
+      rewardFragments: def.rewardFragments ?? 0,
+      fragmentCueId: def.fragmentCueId ?? null,
       claimed: await christmasClaimed(ctx, profileId, eventMissionMarker(event, missionId)),
     });
   }
@@ -4301,6 +4613,8 @@ const stateResponse = z.object({
         rewardCoins: z.number(),
         rewardGems: z.number(),
         itemId: z.string().nullable(),
+        rewardFragments: z.number(),
+        fragmentCueId: z.string().nullable(),
         claimed: z.boolean(),
       }),
     ),
@@ -4353,7 +4667,8 @@ async function buildState(
     .from(schema.matchHistory)
     .where(eq(schema.matchHistory.profileId, profileId))
     .orderBy(desc(schema.matchHistory.id))
-    .limit(15);
+    // v3.1 (pedido do Tiago): histórico mostra só as últimas 5 partidas
+    .limit(5);
   // Likes recebidos no perfil (Versão 2.55) — contagem do banco.
   // No Postgres o count(*) volta como string (bigint do pg); sem o
   // Number() o schema zod (z.number()) rejeita a resposta com 400.
@@ -4968,6 +5283,9 @@ const liveShotParamsSchema = z.object({
   spinX: z.number(),
   spinY: z.number(),
   speedFactor: z.number(),
+  // v3.2: Renascimento da Fênix armado nesta tacada (o servidor
+  // valida taco equipado + uso único antes de salvar da derrota).
+  fenixArmed: z.boolean().optional(),
 });
 const liveShotResultSchema = z.object({
   potted: z.array(z.number().int().min(1).max(15)).max(15),
@@ -4987,6 +5305,8 @@ const liveRewardsSchema = z.object({
   /** Aposta líquida da partida: +valor para o vencedor, -valor para
    * o perdedor, 0 sem aposta (Versão 2.48). */
   wager: z.number(),
+  // v3.2: drop de fragmentos do vencedor online (null sem drop).
+  fragment: fragmentAwardSchema.nullable().optional(),
 });
 const liveSessionViewSchema = z.object({
   sessionId: z.number(),
@@ -5741,10 +6061,30 @@ async function finishLiveSession(
         }
       }
     }
+    // v3.2: drop de fragmentos — só vencedor ONLINE contra jogador
+    // real, partida de verdade (4+ tacadas: abandono relâmpago não
+    // farma fragmento). Taxa/quantidade/tacos do Admin → Fragmentos.
+    let fragmentDrop: FragmentAward | null = null;
+    try {
+      const fragCfg = await getFragmentsConfig(ctx);
+      const drop = fragCfg.onlineDrop;
+      if (drop.enabled && state.shotCount >= 4 && drop.chancePct > 0) {
+        const buf = new Uint32Array(2);
+        crypto.getRandomValues(buf);
+        if (((buf[0] ?? 0) / 4294967296) * 100 < drop.chancePct) {
+          const lo = Math.min(drop.min, drop.max);
+          const hi = Math.max(drop.min, drop.max);
+          const qty = lo + Math.floor(((buf[1] ?? 0) / 4294967296) * (hi - lo + 1));
+          fragmentDrop = await grantRandomFragments(ctx, winnerProfileId, qty, drop.cueIds, "vitória online");
+        }
+      }
+    } catch (e) {
+      console.error("[gg-bilhar] drop de fragmentos falhou:", e instanceof Error ? e.message : e);
+    }
     state.settled = true;
     state.settledRewards = {
-      [winnerProfileId]: { ...wRewards, wager: wagerPaid },
-      [loserId]: { ...lRewards, wager: -wagerPaid },
+      [winnerProfileId]: { ...wRewards, wager: wagerPaid, fragment: fragmentDrop },
+      [loserId]: { ...lRewards, wager: -wagerPaid, fragment: null },
     };
     await db
       .update(schema.liveSessions)
@@ -6412,6 +6752,8 @@ async function deleteProfileData(ctx: Ctx, profile: ProfileRow): Promise<void> {
   const db = ctx.db<typeof schema>();
   const id = profile.id;
   await db.delete(schema.inventory).where(eq(schema.inventory.profileId, id));
+  await db.delete(schema.cueFragments).where(eq(schema.cueFragments.profileId, id));
+  await db.delete(schema.chestHistory).where(eq(schema.chestHistory.profileId, id));
   await db.delete(schema.missionProgress).where(eq(schema.missionProgress.profileId, id));
   await db.delete(schema.achievements).where(eq(schema.achievements.profileId, id));
   await db.delete(schema.adClaims).where(eq(schema.adClaims.profileId, id));
@@ -7792,6 +8134,9 @@ export const Actions = {
       if (item.passOnly) {
         throw new Error("Este item é exclusivo do Passe de Elite e não está à venda.");
       }
+      if (item.fragmentOnly) {
+        throw new Error("Este taco é exclusivo de fragmentos e não está à venda — junte fragmentos e forje na tela de Fragmentos.");
+      }
       if (item.locked) {
         throw new Error("Esta foto não está à venda — é uma foto de perfil do jogo. Escolha-a de graça no perfil ou na loja, na parte de Fotos.");
       }
@@ -8244,7 +8589,7 @@ export const Actions = {
       sessionToken: z.string().min(8).max(128).optional(),
       missionId: z.string().min(1).max(60),
     }),
-    response: z.object({ coins: z.number(), gems: z.number(), reward: z.number(), rewardCurrency: z.enum(["coins", "gems"]) }),
+    response: z.object({ coins: z.number(), gems: z.number(), reward: z.number(), rewardCurrency: z.enum(["coins", "gems"]), fragment: fragmentAwardSchema.nullable() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const def = MISSION_DEFS[args.missionId];
@@ -8276,6 +8621,14 @@ export const Actions = {
         .where(and(eq(schema.missionProgress.id, row.id), eq(schema.missionProgress.claimed, 0)))
         .returning({ id: schema.missionProgress.id });
       if (won.length === 0) throw new Error("Recompensa já coletada.");
+      // v3.2: fragmento de taco ao coletar missão (config do Admin)
+      let fragment: FragmentAward | null = null;
+      try {
+        const fragCfg = await getFragmentsConfig(ctx);
+        if (fragCfg.mission.enabled) {
+          fragment = await grantRandomFragments(ctx, profile.id, fragCfg.mission.amount, fragCfg.mission.cueIds, "missão");
+        }
+      } catch { /* fragmento nunca bloqueia a recompensa da missão */ }
       if (rewardCurrency === "gems") {
         // C2/M4: crédito por incremento + linha de gemas no ledger
         // (antes, o ramo de gemas retornava antes do addLedger).
@@ -8286,7 +8639,7 @@ export const Actions = {
           idempotencyKey: `mission:${profile.id}:${args.missionId}:${period}`,
         });
         ctx.invalidateQueries();
-        return { coins: profile.coins, gems: newGems, reward: def.reward, rewardCurrency };
+        return { coins: profile.coins, gems: newGems, reward: def.reward, rewardCurrency, fragment };
       }
       const coins = await creditCoins(ctx, profile.id, def.reward);
       const newCoins = coins ?? profile.coins + def.reward;
@@ -8295,7 +8648,7 @@ export const Actions = {
         idempotencyKey: `mission:${profile.id}:${args.missionId}:${period}`,
       });
       ctx.invalidateQueries();
-      return { coins: newCoins, gems: profile.gems, reward: def.reward, rewardCurrency };
+      return { coins: newCoins, gems: profile.gems, reward: def.reward, rewardCurrency, fragment };
     },
   }),
 
@@ -8360,6 +8713,7 @@ export const Actions = {
       rewardCoins: z.number(),
       rewardGems: z.number(),
       itemId: z.string().nullable(),
+      fragment: fragmentAwardSchema.nullable(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -8413,6 +8767,14 @@ export const Actions = {
           // já possuía o item (ex.: concedido pelo Admin) — segue o jogo
         }
       }
+      // v3.2: fragmentos configurados na missão do evento
+      let fragment: FragmentAward | null = null;
+      if ((def.rewardFragments ?? 0) > 0) {
+        fragment = def.fragmentCueId
+          ? await grantFragments(ctx, profile.id, def.fragmentCueId, def.rewardFragments!, "missão do evento")
+          : await grantRandomFragments(ctx, profile.id, def.rewardFragments!, undefined, "missão do evento");
+        if (fragment && fragment.convertedCoins > 0) coins += fragment.convertedCoins;
+      }
       ctx.invalidateQueries();
       return {
         coins,
@@ -8420,6 +8782,7 @@ export const Actions = {
         rewardCoins: def.rewardCoins,
         rewardGems: def.rewardGems,
         itemId: def.itemId ?? null,
+        fragment,
       };
     },
   }),
@@ -9782,6 +10145,7 @@ export const Actions = {
       spins: z.number(),
       coins: z.number(),
       gems: z.number(),
+      fragment: fragmentAwardSchema.nullable(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -9842,17 +10206,22 @@ export const Actions = {
       // nas duas moedas (antes, o prêmio em gemas não ia ao ledger).
       let coins = profile.coins;
       let gems = profile.gems;
+      let fragment: FragmentAward | null = null;
       if (prize.kind === "coins") {
         const after = await creditCoins(ctx, profile.id, prize.amount);
         coins = after ?? profile.coins + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Roleta de Prêmios", coins, { currency: "coins" });
-      } else {
+      } else if (prize.kind === "gems") {
         const after = await creditGems(ctx, profile.id, prize.amount);
         gems = after ?? profile.gems + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Roleta de Prêmios", gems, { currency: "gems" });
+      } else {
+        // v3.2: prêmio de fragmento — taco sorteado no servidor
+        fragment = await grantRandomFragments(ctx, profile.id, prize.amount, prize.cueIds, "roleta");
+        if (fragment && fragment.convertedCoins > 0) coins += fragment.convertedCoins;
       }
       ctx.invalidateQueries();
-      return { prizeIndex, prize: publicPrize(prize), spins: spentRow.spins, coins, gems };
+      return { prizeIndex, prize: publicPrize(prize), spins: spentRow.spins, coins, gems, fragment };
     },
   }),
 
@@ -10219,6 +10588,7 @@ export const Actions = {
       prizeKind: z.string(), prizeLabel: z.string(), amount: z.number(),
       itemId: z.string(), converted: z.boolean(),
       coins: z.number(), gems: z.number(), chestCount: z.number(),
+      fragment: fragmentAwardSchema.nullable(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -10249,6 +10619,7 @@ export const Actions = {
       let converted = false;
       let coins = profile.coins;
       let gems = profile.gems;
+      let fragment: FragmentAward | null = null;
       if (prize.kind === "coins") {
         prizeLabel = `${prize.amount.toLocaleString("pt-BR")} moedas`;
         const after = await creditCoins(ctx, profile.id, prize.amount);
@@ -10259,6 +10630,15 @@ export const Actions = {
         const after = await creditGems(ctx, profile.id, prize.amount);
         gems = after ?? profile.gems + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Baú GG", gems, { currency: "gems" });
+      } else if (prize.kind === "fragment") {
+        // v3.2: fragmentos de taco no Baú (pool = tacos ativos)
+        fragment = await grantRandomFragments(ctx, profile.id, prize.amount, undefined, "baú");
+        itemId = fragment?.cueId ?? "";
+        prizeLabel = fragment
+          ? `${prize.amount} fragmento${prize.amount > 1 ? "s" : ""} — ${fragmentCueName(fragment.cueId)}`
+          : "Fragmentos";
+        converted = (fragment?.convertedCoins ?? 0) > 0;
+        if (fragment && fragment.convertedCoins > 0) coins += fragment.convertedCoins;
       } else {
         const pool = CHEST_ITEM_POOLS[prize.kind] ?? [];
         itemId = pool[Math.floor(((buf[1] ?? 0) / 4294967296) * pool.length)] ?? pool[0] ?? "";
@@ -10289,7 +10669,7 @@ export const Actions = {
       ctx.invalidateQueries();
       return {
         prizeKind: prize.kind, prizeLabel, amount, itemId, converted,
-        coins, gems, chestCount: spent[0].chestCount,
+        coins, gems, chestCount: spent[0].chestCount, fragment,
       };
     },
   }),
@@ -11702,6 +12082,9 @@ export const Actions = {
         );
       }
       const beforeWinner = state.winnerSeat;
+      // v3.2 Fênix: só vale com o Taco Fênix equipado de verdade
+      const fenixEligible =
+        args.shot.fenixArmed === true && profile.equippedCue === "cue-frag-fenix";
       const next = resolveLiveShot(
         state,
         seat,
@@ -11714,6 +12097,7 @@ export const Actions = {
           balls: args.result.balls,
         },
         cur.mode,
+        { fenixArmed: fenixEligible },
       );
       const shotAt = now;
       next.lastShot = { seat, ...params, at: shotAt };
@@ -12589,6 +12973,12 @@ export const Actions = {
       await db
         .delete(schema.rouletteState)
         .where(eq(schema.rouletteState.profileId, profile.id));
+      await db
+        .delete(schema.cueFragments)
+        .where(eq(schema.cueFragments.profileId, profile.id));
+      await db
+        .delete(schema.chestHistory)
+        .where(eq(schema.chestHistory.profileId, profile.id));
       // M1: o reset zera também o passe, o histórico de partidas e
       // as sessões do alvo (o token guardado no aparelho morre).
       await db
@@ -13093,6 +13483,79 @@ export const Actions = {
     },
   }),
 
+  // ------------------------------------------------- Fragmentos (v3.2) --
+  getFragments: defineAction({
+    description:
+      "Fragmentos de tacos (v3.2): saldo, meta, conversão e posse dos 9 tacos exclusivos de fragmentos do jogador. Só leitura — fragmento só nasce no servidor (roleta, vitória online, baú, missões/evento).",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: z.object({
+      cues: z.array(z.object({
+        cueId: z.string(), required: z.number(), active: z.boolean(),
+        dupCoins: z.number(), amount: z.number(), owned: z.boolean(), canForge: z.boolean(),
+      })),
+    }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      return fragmentsState(ctx, profile.id);
+    },
+  }),
+
+  forgeCue: defineAction({
+    description:
+      "Fragmentos de tacos (v3.2): forja um taco exclusivo debitando os fragmentos atomicamente no servidor — entrega uma vez só, corrida não duplica, sobra converte em moedas. Sem saldo ou já possuindo, recusa sem cobrar nada.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      cueId: z.string().min(1).max(60),
+    }),
+    response: z.object({
+      cueId: z.string(), convertedCoins: z.number(), coins: z.number(), remaining: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      await enforceBan(ctx, profile);
+      const result = await forgeFragmentCue(ctx, profile.id, args.cueId);
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  adminGetFragments: defineAction({
+    description:
+      "Admin (dono): config dos Fragmentos de Tacos — meta/conversão/participação de cada taco, drop de vitória online (taxa e quantidade) e fragmento de missão. Staff não acessa.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
+    response: fragmentsConfigSchema,
+    async handler(ctx, args): Promise<FragmentsConfig> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      return getFragmentsConfig(ctx);
+    },
+  }),
+
+  adminUpdateFragments: defineAction({
+    description:
+      "Admin (dono): salva a config dos Fragmentos de Tacos — vale na hora para forja, drop online, missões, roleta e baú. Staff não acessa.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional(),
+      config: fragmentsConfigSchema }),
+    response: fragmentsConfigSchema,
+    async handler(ctx, args): Promise<FragmentsConfig> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const ids = args.config.cues.map((c) => c.cueId);
+      if (new Set(ids).size !== ids.length || !FRAGMENT_CUE_IDS.every((id) => ids.includes(id as never))) {
+        throw new Error("A config precisa dos 9 tacos de fragmentos, um de cada.");
+      }
+      if (args.config.onlineDrop.min > args.config.onlineDrop.max) {
+        throw new Error("A quantidade mínima do drop não pode ser maior que a máxima.");
+      }
+      await setTextSetting(ctx, "fragmentsConfig", JSON.stringify(args.config));
+      ctx.invalidateQueries();
+      return getFragmentsConfig(ctx);
+    },
+  }),
+
   adminGetRoulette: defineAction({
     description:
       "Admin: returns the Roleta de Prêmios configuration — the prize table (kind, amount, chance percentage and color per segment), the roulette advertiser link and the AdMob IDs (App ID and the 'Roleta Premiada' rewarded unit ID) — for editing in the Painel Admin.",
@@ -13119,6 +13582,17 @@ export const Actions = {
       }
       if (!args.prizes.some((p) => p.chance > 0)) {
         throw new Error("Pelo menos um prêmio precisa ter chance maior que zero.");
+      }
+      for (const prize of args.prizes) {
+        if (prize.kind === "fragment") {
+          const cueIds = prize.cueIds ?? [];
+          if (cueIds.length === 0) {
+            throw new Error("O prêmio de fragmento precisa de pelo menos um taco selecionado.");
+          }
+          if (!cueIds.every((id) => FRAGMENT_CUE_IDS.includes(id))) {
+            throw new Error("Taco de fragmento desconhecido no prêmio da roleta.");
+          }
+        }
       }
       if (args.adLink.trim()) assertHttpLink(args.adLink, "link dos anúncios da roleta");
       const config: RouletteConfig = {

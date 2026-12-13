@@ -85,6 +85,18 @@ import skinDiamond from "../assets/skin-diamond.webp";
 import tacoCoroaGg from "../assets/taco-coroa-gg.webp";
 import skinCarnaval from "../assets/skin-carnaval.webp";
 
+// v3.2: artes aprovadas dos 9 tacos de fragmentos (card, detalhe,
+// tela de Fragmentos e aviso de fragmento ganho).
+import tacoFragBambu from "../assets/taco-frag-bambu.webp";
+import tacoFragRetro from "../assets/taco-frag-retro.webp";
+import tacoFragTsunami from "../assets/taco-frag-tsunami.webp";
+import tacoFragVulcao from "../assets/taco-frag-vulcao.webp";
+import tacoFragFenix from "../assets/taco-frag-fenix.webp";
+import tacoFragTempestade from "../assets/taco-frag-tempestade.webp";
+import tacoFragSamurai from "../assets/taco-frag-samurai.webp";
+import tacoFragDragao from "../assets/taco-frag-dragao-celestial.webp";
+import tacoFragRei from "../assets/taco-frag-rei-gg.webp";
+
 export const ITEM_IMAGES: Record<string, string> = {
   "cue-dragon-free": tacoDragonFree,
   "cue-dragon-elite": tacoDragonElite,
@@ -122,6 +134,15 @@ export const ITEM_IMAGES: Record<string, string> = {
   "skin-diamond": skinDiamond,
   "cue-coroa-gg": tacoCoroaGg,
   "skin-carnaval": skinCarnaval,
+  "cue-frag-bambu": tacoFragBambu,
+  "cue-frag-retro": tacoFragRetro,
+  "cue-frag-tsunami": tacoFragTsunami,
+  "cue-frag-vulcao": tacoFragVulcao,
+  "cue-frag-fenix": tacoFragFenix,
+  "cue-frag-tempestade": tacoFragTempestade,
+  "cue-frag-samurai": tacoFragSamurai,
+  "cue-frag-dragao-celestial": tacoFragDragao,
+  "cue-frag-rei-gg": tacoFragRei,
   // Fotos do pódio do campeonato (Versão 2.59): a arte do card da loja.
   "foto-campeao-gg": fotoCampeaoGg,
   "foto-vice-campeao-gg": fotoViceCampeaoGg,

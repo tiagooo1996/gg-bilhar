@@ -220,3 +220,35 @@
   .gg-snow { display: none; }
   .gg-bulb { animation: none; }
 }
+
+/* v3.1 (prints do Tiago): com viewport-fit=cover o conteúdo rolado
+   passava por baixo da barra de status do Android e o título ficava
+   sobreposto ao relógio/bateria. Faixa opaca fixa na altura do inset
+   mascara a rolagem por baixo da barra — sem inset, altura zero. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  z-index: 90;
+  pointer-events: none;
+}
+
+/* v3.1 (pedido do Tiago): prévia de efeito viva — partículas do
+   rastro fluem para trás da bola e somem, a bola rola de leve.
+   Só transform/opacity (barato no celular); respeita reduced-motion. */
+@keyframes gg-fx-flow {
+  0% { transform: translateX(26px); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: translateX(-168px); opacity: 0; }
+}
+@keyframes gg-fx-ball-roll {
+  0%, 100% { transform: translateX(-10px); }
+  50% { transform: translateX(14px); }
+}
+.gg-fx-particle { animation: gg-fx-flow 1.7s linear infinite; will-change: transform, opacity; }
+.gg-fx-ball { animation: gg-fx-ball-roll 1.7s ease-in-out infinite; will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  .gg-fx-particle, .gg-fx-ball { animation: none; }
+}

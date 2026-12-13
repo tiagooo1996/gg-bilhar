@@ -645,3 +645,16 @@ export const chestHistory = sqliteTable("chest_history", {
   converted: integer("converted").notNull().default(0),
   createdAt: integer("created_at").notNull().default(0),
 });
+
+// Fragmentos de tacos (v3.2, migração 0034): saldo de fragmentos por
+// jogador e taco. Só o servidor credita (roleta, drop online, baú,
+// missões/evento) e só o forjar debita, atomicamente.
+export const cueFragments = sqliteTable("cue_fragments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  profileId: integer("profile_id").notNull(),
+  cueId: text("cue_id").notNull(),
+  amount: integer("amount").notNull().default(0),
+  updatedAt: integer("updated_at").notNull().default(0),
+}, (t) => [
+  uniqueIndex("cue_fragments_profile_cue_uq").on(t.profileId, t.cueId),
+]);

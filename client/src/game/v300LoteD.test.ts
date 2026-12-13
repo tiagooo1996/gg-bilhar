@@ -26,9 +26,9 @@ const NEW_IDS = [
 ];
 
 describe("v3.0 Lote D — catálogo", () => {
-  test("99 itens, ids únicos, 11 novos presentes", () => {
-    expect(SHOP_ITEMS.length).toBe(99);
-    expect(new Set(SHOP_ITEMS.map((i) => i.id)).size).toBe(99);
+  test("108 itens (99 da v3.0 + 9 fragmentos v3.2), ids únicos, 11 novos presentes", () => {
+    expect(SHOP_ITEMS.length).toBe(108);
+    expect(new Set(SHOP_ITEMS.map((i) => i.id)).size).toBe(108);
     for (const id of NEW_IDS) expect(SHOP_ITEMS.some((i) => i.id === id)).toBe(true);
   });
 
@@ -39,10 +39,13 @@ describe("v3.0 Lote D — catálogo", () => {
     expect(price("balls-gg-neon-dourado")).toBe(900);
     expect(price("fx-coroa-dourada")).toBe(700);
     for (const id of NEW_IDS.slice(0, 4)) expect(itemById(id).currency).toBe("gems");
-    // o Coroa GG é o item mais caro e o taco mais forte do jogo
+    // o Coroa GG segue o taco comprável mais forte; na v3.2 o Rei GG
+    // (100 fragmentos, não vendável) é o troféu máximo do sistema.
     const cues = SHOP_ITEMS.filter((i) => i.stats);
+    const purchasable = cues.filter((i) => !i.fragmentOnly);
     const sum = (id: string) => Object.values(itemById(id).stats!).reduce((a, b) => a + b, 0);
-    expect(Math.max(...cues.map((i) => sum(i.id)))).toBe(sum("cue-coroa-gg"));
+    expect(Math.max(...purchasable.map((i) => sum(i.id)))).toBe(sum("cue-coroa-gg"));
+    expect(Math.max(...cues.map((i) => sum(i.id)))).toBe(sum("cue-frag-rei-gg"));
   });
 
   test("todo taco/skin tem stats + habilidade ativa", () => {

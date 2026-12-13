@@ -15,6 +15,7 @@ import { BALL_COLORS, ELEMENTAL_SHAPES, type CueAbility, type CueDesign, type Cu
 import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
+import { buildFragmentCue } from "./fragmentCue";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
@@ -97,6 +98,8 @@ export interface MatchConfig {
   // button beside the power bar in the match UI.
   cueStats?: CueStats;
   cueAbility?: CueAbility;
+  // v3.2: id do taco equipado (arte dos tacos de fragmentos)
+  cueItemId?: string;
   // Online matchmaking (Versão 2.14): when the opponent is a real player
   // found by the matchmaking queue, their identity rides along so the
   // match plate shows their real avatar/photo and level. The engine
@@ -132,6 +135,8 @@ export interface LiveShotParams {
   spinX: number;
   spinY: number;
   speedFactor: number;
+  // v3.2: Renascimento da Fênix armado (servidor valida)
+  fenixArmed?: boolean;
 }
 export interface LiveBallState {
   n: number;
@@ -159,6 +164,7 @@ export interface CueVisualStyle {
   cueGlow?: string;
   cueShape?: CueShape;
   cueDesign?: CueDesign;
+  cueItemId?: string;
 }
 
 /** A mira ao vivo do adversário, como o servidor a reporta — para o
@@ -1341,6 +1347,7 @@ export function cueNaturalLength(shape?: string): number {
     case "katana": return 2.26;
     case "reindeer": return 1.96;
     case "blackanime": return 1.92;
+    case "fragmento": return 1.92;
     case "trident": return 2.14;
     case "glove": return 2.02;
     case "umbrella": return 2.0;
@@ -1371,7 +1378,7 @@ export function cueThicknessScale(shape?: string): number {
   // foguete"): espessura ~30% menor em todos os tacos/skins —
   // base do taco comum ≈33% do diâmetro da bola (era ~46%), ponta
   // ≈14% (era ~19%), cabeça do dragão ≈60% (era ~85%).
-  if (shape === "blackanime") return 0.5;
+  if (shape === "blackanime" || shape === "fragmento") return 0.5;
   return shape ? 0.56 : 0.52;
 }
 
@@ -2301,6 +2308,7 @@ export class PoolGame {
         cueGlow: this.cfg.cueGlow,
         cueShape: this.cfg.cueShape,
         cueDesign: this.cfg.cueDesign,
+        cueItemId: this.cfg.cueItemId,
       },
       this.cueMats,
       this.flameSprites,
@@ -2336,6 +2344,15 @@ export class PoolGame {
     if (style.cueShape === "blackanime") {
       this.buildBlackAnimeInto(target, mats, flames);
       return;
+    }
+    if (style.cueShape === "fragmento" && style.cueItemId) {
+      const built = buildFragmentCue(style.cueItemId, makeFlameTexture());
+      if (built) {
+        target.add(built.group);
+        mats.push(...built.mats);
+        flames.push(...built.flames);
+        return;
+      }
     }
     if (style.cueShape === "skullbat" || style.cueShape === "gohanstaff") {
       this.buildModelCueInto(target, style.cueShape, mats, flames, isCurrent);
@@ -4757,6 +4774,9 @@ export class PoolGame {
     this.abilityFlashUntil = now + 0.9;
     if (ab.durationSec) {
       this.abilityActiveUntil = now + ab.durationSec;
+      // v3.2: habilidades lendárias de fragmentos combinam mira
+      // temporizada + efeito na tacada (Dragão Celestial/Rei GG).
+      if (ab.powerMult || ab.spinMult) this.armedKind = ab.kind;
     } else {
       this.armedKind = ab.kind;
     }
@@ -4898,10 +4918,18 @@ export class PoolGame {
         case "tacada-ouro":
           power = Math.min(1, power * (ab.powerMult ?? 1.3));
           break;
-        case "furia-dragao":
+        case "furia-dragao": {
           power = Math.min(1, power * (ab.powerMult ?? 1.5));
           speedMult = 1.12; // break-out speed past the normal cap
           this.shotFire = true;
+          if (ab.spinMult) {
+            spinX = THREE.MathUtils.clamp(spinX * ab.spinMult, -1.8, 1.8);
+            spinY = THREE.MathUtils.clamp(spinY * ab.spinMult, -1.8, 1.8);
+          }
+          break;
+        }
+        case "assinatura-ouro":
+          if (ab.powerMult) power = Math.min(1, power * ab.powerMult);
           break;
         case "efeito-perfeito": {
           // spin to the max in the direction the pad points (straight
@@ -4928,8 +4956,9 @@ export class PoolGame {
           break; // mira-firme only extends the guides; sorte-aipo resolves later
       }
       // Sorte do Aipo stays armed until the shot resolves; every other
-      // armed effect is consumed by this shot
-      if (this.armedKind !== "sorte-aipo") this.armedKind = null;
+      // armed effect is consumed by this shot. A Fênix (v3.2) fica
+      // armada até salvar da bola 8 ou a partida acabar.
+      if (this.armedKind !== "sorte-aipo" && this.armedKind !== "renascimento-fenix") this.armedKind = null;
     }
     // timed aim aids did their job while aiming; the shot ends them
     this.abilityActiveUntil = 0;
@@ -4983,6 +5012,7 @@ export class PoolGame {
       spinX,
       spinY,
       speedFactor: this.pendingShot.speedFactor,
+      fenixArmed: human && this.armedKind === "renascimento-fenix",
     };
     // Versão 2.48 (ao vivo): a MINHA tacada apaga o taco do
     // adversário. Na tacada DELE (replay, human=false) o taco dele
@@ -5663,7 +5693,9 @@ export class PoolGame {
     if (this.armedKind === "sorte-aipo" && (this.cfg.opponent === "local" || shooter === 0)) {
       this.applyLuck(shooter, rec);
     }
-    this.armedKind = null;
+    // v3.2: a Fênix só desarma quando salva (resolve8) — tacada
+    // normal não gasta a segunda chance.
+    if (this.armedKind !== "renascimento-fenix") this.armedKind = null;
     this.shotNoDrift = false;
     this.shotFire = false;
     this.activeFireShot = false;
@@ -6150,7 +6182,23 @@ export class PoolGame {
       const onlyEightLeft = !this.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
       const cleared =
         (this.groups[shooter] !== null && this.remainingFor(shooter) === 0) || onlyEightLeft;
-      if (cleared && !foul) {
+      const fenixSave =
+        this.armedKind === "renascimento-fenix" &&
+        (this.cfg.opponent === "local" || shooter === 0) &&
+        !(cleared && !foul);
+      if (fenixSave) {
+        // v3.2 Renascimento: a 8 volta, falta com bola na mão do
+        // adversário, 1x por partida. No online quem recoloca é o
+        // servidor (a tacada é reportada com a 8 caída e o estado
+        // autoritativo volta com ela na mesa) — aqui só não encerra.
+        this.armedKind = null;
+        if (!this.cfg.live) this.respot(8);
+        this.turn = other;
+        this.enterPlaceMode(
+          false,
+          tr("Renascimento da Fênix: a bola 8 voltou para a mesa!"),
+        );
+      } else if (cleared && !foul) {
         this.endGame(shooter, tr("Encaçapou a bola 8 e venceu a partida!"));
       } else if (cleared && rec.cuePotted) {
         this.endGame(other, tr("Caiu no 8 e na branca ao mesmo tempo — derrota."));
@@ -7179,7 +7227,7 @@ export class PoolGame {
     // ability-driven guide modes — the human player's aids only; the AI
     // aims with the plain guides
     const humanAiming = this.isHumanTurn();
-    const fullTraj = humanAiming && this.abilityTimedActive("mira-neon");
+    const fullTraj = humanAiming && this.abilityTimedActive("mira-neon", "furia-dragao");
     const deflectLong = humanAiming && (fullTraj || this.abilityTimedActive("corte-luz"));
     const aimDist = Math.hypot(pred.gx - cue.x, pred.gz - cue.z);
     const extendGuides =

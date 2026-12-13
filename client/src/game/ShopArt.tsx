@@ -355,13 +355,18 @@ function trailGlyph(kind: FxKind, x: number, y: number, s: number, color: string
   }
 }
 
-/** Preview de efeito: bola branca andando para a direita com o
- * rastro do efeito atrás dela, na forma/cor do efeito. Ocupa a
- * largura do card (a UI dá a altura do quadro). */
+/** Preview de efeito: bola branca rolando com o rastro ANIMADO atrás
+ * dela, na forma/cor do efeito (v3.1, pedido do Tiago: "os efeitos
+ * das bolas na loja não tão mostrando o efeito" — antes eram
+ * pontinhos estáticos fracos). Partículas grandes com brilho fluem
+ * para trás e somem em loop (CSS transform/opacity, barato no
+ * celular; reduced-motion para tudo). Ocupa a largura do card. */
 export function FxTrailPreview({ item, height = 140 }: { item: ShopItem; height?: number }) {
   const kind = fxKindOf(item);
   const color = item.fxColor || "#94a3b8";
-  const steps = [0, 1, 2, 3, 4, 5, 6];
+  // 10 partículas em duas fileiras (cima/baixo do caminho), tamanhos
+  // grandes para ler no cartão pequeno da grade de 2 colunas.
+  const steps = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
   return (
     <svg
       viewBox="0 0 320 140"
@@ -375,9 +380,13 @@ export function FxTrailPreview({ item, height = 140 }: { item: ShopItem; height?
           <stop offset="70%" stopColor="#e8e8ee" />
           <stop offset="100%" stopColor="#b9b9c6" />
         </radialGradient>
+        <radialGradient id={`gg-fx-halo-${item.id}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor={color} stopOpacity="0.55" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </radialGradient>
       </defs>
       {/* feltro discreto sob o caminho */}
-      <ellipse cx="160" cy="104" rx="140" ry="14" fill="#000" opacity="0.35" />
+      <ellipse cx="160" cy="108" rx="145" ry="14" fill="#000" opacity="0.35" />
       {kind === "none" ? (
         <>
           <path
@@ -396,16 +405,42 @@ export function FxTrailPreview({ item, height = 140 }: { item: ShopItem; height?
         </>
       ) : (
         <>
-          {steps.map((i) => {
-            const x = 216 - i * 27;
-            const y = 70 + Math.sin(i * 1.15) * (kind === "snow" ? 13 : 7);
-            const s = 1.25 - i * 0.13;
-            const opacity = 0.95 - i * 0.12;
-            return trailGlyph(kind, x, y, s, color, opacity);
-          })}
-          <circle cx="248" cy="70" r="27" fill={`url(#gg-fx-ball-${item.id})`} stroke="rgba(0,0,0,0.4)" />
-          <circle cx="248" cy="70" r="27" fill="none" stroke={color} strokeWidth="2.4" opacity="0.75" />
-          <circle cx="238" cy="59" r="6" fill="#fff" opacity="0.9" />
+          {/* halo do efeito atrás da bola */}
+          <circle cx="238" cy="70" r="52" fill={`url(#gg-fx-halo-${item.id})`} />
+          {/* rastro animado: partículas nascem junto da bola, fluem
+              para trás crescendo e somem — o efeito de verdade */}
+          <g style={{ filter: `drop-shadow(0 0 7px ${color})` }}>
+            {steps.map((i) => {
+              const lane = i % 2 === 0 ? -1 : 1;
+              const y = 70 + lane * (kind === "snow" ? 20 : 13) + Math.sin(i * 1.7) * 5;
+              const s = 2.05 - (i % 5) * 0.22;
+              return (
+                <g
+                  key={i}
+                  className="gg-fx-particle"
+                  style={{ animationDelay: `${(-i * 0.17).toFixed(2)}s` }}
+                >
+                  {trailGlyph(kind, 226, y, s, color, 1)}
+                </g>
+              );
+            })}
+            {/* fileira central, partículas maiores */}
+            {[0, 1, 2, 3].map((i) => (
+              <g
+                key={`c${i}`}
+                className="gg-fx-particle"
+                style={{ animationDelay: `${(-i * 0.42 - 0.1).toFixed(2)}s` }}
+              >
+                {trailGlyph(kind, 230, 70 + Math.sin(i * 2.1) * 6, 2.3 - i * 0.3, color, 1)}
+              </g>
+            ))}
+          </g>
+          {/* bola branca rolando, anel do efeito em volta */}
+          <g className="gg-fx-ball">
+            <circle cx="248" cy="70" r="28" fill={`url(#gg-fx-ball-${item.id})`} stroke="rgba(0,0,0,0.4)" />
+            <circle cx="248" cy="70" r="28" fill="none" stroke={color} strokeWidth="3.2" opacity="0.9" />
+            <circle cx="237" cy="58" r="6.5" fill="#fff" opacity="0.95" />
+          </g>
         </>
       )}
     </svg>

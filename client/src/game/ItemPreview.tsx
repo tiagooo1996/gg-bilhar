@@ -7,6 +7,7 @@ import { feltPatternOf, type CueShape, type ShopItem } from "./catalog";
 import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
+import { buildFragmentCue } from "./fragmentCue";
 import { cueSpinAngle } from "./cueSpin";
 import {
   disposePreviewResources,
@@ -735,7 +736,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         );
         ring.position.y = -0.72;
         g.add(shaftMesh, buttMesh, tipMesh, ring);
-        if (item.cueShape && item.cueShape !== "skullbat" && item.cueShape !== "gohanstaff" && item.cueShape !== "blackanime") {
+        if (item.cueShape && item.cueShape !== "skullbat" && item.cueShape !== "gohanstaff" && item.cueShape !== "blackanime" && item.cueShape !== "fragmento") {
           // skins with a 3D silhouette get it in the preview too, rebuilt
           // in the match cue's local frame (tip at the origin, butt
           // toward -z) and mapped onto this vertical cue: rotated so -z
@@ -779,7 +780,29 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const spinGroup = new THREE.Group();
       cueSpinGroup = spinGroup;
       group.add(spinGroup);
-      if (item.cueShape === "blackanime") {
+      if (item.cueShape === "fragmento") {
+        // v3.2: taco de fragmentos — arte aprovada girando na
+        // diagonal (ponta no alto à direita), mesmo padrão do
+        // Black Anime, giro de 2,6s no eixo do taco.
+        const built = buildFragmentCue(item.id, makeFlameTexture());
+        if (built) {
+          const holder = new THREE.Group();
+          const wingDir = new THREE.Vector3(-0.83, 0.55, 0).normalize();
+          const tipDir = new THREE.Vector3(0.55, 0.83, 0).normalize();
+          cueSpinAxis = tipDir.clone();
+          const normal = new THREE.Vector3().crossVectors(tipDir, wingDir).normalize();
+          if (normal.z < 0) normal.negate();
+          const basis = new THREE.Matrix4().makeBasis(wingDir, normal, tipDir);
+          holder.quaternion.setFromRotationMatrix(basis);
+          holder.scale.setScalar(2.5);
+          holder.position.copy(tipDir.clone().multiplyScalar(0.92 * 2.5));
+          holder.add(built.group);
+          spinGroup.add(holder);
+          previewFlames.push(...built.flames);
+        } else {
+          spinGroup.add(buildProceduralCue());
+        }
+      } else if (item.cueShape === "blackanime") {
         // Versão 2.75: o Black Anime usa a TEXTURA que o dono mandou
         // (blackAnimeCue.ts) — o mesmo taco da partida, na diagonal da
         // arte dele (ponta no alto à direita, asa para cima, trevo da
@@ -828,6 +851,12 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const holder = new THREE.Group();
         holder.rotation.x = Math.PI / 2; // butt up, emblem toward the camera
         holder.position.y = -1.95;
+        // v3.1 (pedido do Tiago): todos os tacos virados para o mesmo
+        // lado — ponta no alto à direita, base embaixo à esquerda,
+        // igual às artes das skins. O modelo nascia com a base para
+        // cima; girar 180° no plano da tela põe a base embaixo sem
+        // virar o emblema para longe da câmera.
+        holder.rotation.z = Math.PI;
         spinGroup.add(holder);
         void loadModel(item.cueShape).then((root) => {
           if (disposed || !root) return;
@@ -876,7 +905,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const size = bbox.getSize(new THREE.Vector3());
       // centra o taco no quadro (o giro no eixo continua no centro)
       spinGroup.position.set(-center.x, -center.y, -center.z);
-      cueFit = { sizeX: Math.max(size.x, 0.3), sizeY: Math.max(size.y, 0.3), blackanime: item.cueShape === "blackanime" };
+      cueFit = { sizeX: Math.max(size.x, 0.3), sizeY: Math.max(size.y, 0.3), blackanime: item.cueShape === "blackanime" || item.cueShape === "fragmento" };
       camera.position.set(0, 0, 4.9);
     } else if (item.modelKey) {
       // Moldura Dragon de Diamantes / Medalha Super Saiyajin (pente fino
@@ -1058,6 +1087,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // deitado em diagonal ocupando a largura; card estreito =
         // mais em pé. Ponta+base sempre dentro (bbox real).
         const aspect = camera.aspect;
+        // v3.1: diagonal padronizada — ponta no alto à DIREITA e
+        // base embaixo à esquerda para todo taco/skin 3D, igual às
+        // artes estáticas das skins (antes o procedural apontava
+        // para a esquerda e o Black Anime para a direita).
         const theta = cueFit.blackanime ? 0 : aspect >= 1.35 ? 1.08 : aspect >= 0.9 ? 0.72 : 0.38;
         const cos = Math.cos(theta);
         const sin = Math.sin(theta);
@@ -1067,7 +1100,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const visibleW = visibleH * aspect;
         const scale = Math.min(visibleW / projW, visibleH / projH) * 0.94;
         group.scale.setScalar(scale);
-        group.rotation.z = theta;
+        group.rotation.z = -theta;
       }
       if (tableFit) {
         // mesa inteira no quadro em qualquer card (2 colunas ou
@@ -1208,7 +1241,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
               height: 13,
               borderRadius: 999,
               transform: "rotate(-22deg)",
-              background: `linear-gradient(90deg, ${c.wrap}, ${c.shaft} 55%, ${c.tip})`,
+              background: `linear-gradient(90deg, ${c.wrap}, ${c.shaft} 55%, ${c.tip})`, // base à esquerda, ponta à direita (v3.1)
               boxShadow: item.cueGlow ? `0 0 18px ${item.cueGlow}` : "0 4px 14px rgba(0,0,0,0.5)",
             }}
           />

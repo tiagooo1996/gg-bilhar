@@ -40,11 +40,11 @@ Lock,
 LogIn,
 Medal,
 MessageCircle,
-MoreHorizontal,
 Music,
 Package,
 PartyPopper,
 Pause,
+Puzzle,
 Pencil,
 Play,
 Receipt,
@@ -107,6 +107,7 @@ type Rarity,
 type ShopItem,
 } from "./game/catalog";
 import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImages";
+import { TROPHY_IMAGES } from "./game/trophyImages";
 import { liveStateApplyDecision, liveUiSignature } from "./game/liveView";
 import { LiveSocket, type LiveAimMsg } from "./game/liveSocket";
 import {
@@ -172,7 +173,7 @@ import {
 const FIELDS = actionFields<typeof Actions>();
 
 type GameState = ApiResponse<typeof api, "getState">;
-type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga" | "natal";
+type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga" | "natal" | "fragmentos";
 
 // Versão 2.88: todo número exibido no jogo é compacto a partir de
 // 1000 — 1K, 1,5K, 12K, 999K, 1M, 2,5M, 1B (pedido do dono). Uma
@@ -187,6 +188,179 @@ const compactTextNumbers = (text: string): string =>
 const fmtK = fmt;
 const fmtBrl = (cents: number) =>
   (cents / 100).toLocaleString(getLocale(), { style: "currency", currency: "BRL" });
+
+// ------------------------------------------------- Fragmentos (v3.2) --
+type FragmentAward = NonNullable<ApiResponse<typeof api, "spinRoulette">["fragment"]>;
+type FragmentCueState = ApiResponse<typeof api, "getFragments">["cues"][number];
+
+/** Aviso de fragmento ganho (pedido do dono): arte do taco, +N e
+ * progresso X/Y — usado na roleta, baú, missões, evento e fim da
+ * partida online. Nunca mostra percentual de chance. */
+function FragmentAwardCard({ award }: { award: FragmentAward | null | undefined }) {
+  if (!award) return null;
+  const item = itemById(award.cueId);
+  const img = ITEM_IMAGES[award.cueId];
+  const pct = Math.min(100, Math.round((Math.min(award.progress, award.required) / Math.max(1, award.required)) * 100));
+  return (
+    <div className="gg-pop mt-3 flex items-center gap-3 rounded-2xl border border-[rgba(168,85,247,0.65)] bg-[linear-gradient(150deg,rgba(124,58,237,0.28),rgba(13,6,32,0.92))] p-3 text-left" role="status" aria-label={tr("Fragmento ganho: {name}", { name: itemName(item) })}>
+      {img ? (
+        <img src={img} alt="" aria-hidden className="h-16 w-24 shrink-0 rounded-xl object-contain p-1" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }} />
+      ) : (
+        <span className="flex h-16 w-24 shrink-0 items-center justify-center rounded-xl bg-black/35 text-purple-300" aria-hidden><Puzzle size={30} /></span>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm leading-tight font-black text-white">
+          <span className="text-[var(--gold)]">{tr(award.amount === 1 ? "+{n} fragmento" : "+{n} fragmentos", { n: fmt(award.amount) })}</span>
+          <span className="min-w-0 break-words">{itemName(item)}</span>
+        </p>
+        {award.convertedCoins > 0 ? (
+          <p className="mt-1 text-xs leading-snug font-bold text-[var(--gold)]">
+            {tr("Taco já seu: convertido em +{n} moedas", { n: fmt(award.convertedCoins) })}
+          </p>
+        ) : award.owned ? (
+          <p className="mt-1 text-xs leading-snug font-bold text-[var(--dim)]">{tr("Você já possui este taco.")}</p>
+        ) : (
+          <>
+            <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-black/55" role="progressbar" aria-valuenow={pct} aria-label={tr("Progresso de fragmentos de {name}", { name: itemName(item) })}>
+              <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] via-[#38bdf8] to-[#f5c542]" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="mt-1 text-xs font-black text-purple-200 tabular-nums">
+              {tr("{a} / {b} fragmentos", { a: fmt(award.progress), b: fmt(award.required) })}
+              {award.canForge ? <span className="text-[var(--gold)]"> — {tr("completo! Forje na tela de Fragmentos.")}</span> : null}
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FragmentProgressBar({ amount, required, label }: { amount: number; required: number; label: string }) {
+  const pct = Math.min(100, Math.round((Math.min(amount, required) / Math.max(1, required)) * 100));
+  return (
+    <div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-black/55" role="progressbar" aria-valuenow={pct} aria-label={label}>
+        <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] via-[#38bdf8] to-[#f5c542]" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="mt-1 text-xs font-black text-purple-200 tabular-nums">{tr("{a} / {b} fragmentos", { a: fmt(amount), b: fmt(required) })}</p>
+    </div>
+  );
+}
+
+/** Tela de Fragmentos (v3.2): os 9 tacos exclusivos, progresso do
+ * servidor, botão Forjar (atômico no servidor) e equipar. */
+function FragmentsScreen({ state, back, toast, goRecharge, go }: { state: GameState; back: () => void; toast: (m: string) => void; goRecharge: () => void; go: (s: Screen) => void }) {
+  const { profile } = state;
+  const queryClient = useQueryClient();
+  const fragmentsQ = useQuery({
+    queryKey: ["fragments", profile.id],
+    queryFn: () => api.getFragments({ profileId: profile.id }),
+  });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["fragments", profile.id] });
+    void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
+  };
+  const forge = useMutation({
+    mutationFn: async (cueId: string) => api.forgeCue({ profileId: profile.id, cueId }),
+    onSuccess: (r) => {
+      const item = itemById(r.cueId);
+      toast(
+        r.convertedCoins > 0
+          ? tr("{name} forjado! Fragmentos restantes viraram +{n} moedas.", { name: itemName(item), n: fmt(r.convertedCoins) })
+          : tr("{name} forjado! Ele já está no seu inventário.", { name: itemName(item) }),
+      );
+      refresh();
+    },
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível forjar agora.")),
+  });
+  const equip = useMutation({
+    mutationFn: async (item: ShopItem) => api.equipItem({ profileId: profile.id, itemId: item.id }),
+    onSuccess: (_r, item) => {
+      toast(tr("{name} equipado!", { name: itemName(item) }));
+      refresh();
+    },
+    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao equipar.")),
+  });
+  const cues: FragmentCueState[] = fragmentsQ.data?.cues ?? [];
+  return (
+    <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+      <ScreenHeader title={tr("Fragmentos de Tacos")} onBack={back} />
+      <WalletRow state={state} goRecharge={goRecharge} />
+      <div className="gg-panel gg-glow mt-4 p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]"><Puzzle size={19} aria-hidden /> {tr("Tacos exclusivos de fragmentos")}</p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          {tr("Estes tacos não estão à venda por moedas nem diamantes. Junte fragmentos e forje o taco quando completar a meta. Fragmento de taco que você já tem vira moedas automaticamente.")}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2 text-[12px] leading-snug font-bold">
+          <button type="button" className="rounded-xl border border-[rgba(168,85,247,0.45)] bg-black/30 px-3 py-2.5 text-left" onClick={() => go("roleta")}>{tr("Roleta de Prêmios")}</button>
+          <button type="button" className="rounded-xl border border-[rgba(56,189,248,0.45)] bg-black/30 px-3 py-2.5 text-left" onClick={() => go("online")}>{tr("Vitórias online")}</button>
+          <button type="button" className="rounded-xl border border-[rgba(245,197,66,0.45)] bg-black/30 px-3 py-2.5 text-left" onClick={() => go("shop")}>{tr("Baú GG na Loja")}</button>
+          <button type="button" className="rounded-xl border border-[rgba(74,222,128,0.45)] bg-black/30 px-3 py-2.5 text-left" onClick={() => go("missions")}>{tr("Missões e eventos")}</button>
+        </div>
+      </div>
+      {fragmentsQ.isError ? (
+        <div className="mt-4"><QueryErrorState message={tr("Não foi possível carregar seus fragmentos.")} onRetry={() => void fragmentsQ.refetch()} retrying={fragmentsQ.isFetching} /></div>
+      ) : fragmentsQ.isPending ? (
+        <div className="gg-panel mt-4 p-5 text-center" role="status"><p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando seus fragmentos…")}</p></div>
+      ) : (
+        <div className="mt-4 grid grid-cols-1 gap-3 min-[620px]:grid-cols-2">
+          {cues.map((cueState) => {
+            const item = itemById(cueState.cueId);
+            const img = ITEM_IMAGES[item.id];
+            const equipped = profile.equippedCue === item.id;
+            const missing = Math.max(0, cueState.required - cueState.amount);
+            return (
+              <article key={item.id} className="gg-panel flex min-w-0 flex-col overflow-hidden" style={cueState.canForge ? { borderColor: "rgba(245,197,66,0.75)" } : undefined}>
+                <div className="relative" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+                  {img ? <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="h-44 w-full object-contain" loading="lazy" /> : <div className="flex h-44 items-center justify-center text-purple-300"><Puzzle size={54} aria-hidden /></div>}
+                  <span className="absolute top-2 left-2 flex h-9 w-9 items-center justify-center rounded-lg text-xl font-black italic" style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[rankOf(item)], border: `2px solid ${RANK_COLORS[rankOf(item)]}` }} aria-label={`Rank ${rankOf(item)}`}>{rankOf(item)}</span>
+                  <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md border border-[rgba(168,85,247,0.7)] bg-black/65 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-purple-200 uppercase"><Puzzle size={11} aria-hidden />{tr("Fragmentos")}</span>
+                </div>
+                <div className="flex flex-1 flex-col p-3.5">
+                  <p className="text-base leading-snug font-black break-words">{itemName(item)}</p>
+                  <span className="mt-1 inline-flex w-fit rounded-md px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap uppercase" style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}>{tr(RARITY_LABELS[item.rarity])}</span>
+                  <p className="mt-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">{itemBlurb(item)}</p>
+                  {item.stats && <div className="mt-2.5"><StatBars stats={item.stats} compact /></div>}
+                  {item.ability && (
+                    <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-snug font-bold" style={{ color: item.ability.color }}>
+                      <Zap size={13} className="mt-0.5 shrink-0" fill="currentColor" aria-hidden />
+                      <span className="min-w-0"><strong>{abilityName(item.ability)}</strong> — {abilityDesc(item.ability)}</span>
+                    </p>
+                  )}
+                  <div className="mt-3">
+                    {cueState.owned ? (
+                      <p className="flex items-center gap-1.5 text-sm font-black text-green-400"><Check size={16} aria-hidden /> {tr("No seu inventário")}</p>
+                    ) : (
+                      <FragmentProgressBar amount={cueState.amount} required={cueState.required} label={tr("Progresso de fragmentos de {name}", { name: itemName(item) })} />
+                    )}
+                    <p className="mt-1 text-[11px] leading-snug font-semibold text-[var(--dim)]">
+                      {cueState.owned
+                        ? tr("Fragmentos novos deste taco viram +{n} moedas cada.", { n: fmt(cueState.dupCoins) })
+                        : cueState.active
+                          ? tr("Meta de forja: {n} fragmentos.", { n: fmt(cueState.required) })
+                          : tr("Este taco não está caindo nas fontes agora, mas seu progresso fica guardado.")}
+                    </p>
+                  </div>
+                  <div className="mt-auto pt-3">
+                    {equipped ? (
+                      <span className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-green-400/50 bg-green-500/15 px-3 py-2.5 text-sm font-black text-green-300"><Check size={16} aria-hidden /> {tr("Equipado")}</span>
+                    ) : cueState.owned ? (
+                      <button type="button" className="gg-btn-primary min-h-11 w-full px-3 py-2.5 text-sm disabled:opacity-45" disabled={equip.isPending} onClick={() => equip.mutate(item)}>{tr("Equipar {name}", { name: itemName(item) })}</button>
+                    ) : cueState.canForge ? (
+                      <button type="button" className="gg-btn-gold flex min-h-11 w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm disabled:opacity-45" disabled={forge.isPending} onClick={() => forge.mutate(item.id)}><Puzzle size={16} aria-hidden /> {forge.isPending ? tr("Forjando…") : tr("Forjar {name}", { name: itemName(item) })}</button>
+                    ) : (
+                      <span className="flex min-h-11 items-center justify-center rounded-xl border border-[var(--border)] bg-black/30 px-3 py-2.5 text-center text-sm font-black text-[var(--dim)]">{tr("Faltam {n} fragmentos", { n: fmt(missing) })}</span>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Fotos com requisito (Versão 2.60): texto do requisito para exibir
 // na loja e no perfil — o desbloqueio de verdade é do servidor
@@ -2132,6 +2306,7 @@ function GameScreen({
                   cueGlow: oppItem.cueGlow,
                   cueShape: oppItem.cueShape,
                   cueDesign: oppItem.cueDesign,
+                  cueItemId: oppItem.id,
                 }
               : { cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" } };
             eng?.prepareOpponentCue(oppStyle);
@@ -2232,6 +2407,7 @@ function GameScreen({
             cueGlow: oppItem.cueGlow,
             cueShape: oppItem.cueShape,
             cueDesign: oppItem.cueDesign,
+            cueItemId: oppItem.id,
           }
         : { cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" } };
       eng.prepareOpponentCue(oppStyle);
@@ -2830,6 +3006,7 @@ function GameScreen({
   // Versão 2.48 (aposta): o líquido da aposta vem no myRewards ao
   // vivo (o recordMatch local não tem esse campo — por isso o cast).
   const liveWagerNet = (rewards as unknown as { wager?: number } | null)?.wager ?? 0;
+  const liveFragment = (rewards as unknown as { fragment?: FragmentAward | null } | null)?.fragment ?? null;
 
   return (
     <div
@@ -2866,22 +3043,11 @@ function GameScreen({
           className="h-[52px] w-auto object-contain"
           style={{ filter: "drop-shadow(0 3px 8px rgba(0,0,0,0.6))" }}
         />
-        <div className="flex items-center gap-1.5 justify-self-end">
-          <button
-            type="button"
-            aria-label={tr("Opções da partida")}
-            className="flex h-10 w-10 items-center justify-center rounded-2xl text-white"
-            style={{
-              background: "linear-gradient(155deg, rgba(124,58,237,0.55), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
-              border: "1.5px solid rgba(168,85,247,0.65)",
-              boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
-            }}
-            onClick={openMenu}
-          >
-            <MoreHorizontal size={20} aria-hidden />
-          </button>
-          
-        </div>
+        {/* v3.1 (pedido do Tiago): sem os 3 pontinhos no topo — o
+            botão de pausa da coluna lateral já abre o mesmo menu
+            (openMenu), com tudo que estava aqui. Espaçador mantém o
+            logo centrado. */}
+        <span className="h-10 w-10 justify-self-end" aria-hidden />
       </div>
 
       {/* player plates with the 0-0 score between them, like the
@@ -3602,6 +3768,7 @@ function GameScreen({
                     {fmt(liveWagerNet)} {tr("moedas")}
                   </p>
                 )}
+                {liveFragment && <FragmentAwardCard award={liveFragment} />}
                 {rewards.unlocked.map((id) => {
                   const def = ACHIEVEMENTS.find((a) => a.id === id);
                   return def ? (
@@ -3734,6 +3901,7 @@ function buildMatchConfig(
     cueGlow: cue.cueGlow,
     cueShape: cue.cueShape,
     cueDesign: cue.cueDesign,
+    cueItemId: cue.id,
     fxColor: fx.fxColor ?? "",
     fxKind: fxKindOf(fx),
     cueStats: cue.stats,
@@ -4144,7 +4312,7 @@ function Lobby({
         <div className="flex items-center gap-3">
           <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => go("profile")} aria-label={tr("Abrir meu perfil")}>
             <AvatarBadge avatarKey={profile.avatar} size={52} frame={frameCss} frameArt={frameArt} crown={frameCrown} christmas={frameChristmas} photoUrl={profile.photoUrl} />
-            <span className="min-w-0 flex-1 truncate leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 13 : profile.name.length > 11 ? 15 : 18 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} vip={profile.vipActive} /></span>
+            <span className="min-w-0 flex-1 leading-tight font-black" style={{ fontSize: profile.name.length > 14 ? 12 : profile.name.length > 11 ? 14 : 16 }}><PlayerName name={profile.name} badgeRole={badgeRoleOfProfile(profile)} badgeSize={17} vip={profile.vipActive} /></span>
           </button>
           {/* notifications + settings tucked into ONE small pill cluster
               at the end of the name row (Versão 2.14): two compact 36px
@@ -4401,8 +4569,8 @@ function Lobby({
         >
           <span className="flex flex-col gap-2">
             <span className="flex items-center gap-2">
-              {bigBall(9, 40)}
-              <span className="block text-base leading-tight font-black tracking-wide">9 BALL</span>
+              {bigBall(9, 32)}
+              <span className="block text-[13px] leading-tight font-black tracking-normal whitespace-nowrap">9 BALL</span>
             </span>
             <span className="block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Corrida até a 9, na ordem")}</span>
           </span>
@@ -4425,15 +4593,15 @@ function Lobby({
               <span
                 className="flex shrink-0 items-center justify-center rounded-full"
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: 32,
+                  height: 32,
                   background: "radial-gradient(circle at 34% 30%, #ffe9a8, #f5c542 55%, #b97f10)",
                   boxShadow: "0 8px 18px rgba(0,0,0,0.5), inset 0 -4px 8px rgba(0,0,0,0.3)",
                 }}
               >
-                <Trophy size={20} className="text-[#5c3d05]" fill="#f5c542" aria-hidden />
+                <Trophy size={17} className="text-[#5c3d05]" fill="#f5c542" aria-hidden />
               </span>
-              <span className="gg-gold-text block min-w-0 text-[13px] leading-tight font-black tracking-normal min-[380px]:text-base min-[380px]:tracking-wide">{tr("TORNEIO")}</span>
+              <span className="gg-gold-text block min-w-0 text-[12px] leading-tight font-black tracking-normal whitespace-nowrap">{tr("TORNEIO")}</span>
             </span>
             <span className="block text-[11px] leading-tight font-bold text-[var(--dim)]">{tr("Semanal · prêmio de 5K moedas")}</span>
           </span>
@@ -4570,6 +4738,7 @@ function Lobby({
         {menuBtn(tr("Ranking"), <Trophy size={24} />, () => go("ranking"))}
         {menuBtn(tr("Liga"), <Crown size={24} />, () => go("liga"))}
         {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"), state.achievements.length, "green")}
+        {menuBtn(tr("Fragmentos"), <Puzzle size={24} />, () => go("fragmentos"))}
         {menuBtn(tr("Anúncios"), <Clapperboard size={24} />, () => go("ads"))}
         {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"), friendsOnline, "green", chatUnread)}
         {menuBtn(tr("Perfil"), <User size={24} />, () => go("profile"))}
@@ -4810,7 +4979,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.0</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.2</p>
         </Modal>
       )}
     </div>
@@ -5195,7 +5364,7 @@ function OnlineScreen({
             <div className="mx-auto mt-3 flex max-w-xs items-center gap-3 rounded-xl border border-[var(--border)] bg-black/30 p-3 text-left">
               <AvatarBadge avatarKey={opponent.avatar} size={52} frame="transparent" photoUrl={opponent.photoUrl || undefined} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-black"><PlayerName name={opponent.name} badgeRole={opponent.badgeRole} /></p>
+                <p className="leading-tight font-black"><PlayerName name={opponent.name} badgeRole={opponent.badgeRole} /></p>
                 <p className="text-xs font-bold text-[var(--dim)]">
                   {tr("Nv. {level}", { level: fmt(opponent.level) })} · {mode === "8ball" ? "8 Ball" : "9 Ball"}
                 </p>
@@ -5320,7 +5489,7 @@ function OnlineScreen({
             <div className="mx-auto mt-3 flex max-w-xs items-center gap-3 rounded-xl border border-[var(--border)] bg-black/30 p-3 text-left">
               <AvatarBadge avatarKey={invite.guest.avatar} size={52} frame="transparent" photoUrl={invite.guest.photoUrl || undefined} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-black"><PlayerName name={invite.guest.name} badgeRole={invite.guest.badgeRole} /></p>
+                <p className="leading-tight font-black"><PlayerName name={invite.guest.name} badgeRole={invite.guest.badgeRole} /></p>
                 <p className="text-xs font-bold text-[var(--dim)]">
                   {tr("Nv. {level}", { level: invite.guest.level })} · {invite.mode === "9ball" ? "9 Ball" : "8 Ball"}
                 </p>
@@ -5979,7 +6148,7 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
   const [view, setView] = useState<PremiumView | null>(null);
   const [order, setOrder] = useState<{ orderId: number; payLink: string; amountCents: number } | null>(null);
   const [opening, setOpening] = useState(false);
-  const [prize, setPrize] = useState<{ prizeLabel: string; amount: number; converted: boolean; prizeKind: string } | null>(null);
+  const [prize, setPrize] = useState<{ prizeLabel: string; amount: number; converted: boolean; prizeKind: string; fragment?: FragmentAward | null } | null>(null);
   const q = useQuery({
     queryKey: ["premium-shop", profile.id],
     queryFn: () => api.getPremiumShop({ profileId: profile.id }),
@@ -6054,8 +6223,10 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
       ? tr("{n} moedas", { n: fmt(p.amount) })
       : p.kind === "gems"
         ? tr("{n} diamantes", { n: fmt(p.amount) })
-        : p.kind === "item-raro"
-          ? tr("Item raro")
+        : p.kind === "fragment"
+          ? tr(p.amount === 1 ? "{n} fragmento de taco" : "{n} fragmentos de taco", { n: fmt(p.amount) })
+          : p.kind === "item-raro"
+            ? tr("Item raro")
           : p.kind === "item-epico"
             ? tr("Item épico")
             : tr("Item lendário");
@@ -6091,18 +6262,20 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
               ? tr("Ativo — {n} dias restantes", { n: vipDaysLeft })
               : tr("{n} diamantes por dia e muito mais", { n: fmt(config.vip.dailyGems) })}
           </p>
-          <p className="mt-1.5 text-sm font-black text-[var(--gold)]">{fmtBrl(config.vip.priceCents)} <span className="text-[11px] text-[var(--dim)]">/ {config.vip.days} {tr("dias")}</span></p>
+          <p className="mt-1.5 flex flex-col text-sm leading-tight font-black whitespace-nowrap text-[var(--gold)]"><span>{fmtBrl(config.vip.priceCents)}</span><span className="text-[11px] text-[var(--dim)]">/ {config.vip.days} {tr("dias")}</span></p>
         </button>
         {data.starterAvailable ? (
           <button type="button" onClick={() => { setView("starter"); setOrder(null); }} className="min-w-0 rounded-2xl border border-[rgba(34,211,238,0.55)] bg-[linear-gradient(160deg,rgba(34,211,238,0.18),rgba(124,58,237,0.25))] p-2.5 text-left">
             <Gift size={20} className="text-cyan-300" aria-hidden />
             <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
             <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única da primeira compra")}</p>
-            <p className="mt-1.5 text-sm font-black text-cyan-200">
+            {/* v3.1: preços empilhados — lado a lado o "R$ 4,99"
+                vazava por cima do cartão do Baú com fonte maior */}
+            <p className="mt-1.5 flex flex-col text-sm leading-tight font-black whitespace-nowrap text-cyan-200">
               {config.starter.compareCents > config.starter.priceCents && (
-                <span className="mr-1.5 text-[11px] text-[var(--dim)] line-through">{fmtBrl(config.starter.compareCents)}</span>
+                <span className="text-[11px] text-[var(--dim)] line-through">{fmtBrl(config.starter.compareCents)}</span>
               )}
-              {fmtBrl(config.starter.priceCents)}
+              <span>{fmtBrl(config.starter.priceCents)}</span>
             </p>
           </button>
         ) : (
@@ -6189,7 +6362,8 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
               <div className="mt-2">
                 <p className="text-xs font-black tracking-wide text-[var(--dim)] uppercase">{tr("Você ganhou")}</p>
                 <p className="text-xl font-black text-[var(--gold)]">{tr(prize.prizeLabel)}</p>
-                {prize.converted && (
+                {prize.fragment && <FragmentAwardCard award={prize.fragment} />}
+                {prize.converted && !prize.fragment && (
                   <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
                     {tr("Item repetido convertido em {n} {unit}.", { n: fmt(prize.amount), unit: prize.prizeKind === "item-lendario" ? tr("diamantes") : tr("moedas") })}
                   </p>
@@ -6420,7 +6594,7 @@ function PhrasesShopSection({
   );
 }
 
-function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: GameState; back: () => void; toast: (m: string) => void; goAds: () => void; goPass: () => void; goRecharge: () => void }) {
+function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments }: { state: GameState; back: () => void; toast: (m: string) => void; goAds: () => void; goPass: () => void; goRecharge: () => void; goFragments: () => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<ShopItem["category"] | "frases">("tacos");
@@ -6473,6 +6647,11 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao equipar.")),
   });
+  const fragmentsQ = useQuery({
+    queryKey: ["fragments", profile.id],
+    queryFn: () => api.getFragments({ profileId: profile.id }),
+  });
+  const fragmentByCue = new Map((fragmentsQ.data?.cues ?? []).map((c) => [c.cueId, c]));
 
   const RARITY_ORDER: Record<Rarity, number> = { comum: 0, raro: 1, epico: 2, lendario: 3 };
   const inCurrency = (i: ShopItem) => (currency === "gems" ? i.currency === "gems" : i.currency !== "gems");
@@ -6492,11 +6671,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
     (!i.carnival || carnivalActive || owned.has(i.id));
   const FOTO_ORDER = ["foto-campeao-gg", "foto-vice-campeao-gg", "foto-3-lugar-gg", "foto-veterano-gg", "foto-mestre-gg", "foto-lenda-gg", "foto-moderador-gg", "foto-dono-gg"];
   const tabItems = getShopItems()
-    .filter((i) => visibleItem(i) && i.category === tab && (tab === "fotos" ? true : inCurrency(i)))
+    .filter((i) => visibleItem(i) && i.category === tab && (tab === "fotos" || i.fragmentOnly ? true : inCurrency(i)))
     .sort((a, b) =>
       tab === "fotos"
         ? FOTO_ORDER.indexOf(a.id) - FOTO_ORDER.indexOf(b.id)
-        : RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] || a.price - b.price,
+        : Number(a.fragmentOnly ?? false) - Number(b.fragmentOnly ?? false) ||
+          RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity] ||
+          (a.fragmentCost ?? a.price) - (b.fragmentCost ?? b.price),
     );
   const items = tabItems.filter((i) =>
     filter === "todas"
@@ -6530,10 +6711,10 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
   // Fotos não têm preço: fora dos contadores de moeda. Assim a soma das
   // abas (sem Fotos) bate com o total da parte Moedas/Diamantes.
   const coinsCount =
-    getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency !== "gems").length +
+    getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && !i.fragmentOnly && i.currency !== "gems").length +
     phraseList.filter((ph) => !ph.free && ph.currency === "coins").length;
   const gemsCount =
-    getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && i.currency === "gems").length +
+    getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && !i.fragmentOnly && i.currency === "gems").length +
     phraseList.filter((ph) => !ph.free && ph.currency === "gems").length;
 
   const preview = (item: ShopItem) => {
@@ -6693,7 +6874,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           const count =
             t.id === "frases"
               ? phrasesInCurrency
-              : getShopItems().filter((i) => visibleItem(i) && i.category === t.id && (t.id === "fotos" ? true : inCurrency(i))).length;
+              : getShopItems().filter((i) => visibleItem(i) && i.category === t.id && (t.id === "fotos" || i.fragmentOnly ? true : inCurrency(i))).length;
           return (
             <button
               key={t.id}
@@ -6806,7 +6987,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
           </div>
           <p className="p-3 text-center text-sm font-black">
             {itemName(selected)}
-            {selected.eventOnly ? tr(" — apenas em eventos") : selected.rewardOnly ? (selected.christmas ? tr(" — recompensa das missões de Natal") : tr(" — recompensa final de Assistir e Ganhar")) : selected.locked ? tr(" — foto do jogo, não está à venda") : ""}
+            {selected.fragmentOnly ? tr(" — exclusivo de fragmentos") : selected.eventOnly ? tr(" — apenas em eventos") : selected.rewardOnly ? (selected.christmas ? tr(" — recompensa das missões de Natal") : tr(" — recompensa final de Assistir e Ganhar")) : selected.locked ? tr(" — foto do jogo, não está à venda") : ""}
           </p>
         </div>
       )}
@@ -6892,6 +7073,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 <span className="text-green-400">{tr("Equipado agora")}</span>
               ) : owned.has(selected.id) ? (
                 <span className="text-sky-300">{tr("No seu inventário")}</span>
+              ) : selected.fragmentOnly ? (
+                <span className="text-purple-300">{tr("Exclusivo de fragmentos")}</span>
               ) : selected.eventOnly ? (
                 <span className="text-sky-300">{tr("Apenas em eventos")}</span>
               ) : selected.passOnly ? (
@@ -6906,6 +7089,19 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
             </span>
           </div>
           <p className="mt-2 text-sm leading-relaxed font-semibold text-[var(--dim)]">{itemBlurb(selected)}</p>
+          {selected.fragmentOnly && !owned.has(selected.id) && (() => {
+            const frag = fragmentByCue.get(selected.id);
+            const required = frag?.required ?? selected.fragmentCost ?? 0;
+            const amount = frag?.amount ?? 0;
+            return (
+              <div className="mt-3 rounded-xl border border-[rgba(168,85,247,0.55)] bg-[rgba(124,58,237,0.14)] p-3">
+                <FragmentProgressBar amount={amount} required={required} label={tr("Progresso de fragmentos de {name}", { name: itemName(selected) })} />
+                <button type="button" className="gg-btn-gold mt-2.5 flex min-h-11 w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm" onClick={goFragments}>
+                  <Puzzle size={16} aria-hidden /> {frag?.canForge ? tr("Forjar agora") : tr("Ver fragmentos e forjar")}
+                </button>
+              </div>
+            );
+          })()}
           {!owned.has(selected.id) && ((selected.carnival && !carnivalActive) || (selected.christmas && !christmasActive)) && (
             <p className="mt-3 flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
               <Lock size={15} aria-hidden />
@@ -6914,7 +7110,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 : tr("Item de Natal — à venda só durante o evento de Natal.")}
             </p>
           )}
-          {!owned.has(selected.id) && !selected.locked && !selected.eventOnly && !selected.passOnly && !selected.rewardOnly && !(selected.carnival && !carnivalActive) && !(selected.christmas && !christmasActive) && (
+          {!owned.has(selected.id) && !selected.fragmentOnly && !selected.locked && !selected.eventOnly && !selected.passOnly && !selected.rewardOnly && !(selected.carnival && !carnivalActive) && !(selected.christmas && !christmasActive) && (
             (selected.currency === "gems" ? profile.gems : profile.coins) >= selected.price ? (
               <button
                 type="button"
@@ -7052,6 +7248,11 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                     <PartyPopper size={11} aria-hidden />{tr("Carnaval")}
                   </span>
                 )}
+                {item.fragmentOnly && (
+                  <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md border border-[rgba(168,85,247,0.75)] bg-black/70 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-purple-200 uppercase">
+                    <Puzzle size={11} aria-hidden />{tr("Fragmentos")}
+                  </span>
+                )}
                 {item.id === "cue-gold" && profile.trialCueUntil > Date.now() && (
                   <span className="absolute right-2 bottom-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-black text-[var(--gold)]">
                     {tr("Teste ativo: {n} min", { n: Math.max(1, Math.ceil((profile.trialCueUntil - Date.now()) / 60000)) })}
@@ -7059,15 +7260,17 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                 )}
               </button>
               <div className="flex flex-1 flex-col p-2.5 pt-1">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="min-w-0 text-sm leading-snug font-black break-words">{itemName(item)}</p>
-                  <span
-                    className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase"
-                    style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}
-                  >
-                    {tr(RARITY_LABELS[item.rarity])}
-                  </span>
-                </div>
+                {/* v3.1 (prints do Tiago): o selo LENDÁRIO ao lado
+                    espremia o nome e ele quebrava no meio da palavra
+                    ("Mold/ura", "Diam/ond", "Kata/na"). Nome na largura
+                    toda, quebrando só entre palavras; selo embaixo. */}
+                <p className="text-sm leading-snug font-black">{itemName(item)}</p>
+                <span
+                  className="mt-1 inline-flex w-fit shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap uppercase"
+                  style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}
+                >
+                  {tr(RARITY_LABELS[item.rarity])}
+                </span>
                 <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{itemBlurb(item)}</p>
                 {tempById.has(item.id) && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-black text-[var(--gold)]">
@@ -7094,6 +7297,20 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge }: { state: 
                     <button type="button" className="gg-btn-primary w-full px-3 py-2 text-sm" onClick={() => equip.mutate(item)} disabled={equip.isPending}>
                       {tr("Equipar")}
                     </button>
+                  ) : item.fragmentOnly ? (
+                    (() => {
+                      const frag = fragmentByCue.get(item.id);
+                      const required = frag?.required ?? item.fragmentCost ?? 0;
+                      const amount = frag?.amount ?? 0;
+                      return (
+                        <div>
+                          <FragmentProgressBar amount={amount} required={required} label={tr("Progresso de fragmentos de {name}", { name: itemName(item) })} />
+                          <button type="button" className="gg-btn-gold mt-2 flex min-h-11 w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goFragments}>
+                            <Puzzle size={15} aria-hidden /> {frag?.canForge ? tr("Forjar") : tr("Ver fragmentos")}
+                          </button>
+                        </div>
+                      );
+                    })()
                   ) : item.eventOnly ? (
                     <span className="flex items-center gap-1.5 text-sm font-black text-sky-300">
                       <Lock size={15} />{tr("Apenas em eventos")}</span>
@@ -8001,6 +8218,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   const [rotation, setRotation] = useState(0);
   const [spinning, setSpinning] = useState(false);
   const [wonPrize, setWonPrize] = useState<RoulettePrizeT | null>(null);
+  const [wonFragment, setWonFragment] = useState<FragmentAward | null>(null);
   const [adOpen, setAdOpen] = useState(false);
   const [adSecs, setAdSecs] = useState(5);
   const [nativeAdBusy, setNativeAdBusy] = useState(false);
@@ -8154,6 +8372,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       const currentMod = ((rotation % 360) + 360) % 360;
       const delta = (((targetMod - currentMod) % 360) + 360) % 360;
       setWonPrize(null);
+      setWonFragment(null);
       setSpinning(true);
       setRotation(rotation + 5 * 360 + delta);
       // som do giro: um tique por segmento que passa (acompanhando a
@@ -8162,6 +8381,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       spinTimer.current = window.setTimeout(() => {
         setSpinning(false);
         setWonPrize(r.prize);
+        setWonFragment(r.fragment);
         invalidate();
       }, 5650);
     },
@@ -8272,7 +8492,9 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   const prizeLabel = (p: RoulettePrizeT) =>
     p.kind === "coins"
       ? tr("{n} moedas", { n: fmt(p.amount) })
-      : tr(p.amount === 1 ? tr("{n} diamante") : tr("{n} diamantes"), { n: fmt(p.amount) });
+      : p.kind === "fragment"
+        ? tr(p.amount === 1 ? "{n} fragmento de taco" : "{n} fragmentos de taco", { n: fmt(p.amount) })
+        : tr(p.amount === 1 ? "{n} diamante" : "{n} diamantes", { n: fmt(p.amount) });
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
@@ -8352,11 +8574,11 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
                       dominantBaseline="middle"
                       transform={`rotate(${mid + flip} ${up.x} ${up.y})`}
                       fill="#ffffff"
-                      fontSize={p.kind === "coins" ? 8.5 : 6.2}
+                      fontSize={p.kind === "coins" ? 8.5 : p.kind === "fragment" ? 5.8 : 6.2}
                       fontWeight="800"
                       style={{ paintOrder: "stroke", stroke: "rgba(0,0,0,0.5)", strokeWidth: 2.5 }}
                     >
-                      {p.kind === "coins" ? tr("MOEDAS") : tr("DIAMANTES")}
+                      {p.kind === "coins" ? tr("MOEDAS") : p.kind === "fragment" ? tr("FRAGMENTO") : tr("DIAMANTES")}
                     </text>
                   </g>
                 );
@@ -8381,7 +8603,8 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
             <p className="flex items-center justify-center gap-1.5 text-base font-black text-[var(--gold)]">
               <Sparkles size={17} aria-hidden /> {tr("Você ganhou {prize}!", { prize: prizeLabel(wonPrize) })}
             </p>
-            <p className="mt-0.5 text-xs font-bold text-[var(--dim)]">{tr("O prêmio já entrou na sua carteira.")}</p>
+            <p className="mt-0.5 text-xs font-bold text-[var(--dim)]">{wonFragment ? tr("O fragmento já entrou no seu progresso.") : tr("O prêmio já entrou na sua carteira.")}</p>
+            {wonFragment && <FragmentAwardCard award={wonFragment} />}
           </div>
         )}
         {spins <= 0 && !spinning && (
@@ -8466,6 +8689,8 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
               <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-black">
                 {p.kind === "coins" ? (
                   <Coins size={15} className="shrink-0 text-[var(--gold)]" aria-hidden />
+                ) : p.kind === "fragment" ? (
+                  <Puzzle size={15} className="shrink-0 text-purple-300" aria-hidden />
                 ) : (
                   <Gem size={15} className="shrink-0 text-sky-300" aria-hidden />
                 )}
@@ -9804,34 +10029,51 @@ function achIconShared(icon: string, size: number) {
   return <Trophy size={size} aria-hidden />;
 }
 
-/** Grade de troféus (conquistas): desbloqueadas em dourado, bloqueadas
- * em cinza com cadeado. */
+/** Grade de troféus (v3.2): arte própria GG por conquista, acesa
+ * quando conquistada e cinza com cadeado quando bloqueada. O nome
+ * fica inteiro dentro do cartão, quebrando só entre palavras, mesmo
+ * com a fonte maior do Android em 360/390px. */
 function AchievementsGrid({ achievements }: { achievements: string[] }) {
   return (
-    <div className="mt-2 grid grid-cols-5 gap-1.5">
+    <div className="mt-2 grid grid-cols-3 gap-2 min-[560px]:grid-cols-5">
       {ACHIEVEMENTS.map((a) => {
         const unlocked = achievements.includes(a.id);
+        const title = tr(a.title);
+        const longestWord = Math.max(...title.split(/\s+/).map((w) => w.length));
+        const art = TROPHY_IMAGES[a.id];
         return (
           <div
             key={a.id}
-            title={tr("{title} — {desc}", { title: tr(a.title), desc: tr(a.desc) })}
-            className="flex flex-col items-center gap-1 rounded-xl border p-2 text-center"
+            title={tr("{title} — {desc}", { title, desc: tr(a.desc) })}
+            className="flex min-w-0 flex-col items-center gap-1 overflow-hidden rounded-xl border p-2 text-center"
             style={{
-              borderColor: unlocked ? "rgba(245,197,66,0.5)" : "var(--border)",
+              borderColor: unlocked ? "rgba(245,197,66,0.55)" : "var(--border)",
               background: unlocked ? "rgba(245,197,66,0.08)" : "rgba(0,0,0,0.25)",
               color: unlocked ? "var(--gold)" : "var(--dim)",
-              opacity: unlocked ? 1 : 0.55,
             }}
           >
-            {unlocked ? achIconShared(a.icon, 20) : <Lock size={18} aria-hidden />}
-            <span className="text-[10px] leading-tight font-black">{tr(a.title)}</span>
+            <span className="relative flex h-14 w-14 shrink-0 items-center justify-center" aria-hidden>
+              {art ? (
+                <img src={art} alt="" className="h-14 w-14 object-contain" style={unlocked ? undefined : { filter: "grayscale(1)", opacity: 0.45 }} loading="lazy" />
+              ) : unlocked ? achIconShared(a.icon, 30) : <span style={{ opacity: 0.45 }}>{achIconShared(a.icon, 30)}</span>}
+              {!unlocked && (
+                <span className="absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full border border-white/25 bg-black/80 text-white">
+                  <Lock size={11} aria-hidden />
+                </span>
+              )}
+            </span>
+            <span
+              className="w-full min-w-0 leading-tight font-black tracking-tight [overflow-wrap:normal] [word-break:normal] [hyphens:none]"
+              style={{ fontSize: longestWord > 10 || title.length > 16 ? 8 : longestWord > 8 || title.length > 12 ? 9 : 10 }}
+            >
+              {title}
+            </span>
           </div>
         );
       })}
     </div>
   );
 }
-
 
 /** Card de perfil de outro jogador (Versão 2.55): modal aberto a partir
  * do Ranking Global (tocar no nome) ou do histórico de partidas (tocar no
@@ -10076,10 +10318,12 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
         {state.matchHistory.length === 0 && (
           <p className="px-4 py-3 text-sm font-semibold text-[var(--dim)]">{tr("Nenhuma partida registrada ainda. Jogue uma partida de 8 Ball ou 9 Ball e ela aparece aqui.")}</p>
         )}
-        {state.matchHistory.map((m) => (
+        {state.matchHistory.slice(0, 5).map((m) => (
           <div key={m.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold">
+            <div className="min-w-0 flex-1">
+              {/* v3.1: nome do adversário inteiro, sem reticências —
+                  a linha quebra entre palavras com fonte maior */}
+              <p className="text-sm leading-snug font-bold">
                 <span className={m.won ? "text-green-400" : "text-red-400"}>{m.won ? tr("Vitória") : tr("Derrota")}</span>
                 {" • "}
                 {m.mode === "9ball" ? "9 Ball" : "8 Ball"}
@@ -10103,10 +10347,11 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
                   ""
                 )}
               </p>
-              <p className="text-[11px] font-semibold text-[var(--dim)]">
-                {new Date(m.createdAt).toLocaleDateString(getLocale())} • {fmt(m.ballsPotted)}{" "}
-                {m.ballsPotted === 1 ? tr("bola encaçapada") : tr("bolas encaçapadas")} • +{fmt(m.xpEarned)} XP •{" "}
-                {m.origin === "online" ? tr("Online") : m.origin === "local" ? tr("Local") : tr("IA")}
+              <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-[11px] leading-snug font-semibold text-[var(--dim)]">
+                <span className="whitespace-nowrap">{new Date(m.createdAt).toLocaleDateString(getLocale())} •</span>
+                <span className="whitespace-nowrap">{fmt(m.ballsPotted)} {m.ballsPotted === 1 ? tr("bola encaçapada") : tr("bolas encaçapadas")} •</span>
+                <span className="whitespace-nowrap">+{fmt(m.xpEarned)} XP •</span>
+                <span className="whitespace-nowrap">{m.origin === "online" ? tr("Online") : m.origin === "local" ? tr("Local") : tr("IA")}</span>
               </p>
             </div>
             {m.coinsEarned > 0 && (
@@ -10205,9 +10450,11 @@ function ChristmasScreen({
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao resgatar.")),
   });
+  const [fragmentAward, setFragmentAward] = useState<FragmentAward | null>(null);
   const claimMission = useMutation({
     mutationFn: async (missionId: string) => api.claimChristmasMission({ profileId: profile.id, missionId }),
     onSuccess: (r) => {
+      setFragmentAward(r.fragment);
       const parts: string[] = [];
       if (r.rewardCoins > 0) parts.push(`+${fmt(r.rewardCoins)} ${tr("moedas")}`);
       if (r.rewardGems > 0) parts.push(`+${fmt(r.rewardGems)} ${tr("diamantes")}`);
@@ -10288,6 +10535,7 @@ function ChristmasScreen({
       <h2 className="mt-5 flex items-center gap-2 text-base font-black">
         <Target size={18} className="text-[#f5c542]" aria-hidden /> {tr(isNatal ? "Missões de Natal" : "Missões do evento")}
       </h2>
+      {fragmentAward && <FragmentAwardCard award={fragmentAward} />}
       <div className="mt-2 flex flex-col gap-2.5">
         {christmas.missions.map((m) => {
           const text = CHRISTMAS_MISSION_TEXT[m.missionId] ?? { title: m.missionId, desc: "" };
@@ -10311,6 +10559,9 @@ function ChristmasScreen({
                   )}
                   {m.itemId && (
                     <span className="flex items-center gap-1 text-[#fca5a5]"><TreePine size={14} aria-hidden /> {itemName(itemById(m.itemId))}</span>
+                  )}
+                  {(m.rewardFragments ?? 0) > 0 && (
+                    <span className="flex items-center gap-1 text-purple-300"><Puzzle size={14} aria-hidden /> +{fmt(m.rewardFragments ?? 0)} {tr((m.rewardFragments ?? 0) === 1 ? "fragmento" : "fragmentos")}{m.fragmentCueId ? ` — ${itemName(itemById(m.fragmentCueId))}` : ""}</span>
                   )}
                 </div>
               </div>
@@ -10376,7 +10627,7 @@ function ChristmasScreen({
                 </span>
               </span>
               <span className="block p-2.5">
-                <span className="block truncate text-sm font-black">{itemName(item)}</span>
+                <span className="block text-sm leading-snug font-black">{itemName(item)}</span>
                 <span className="mt-0.5 block text-xs font-black tabular-nums">
                   {has ? (
                     <span className="text-green-400">{tr("No seu inventário")}</span>
@@ -10676,9 +10927,11 @@ function RankingScreen({ state, back, go, toast }: { state: GameState; back: () 
 function MissionsScreen({ state, back, toast }: { state: GameState; back: () => void; toast: (m: string) => void }) {
   const { profile } = state;
   const queryClient = useQueryClient();
+  const [fragmentAward, setFragmentAward] = useState<FragmentAward | null>(null);
   const claim = useMutation({
     mutationFn: async (missionId: string) => api.claimMission({ profileId: profile.id, missionId }),
     onSuccess: (r) => {
+      setFragmentAward(r.fragment);
       toast(tr(r.rewardCurrency === "gems" ? tr("Missão coletada: +{n} diamantes!") : tr("Missão coletada: +{n} moedas!"), { n: fmt(r.reward) }));
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
     },
@@ -10733,6 +10986,10 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
       <ScreenHeader title={tr("Missões")} onBack={back} />
+      {fragmentAward && <FragmentAwardCard award={fragmentAward} />}
+      <p className="mt-3 flex items-center gap-1.5 rounded-xl border border-[rgba(168,85,247,0.45)] bg-[rgba(124,58,237,0.14)] px-3 py-2 text-xs leading-snug font-bold text-purple-200">
+        <Puzzle size={15} className="shrink-0" aria-hidden /> {tr("Coletar missões também pode render fragmento de taco.")}
+      </p>
       {section("diaria", tr("Missões diárias"))}
       {section("semanal", tr("Missões semanais"))}
       <p className="mt-4 text-center text-xs font-semibold text-[var(--dim)]">{tr("Missões diárias renovam à meia-noite; semanais, toda segunda-feira.")}</p>
@@ -10804,12 +11061,19 @@ function AchievementsScreen({ state, back }: { state: GameState; back: () => voi
         {ACHIEVEMENTS.map((a) => {
           const has = unlocked.has(a.id);
           return (
-            <div key={a.id} className="gg-panel flex min-w-0 flex-col gap-2 p-3" style={has ? undefined : { opacity: 0.65 }}>
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface2)]">
-                {iconFor(a.icon)}
+            <div key={a.id} className="gg-panel flex min-w-0 flex-col gap-2 overflow-hidden p-3" style={has ? { borderColor: "rgba(245,197,66,0.45)" } : undefined}>
+              <span className="relative flex h-20 w-20 shrink-0 items-center justify-center" aria-hidden>
+                {TROPHY_IMAGES[a.id] ? (
+                  <img src={TROPHY_IMAGES[a.id]} alt="" className="h-20 w-20 object-contain" style={has ? undefined : { filter: "grayscale(1)", opacity: 0.45 }} loading="lazy" />
+                ) : iconFor(a.icon)}
+                {!has && (
+                  <span className="absolute right-0 bottom-0 flex h-6 w-6 items-center justify-center rounded-full border border-white/25 bg-black/80 text-white">
+                    <Lock size={13} aria-hidden />
+                  </span>
+                )}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="font-black">{tr(a.title)}</p>
+                <p className="leading-tight font-black tracking-tight [overflow-wrap:normal] [word-break:normal] [hyphens:none]">{tr(a.title)}</p>
                 <p className="text-xs font-semibold text-[var(--dim)]">{compactTextNumbers(tr(a.desc))}</p>
                 {has ? (
                   <p className="mt-0.5 text-xs font-black text-green-400">{tr("Desbloqueada")}</p>
@@ -10924,7 +11188,7 @@ function BracketView({ bracket, profileName, badgeByName }: { bracket: BracketMa
               : "bg-black/30"
         } ${name === profileName ? "ring-1 ring-[var(--accent)]" : ""}`}
       >
-        <span className="min-w-0 truncate">{waiting ? tr("Aguardando jogador") : <PlayerName name={name} badgeRole={badgeByName?.get(name) ?? "player"} badgeSize={12} />}</span>
+        <span className="min-w-0 leading-tight">{waiting ? tr("Aguardando jogador") : <PlayerName name={name} badgeRole={badgeByName?.get(name) ?? "player"} badgeSize={12} />}</span>
         {won && <Trophy size={13} className="shrink-0" aria-label={tr("Vencedor")} />}
       </span>
     );
@@ -11587,7 +11851,11 @@ function AppShell() {
           goAds={() => setScreen("ads")}
           goPass={() => setScreen("passe")}
           goRecharge={() => setScreen("recarga")}
+          goFragments={() => setScreen("fragmentos")}
         />
+      )}
+      {screen === "fragmentos" && (
+        <FragmentsScreen state={state} back={() => setScreen("lobby")} toast={toast} goRecharge={() => setScreen("recarga")} go={setScreen} />
       )}
       {screen === "recarga" && (
         <RechargeScreen state={state} back={() => setScreen("lobby")} toast={toast} go={setScreen} />

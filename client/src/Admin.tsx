@@ -21,6 +21,7 @@ import {
   Package,
   Play,
   Plus,
+  Puzzle,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -41,11 +42,13 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
   AVATARS,
+  FRAGMENT_CUE_IDS,
   RARITY_COLORS,
   RARITY_LABELS,
   SHOP_ITEMS,
   avatarByKey,
   getShopItems,
+  itemById,
   type AbilityKind,
   type CueDesign,
   type CueShape,
@@ -1343,7 +1346,9 @@ function PremiumEditor({ toast, callerId }: { toast: (m: string) => void; caller
     setChest({ prizes: config.chest.prizes.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   const totalChance = config.chest.prizes.reduce((s, p) => s + p.chance, 0);
   const prizeLabel = (kind: string) =>
-    kind === "coins" ? "Moedas" : kind === "gems" ? "Diamantes" : kind === "item-raro" ? "Item raro" : kind === "item-epico" ? "Item épico" : "Item lendário";
+    kind === "coins" ? "Moedas" : kind === "gems" ? "Diamantes" : kind === "fragment" ? "Fragmentos de taco" : kind === "item-raro" ? "Item raro" : kind === "item-epico" ? "Item épico" : "Item lendário";
+  const addPrize = () => setChest({ prizes: [...config.chest.prizes, { kind: "fragment", amount: 2, chance: 5 }] });
+  const removePrize = (i: number) => setChest({ prizes: config.chest.prizes.filter((_, j) => j !== i) });
 
   return (
     <div className="gg-panel p-4">
@@ -1393,13 +1398,30 @@ function PremiumEditor({ toast, callerId }: { toast: (m: string) => void; caller
       </div>
       <div className="mt-2 space-y-2">
         {config.chest.prizes.map((p, i) => (
-          <div key={i} className="grid grid-cols-3 items-end gap-2 rounded-xl border border-[var(--border)] bg-black/30 p-2.5">
-            <p className="pb-2 text-sm font-black">{prizeLabel(p.kind)}</p>
+          <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-xl border border-[var(--border)] bg-black/30 p-2.5 sm:grid-cols-4">
+            <label className="block">
+              <span className={labelCls}>Tipo do prêmio</span>
+              <select className={inputCls} value={p.kind} onChange={(e) => setPrize(i, { kind: e.target.value as typeof p.kind })} aria-label={`Tipo do prêmio do baú ${i + 1}`}>
+                <option value="coins">Moedas</option>
+                <option value="gems">Diamantes</option>
+                <option value="fragment">Fragmentos de taco</option>
+                <option value="item-raro">Item raro</option>
+                <option value="item-epico">Item épico</option>
+                <option value="item-lendario">Item lendário</option>
+              </select>
+            </label>
             <NumField label="Quantidade" value={String(p.amount)} onChange={(v) => setPrize(i, { amount: Math.max(0, intOf(v)) })} min={0} />
             <NumField label="Chance %" value={String(p.chance)} onChange={(v) => setPrize(i, { chance: Math.max(0, Math.min(100, Number(v) || 0)) })} min={0} max={100} />
+            <button type="button" className="gg-btn-ghost flex items-center justify-center gap-1 px-2 py-2 text-[11px] text-red-300" disabled={config.chest.prizes.length <= 1} onClick={() => removePrize(i)} aria-label={`Remover prêmio do baú ${i + 1}: ${prizeLabel(p.kind)}`}>
+              <Trash2 size={13} aria-hidden /> Remover
+            </button>
           </div>
         ))}
       </div>
+      <button type="button" className="gg-btn-ghost mt-2 flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm" onClick={addPrize}>
+        <Plus size={16} aria-hidden /> Adicionar prêmio ao baú (fragmento, moedas, diamantes ou item)
+      </button>
+      <p className="mt-1 text-[11px] font-semibold text-[var(--dim)]">Prêmio de fragmentos sorteia um taco participante ativo em Admin → Fragmentos. Se o jogador já tiver o taco, converte em moedas.</p>
       <p className="mt-1 text-[11px] font-semibold text-[var(--dim)]">Soma das chances: {totalChance}% (o sorteio normaliza pela soma).</p>
 
       <button type="button" className="gg-btn-primary mt-4 w-full py-3" disabled={save.isPending || !draft} onClick={() => save.mutate()}>
@@ -1900,6 +1922,24 @@ function EventCenterEditor({ toast, callerId }: { toast: (m: string) => void; ca
                   onChange={(v) => setMission(i, { rewardCoins: Math.max(0, intOf(v)) })} min={0} />
                 <NumField label="Prêmio — diamantes" value={String(m.rewardGems)}
                   onChange={(v) => setMission(i, { rewardGems: Math.max(0, intOf(v)) })} min={0} />
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <NumField label="Prêmio — fragmentos de taco" value={String(m.rewardFragments ?? 0)}
+                  onChange={(v) => setMission(i, { rewardFragments: Math.max(0, Math.min(1000, intOf(v))) })} min={0} max={1000} />
+                <label className="block">
+                  <span className={labelCls}>Taco do fragmento</span>
+                  <select
+                    className={inputCls}
+                    value={m.fragmentCueId ?? ""}
+                    onChange={(e) => setMission(i, { fragmentCueId: e.target.value || undefined })}
+                    aria-label={`Taco do fragmento da missão ${i + 1}`}
+                  >
+                    <option value="">Sortear entre os participantes</option>
+                    {FRAGMENT_CUE_IDS.map((id) => (
+                      <option key={id} value={id}>{itemById(id).name}</option>
+                    ))}
+                  </select>
+                </label>
               </div>
               <label className="mt-2 block">
                 <span className={labelCls}>Item exclusivo da missão (opcional)</span>
@@ -2782,6 +2822,120 @@ function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId:
 // ads open. The earning rules are fixed by the game (1 free spin/day,
 // 1 per hour of play, 2 per ad, 15 ads per 12h window); the prizes and
 // their odds are fully the owner's.
+// ------------------------------------------------------ Fragmentos --
+// v3.2: só o dono edita metas, conversão, participação, drop online e
+// fragmento de missão. Staff é bloqueado no servidor (requireAdmin).
+type FragmentsConfigData = ApiResponse<typeof api, "adminGetFragments">;
+
+function FragmentsTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const configQ = useQuery({ queryKey: ["admin-fragments"], queryFn: () => api.adminGetFragments({ ...adminAuth(callerId) }) });
+  const [draft, setDraft] = useState<FragmentsConfigData | null>(null);
+  const config = draft ?? configQ.data ?? null;
+  const save = useMutation({
+    mutationFn: async () => api.adminUpdateFragments({ ...adminAuth(callerId), config: config! }),
+    onSuccess: () => {
+      toast("Fragmentos salvos — metas, drop e missões já estão valendo.");
+      setDraft(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin-fragments"] });
+      void queryClient.invalidateQueries({ queryKey: ["fragments"] });
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Erro ao salvar os fragmentos."),
+  });
+  if (!config) {
+    return (
+      <div className="gg-panel p-4">
+        <p className="font-black">Fragmentos de Tacos</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">{configQ.isError ? "Não foi possível carregar a configuração." : "Carregando a configuração…"}</p>
+      </div>
+    );
+  }
+  const setCue = (i: number, patch: Partial<FragmentsConfigData["cues"][number]>) =>
+    setDraft({ ...config, cues: config.cues.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const setDrop = (patch: Partial<FragmentsConfigData["onlineDrop"]>) =>
+    setDraft({ ...config, onlineDrop: { ...config.onlineDrop, ...patch } });
+  const setMission = (patch: Partial<FragmentsConfigData["mission"]>) =>
+    setDraft({ ...config, mission: { ...config.mission, ...patch } });
+  const toggleCueId = (list: string[], cueId: string, checked: boolean) =>
+    (checked ? [...list, cueId] : list.filter((id) => id !== cueId)) as FragmentsConfigData["onlineDrop"]["cueIds"];
+  const cueCheckboxes = (list: string[], onChange: (next: FragmentsConfigData["onlineDrop"]["cueIds"]) => void, label: string) => (
+    <fieldset className="mt-2 rounded-xl border border-[var(--border)] bg-black/25 p-3">
+      <legend className="px-1 text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">{label}</legend>
+      <div className="grid grid-cols-1 gap-1.5 min-[560px]:grid-cols-3">
+        {FRAGMENT_CUE_IDS.map((cueId) => (
+          <label key={cueId} className="flex min-w-0 items-center gap-2 rounded-lg bg-black/30 px-2.5 py-2 text-[13px] font-bold">
+            <input type="checkbox" className="h-5 w-5 shrink-0 accent-purple-500" checked={list.includes(cueId)} onChange={(e) => onChange(toggleCueId(list, cueId, e.target.checked))} />
+            <span className="min-w-0 break-words">{itemById(cueId).name}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+  return (
+    <div className="space-y-3">
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]"><Puzzle size={18} aria-hidden /> Fragmentos de Tacos — metas e conversão</p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Cada taco exclusivo é forjado com fragmentos. “Participa” liga/desliga o taco nas fontes (roleta, drop online, baú e missões). Fragmento de taco já possuído vira moedas pelo valor de conversão. Valores exatos, sem K/M/B.
+        </p>
+        <div className="mt-3 space-y-2">
+          {config.cues.map((cue, i) => {
+            const item = itemById(cue.cueId);
+            return (
+              <div key={cue.cueId} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-1 font-black break-words">{item.name}</p>
+                  <span className="rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase" style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}>{RARITY_LABELS[item.rarity]}</span>
+                  <label className="flex items-center gap-2 text-sm font-black">
+                    <input type="checkbox" className="h-5 w-5 accent-green-500" checked={cue.active} onChange={(e) => setCue(i, { active: e.target.checked })} />
+                    Participa
+                  </label>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <NumField label="Fragmentos para forjar" value={String(cue.required)} onChange={(v) => setCue(i, { required: Math.max(1, intOf(v)) })} min={1} />
+                  <NumField label="Repetido vira (moedas/fragmento)" value={String(cue.dupCoins)} onChange={(v) => setCue(i, { dupCoins: Math.max(0, intOf(v)) })} min={0} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="font-black text-sky-200">Drop ao vencer online</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Só vitória online contra jogador real. Contra a IA não dropa. O jogador nunca vê a chance %.</p>
+        <label className="mt-3 flex items-center gap-2.5 font-black">
+          <input type="checkbox" className="h-5 w-5 accent-green-500" checked={config.onlineDrop.enabled} onChange={(e) => setDrop({ enabled: e.target.checked })} />
+          Drop online ligado
+        </label>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          <NumField label="Chance % ao vencer" value={String(config.onlineDrop.chancePct)} onChange={(v) => setDrop({ chancePct: Math.max(0, Math.min(100, Number(v) || 0)) })} min={0} max={100} />
+          <NumField label="Quantidade mínima" value={String(config.onlineDrop.min)} onChange={(v) => setDrop({ min: Math.max(1, intOf(v)) })} min={1} />
+          <NumField label="Quantidade máxima" value={String(config.onlineDrop.max)} onChange={(v) => setDrop({ max: Math.max(1, intOf(v)) })} min={1} />
+        </div>
+        {cueCheckboxes(config.onlineDrop.cueIds, (cueIds) => setDrop({ cueIds }), "Tacos que podem cair no drop online")}
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="font-black text-green-300">Fragmento ao coletar missão</p>
+        <p className="mt-1 text-sm font-semibold text-[var(--dim)]">Vale para missões diárias/semanais ao coletar. Missões de evento têm campo próprio na aba Evento; o Baú GG é editado em Premium e a Roleta na aba Roleta.</p>
+        <label className="mt-3 flex items-center gap-2.5 font-black">
+          <input type="checkbox" className="h-5 w-5 accent-green-500" checked={config.mission.enabled} onChange={(e) => setMission({ enabled: e.target.checked })} />
+          Fragmento de missão ligado
+        </label>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <NumField label="Fragmentos por missão coletada" value={String(config.mission.amount)} onChange={(v) => setMission({ amount: Math.max(1, intOf(v)) })} min={1} />
+        </div>
+        {cueCheckboxes(config.mission.cueIds, (cueIds) => setMission({ cueIds }), "Tacos que podem cair nas missões")}
+      </div>
+
+      <button type="button" className="gg-btn-primary w-full py-3 disabled:opacity-45" disabled={save.isPending || !draft} onClick={() => save.mutate()}>
+        {save.isPending ? "Salvando…" : "Salvar Fragmentos"}
+      </button>
+    </div>
+  );
+}
+
 type RoulettePrizeRow = ApiResponse<typeof api, "adminGetRoulette">["prizes"][number];
 
 function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
@@ -2817,6 +2971,15 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
     }
     setPrizes([...rows, { id, kind: "coins", amount: 100, chance: 5, color: "#7c3aed" }]);
   };
+  const addFragment = () => {
+    let n = rows.length + 1;
+    let id = `fragmento-${n}`;
+    while (rows.some((p) => p.id === id)) {
+      n += 1;
+      id = `fragmento-${n}`;
+    }
+    setPrizes([...rows, { id, kind: "fragment", amount: 1, chance: 5, color: "#a855f7", cueIds: [...FRAGMENT_CUE_IDS] }]);
+  };
 
   const save = useMutation({
     mutationFn: async () =>
@@ -2851,7 +3014,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
           <Gift size={18} aria-hidden /> Roleta de Prêmios — prêmios e chances
         </p>
         <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
-          Cada linha é um pedaço da roleta: o que paga (moedas ou diamantes), quanto paga e a chance
+          Cada linha é um pedaço da roleta: o que paga (moedas, diamantes ou fragmentos de taco), quanto paga e a chance
           percentual de sair. O sorteio é feito no servidor com essas chances — se a soma passar ou
           faltar de 100%, as proporções são mantidas. As regras de rodadas são fixas: 1 grátis por
           dia, 1 a cada 1h de jogo e 2 por anúncio assistido, com no máximo 15 anúncios por conta a
@@ -2872,7 +3035,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
             <div className="flex items-center gap-2">
               <span className="h-6 w-6 shrink-0 rounded-full border border-white/30" style={{ background: p.color }} aria-hidden />
               <p className="min-w-0 flex-1 truncate text-sm font-black">
-                {p.kind === "coins" ? `${p.amount} ${p.amount === 1 ? "moeda" : "moedas"}` : `${p.amount} ${p.amount === 1 ? "diamante" : "diamantes"}`}
+                {p.kind === "coins" ? `${p.amount} ${p.amount === 1 ? "moeda" : "moedas"}` : p.kind === "fragment" ? `${p.amount} ${p.amount === 1 ? "fragmento de taco" : "fragmentos de taco"}` : `${p.amount} ${p.amount === 1 ? "diamante" : "diamantes"}`}
                 <span className="ml-2 text-xs font-bold text-[var(--dim)]">chance real ≈ {share}%</span>
               </p>
               <button
@@ -2891,11 +3054,15 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
                 <select
                   className={inputCls}
                   value={p.kind}
-                  onChange={(e) => update(i, { kind: e.target.value as RoulettePrizeRow["kind"] })}
+                  onChange={(e) => {
+                    const kind = e.target.value as RoulettePrizeRow["kind"];
+                    update(i, kind === "fragment" ? { kind, cueIds: p.cueIds?.length ? p.cueIds : [...FRAGMENT_CUE_IDS] } : { kind });
+                  }}
                   aria-label={`Tipo do prêmio ${i + 1}`}
                 >
                   <option value="coins">Moedas</option>
                   <option value="gems">Diamantes</option>
+                  <option value="fragment">Fragmentos de taco</option>
                 </select>
               </label>
               <label className="block">
@@ -2945,18 +3112,53 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
                 </span>
               </label>
             </div>
+            {p.kind === "fragment" && (
+              <fieldset className="mt-3 rounded-xl border border-[rgba(168,85,247,0.5)] bg-[rgba(124,58,237,0.12)] p-3">
+                <legend className="px-1 text-[11px] font-black tracking-wide text-purple-200 uppercase">Quais tacos podem cair neste prêmio</legend>
+                <div className="grid grid-cols-1 gap-1.5 min-[520px]:grid-cols-3">
+                  {FRAGMENT_CUE_IDS.map((cueId) => {
+                    const checked = (p.cueIds ?? []).includes(cueId);
+                    return (
+                      <label key={cueId} className="flex min-w-0 items-center gap-2 rounded-lg bg-black/30 px-2.5 py-2 text-[13px] font-bold">
+                        <input
+                          type="checkbox"
+                          className="h-5 w-5 shrink-0 accent-purple-500"
+                          checked={checked}
+                          onChange={(e) => {
+                            const current = p.cueIds ?? [];
+                            update(i, { cueIds: e.target.checked ? [...current, cueId] : current.filter((id) => id !== cueId) });
+                          }}
+                        />
+                        <span className="min-w-0 break-words">{itemById(cueId).name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-[11px] font-semibold text-[var(--dim)]">O jogador vê o segmento FRAGMENTO na roleta, mas nunca a chance %. O taco é sorteado no servidor entre os marcados e ativos.</p>
+              </fieldset>
+            )}
           </div>
         );
       })}
 
-      <button
-        type="button"
-        className="gg-btn-ghost flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm"
-        onClick={add}
-        disabled={rows.length >= 12}
-      >
-        <Plus size={16} aria-hidden /> Adicionar prêmio (máx. 12)
-      </button>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          className="gg-btn-ghost flex w-full items-center justify-center gap-1.5 px-3 py-2.5 text-sm"
+          onClick={add}
+          disabled={rows.length >= 12}
+        >
+          <Plus size={16} aria-hidden /> Adicionar prêmio (máx. 12)
+        </button>
+        <button
+          type="button"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[rgba(168,85,247,0.65)] bg-[rgba(124,58,237,0.22)] px-3 py-2.5 text-sm font-black text-purple-100 disabled:opacity-45"
+          onClick={addFragment}
+          disabled={rows.length >= 12}
+        >
+          <Puzzle size={16} aria-hidden /> Adicionar prêmio de fragmento
+        </button>
+      </div>
 
       <div className="gg-panel p-4">
         <p className="flex items-center gap-2 font-black text-[var(--gold)]">
@@ -4217,7 +4419,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "fragmentos" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -4343,6 +4545,7 @@ export function AdminScreen({
     recarga: { title: "Economia e Recarga", desc: "Pacotes de recarga em R$, links de pagamento, anúncios e pedidos de recarga." },
     premium: { title: "Loja Premium", desc: "VIP GG, Pacote Iniciante e Baú GG — preços, benefícios, chances do baú e entrega de baús." },
     frases: { title: "Frases rápidas", desc: "Frases do chat da partida vendáveis na loja — texto, preço, moeda, raridade e ativar/desativar." },
+    fragmentos: { title: "Fragmentos de Tacos", desc: "Metas de forja, conversão de repetido, participação dos 9 tacos, drop de vitória online e fragmento de missão. Só o dono." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
     evento: { title: "Central de Eventos", desc: "Trocar o evento ativo, criar eventos novos (Ano Novo, Carnaval, Páscoa) e editar nome, datas, presente diário e missões." },
@@ -4542,6 +4745,7 @@ export function AdminScreen({
         {isOwner && tabBtn("recarga", "Recarga R$", <Banknote size={16} aria-hidden />)}
         {isOwner && tabBtn("premium", "Premium", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("frases", "Frases", <MessageCircle size={16} aria-hidden />)}
+        {isOwner && tabBtn("fragmentos", "Fragmentos", <Puzzle size={16} aria-hidden />)}
         {isOwner && tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
         {isOwner && tabBtn("evento", "Evento", <Gift size={16} aria-hidden />)}
@@ -4691,6 +4895,7 @@ export function AdminScreen({
       {isOwner && tab === "recarga" && <RechargeTab toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "premium" && <PremiumEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "frases" && <PhrasesEditor toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "fragmentos" && <FragmentsTab toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "evento" && <EventCenterEditor toast={toast} callerId={currentProfileId} />}

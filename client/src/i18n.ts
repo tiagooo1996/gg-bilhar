@@ -64,6 +64,53 @@ export function setLang(l: Lang): void {
 }
 
 const EN: Record<string, string> = {
+  // v3.2: fragmentos de tacos + troféus
+  "Fragmentos": "Fragments",
+  "Fragmentos de Tacos": "Cue Fragments",
+  "Tacos exclusivos de fragmentos": "Fragment-only cues",
+  "Estes tacos não estão à venda por moedas nem diamantes. Junte fragmentos e forje o taco quando completar a meta. Fragmento de taco que você já tem vira moedas automaticamente.": "These cues are not sold for coins or diamonds. Collect fragments and forge the cue when you reach the goal. Fragments for a cue you already own turn into coins automatically.",
+  "Vitórias online": "Online wins",
+  "Baú GG na Loja": "GG Chest in the Shop",
+  "Missões e eventos": "Missions and events",
+  "Não foi possível carregar seus fragmentos.": "Could not load your fragments.",
+  "Carregando seus fragmentos…": "Loading your fragments…",
+  "Fragmentos novos deste taco viram +{n} moedas cada.": "New fragments for this cue turn into +{n} coins each.",
+  "Meta de forja: {n} fragmentos.": "Forge goal: {n} fragments.",
+  "Este taco não está caindo nas fontes agora, mas seu progresso fica guardado.": "This cue is not dropping from sources right now, but your progress is saved.",
+  "Forjando…": "Forging…",
+  "Forjar {name}": "Forge {name}",
+  "Faltam {n} fragmentos": "{n} fragments to go",
+  "{name} forjado! Fragmentos restantes viraram +{n} moedas.": "{name} forged! Leftover fragments turned into +{n} coins.",
+  "{name} forjado! Ele já está no seu inventário.": "{name} forged! It is now in your inventory.",
+  "Não foi possível forjar agora.": "Could not forge right now.",
+  "Fragmento ganho: {name}": "Fragment earned: {name}",
+  "+{n} fragmento": "+{n} fragment",
+  "+{n} fragmentos": "+{n} fragments",
+  "Taco já seu: convertido em +{n} moedas": "Cue already yours: converted into +{n} coins",
+  "Você já possui este taco.": "You already own this cue.",
+  "{a} / {b} fragmentos": "{a} / {b} fragments",
+  "completo! Forje na tela de Fragmentos.": "complete! Forge it on the Fragments screen.",
+  "Progresso de fragmentos de {name}": "Fragment progress for {name}",
+  "Exclusivo de fragmentos": "Fragment-only",
+  " — exclusivo de fragmentos": " — fragment-only",
+  "Forjar agora": "Forge now",
+  "Ver fragmentos e forjar": "See fragments and forge",
+  "Ver fragmentos": "See fragments",
+  "Forjar": "Forge",
+  "{n} fragmento de taco": "{n} cue fragment",
+  "{n} fragmentos de taco": "{n} cue fragments",
+  "FRAGMENTO": "FRAGMENT",
+  "O fragmento já entrou no seu progresso.": "The fragment is already in your progress.",
+  "Coletar missões também pode render fragmento de taco.": "Claiming missions can also award a cue fragment.",
+  "fragmento": "fragment",
+  "fragmentos": "fragments",
+  "Este taco é exclusivo de fragmentos e não está à venda — junte fragmentos e forje na tela de Fragmentos.": "This cue is fragment-only and is not for sale — collect fragments and forge it on the Fragments screen.",
+  "Taco de fragmentos desconhecido.": "Unknown fragment cue.",
+  "A config precisa dos 9 tacos de fragmentos, um de cada.": "The config needs all 9 fragment cues, one of each.",
+  "A quantidade mínima do drop não pode ser maior que a máxima.": "The minimum drop amount cannot be higher than the maximum.",
+  "O prêmio de fragmento precisa de pelo menos um taco selecionado.": "The fragment prize needs at least one cue selected.",
+  "Taco de fragmento desconhecido no prêmio da roleta.": "Unknown fragment cue in the wheel prize.",
+  "Renascimento da Fênix: a bola 8 voltou para a mesa!": "Phoenix Rebirth: the 8 ball is back on the table!",
   // v3.0 lote C: primeira experiência, tutorial, caixa de entrada
   "1 mensagem nova": "1 new message",
   "1 missão pronta para coletar": "1 mission ready to claim",
@@ -1440,6 +1487,8 @@ const EN_PATTERNS: Array<[RegExp, string]> = [
   [/^(.+): resultado com bolas encaçapadas mas nenhuma tacada registrada\.$/, "$1: result with pocketed balls but no recorded shot."],
   [/^(.+): resultado impossível para o modo (.+)\.$/, "$1: impossible result for $2 mode."],
   [/^Sem prova da vitória de (.+) na fase (.+) — jogue a partida ao vivo até o fim\.$/, "No proof of $1's win in the $2 stage — play the live match to the end."],
+  [/^Faltam fragmentos: você tem (\d+) de (\d+) para forjar o (.+)\.$/, "Not enough fragments: you have $1 of $2 to forge the $3."],
+  [/^(\d+) fragmento(s)? — (.+)$/, "$1 fragment$2 — $3"],
   [/^Item desconhecido nas missões de Natal: (.+)\.$/, "Unknown item in the Christmas missions: $1."],
   [/^Item desconhecido nas missões do evento: (.+)\.$/, "Unknown item in the event missions: $1."],
   [/^Item desconhecido nas recompensas do passe: (.+)\.$/, "Unknown item in the pass rewards: $1."],
@@ -1587,6 +1636,16 @@ const ITEM_NAME_EN: Record<string, string> = {
   "avatar-leao": "Lion King Avatar",
   "frame-neon-roxo-gg": "GG Purple Neon Frame",
   "skin-carnaval": "GG Carnival",
+  // v3.2: tacos de fragmentos
+  "cue-frag-bambu": "Bamboo Cue",
+  "cue-frag-retro": "Retro Cue",
+  "cue-frag-tsunami": "Tsunami Cue",
+  "cue-frag-vulcao": "Volcano Cue",
+  "cue-frag-fenix": "Phoenix Cue",
+  "cue-frag-tempestade": "Storm Cue",
+  "cue-frag-samurai": "Samurai Cue",
+  "cue-frag-dragao-celestial": "Celestial Dragon Cue",
+  "cue-frag-rei-gg": "GG King Cue",
 };
 
 const ITEM_BLURB_EN: Record<string, string> = {
@@ -1691,6 +1750,16 @@ const ITEM_BLURB_EN: Record<string, string> = {
   "avatar-leao": "The king of the table asks no permission.",
   "frame-neon-roxo-gg": "Thin purple neon ring with gems and a GG plaque.",
   "skin-carnaval": "Confetti, shine and samba: the official GG Carnival skin.",
+  // v3.2: tacos de fragmentos
+  "cue-frag-bambu": "Light, firm golden bamboo with gold rings.",
+  "cue-frag-retro": "Old classic-hall wood, heavy and accurate.",
+  "cue-frag-tsunami": "Living waves wrapped around the butt, electric-blue foam.",
+  "cue-frag-vulcao": "Cracked volcanic stone with live lava inside.",
+  "cue-frag-fenix": "Golden phoenix head and fire feathers on the butt.",
+  "cue-frag-tempestade": "Storm clouds and purple lightning trapped in the butt.",
+  "cue-frag-samurai": "Golden katana guard, red cord and cherry blossoms.",
+  "cue-frag-dragao-celestial": "A golden dragon wrapped around the butt, among blue clouds.",
+  "cue-frag-rei-gg": "Black, purple and gold with purple gems: the king's cue.",
 };
 
 const ABILITY_NAME_EN: Record<string, string> = {
@@ -1736,6 +1805,16 @@ const ABILITY_NAME_EN: Record<string, string> = {
   "Sorte do Aipo": "Celery Luck",
   "Coroação GG": "GG Coronation",
   "Explosão de Confete": "Confetti Blast",
+  // v3.2: habilidades dos tacos de fragmentos
+  "Mira de Bambu": "Bamboo Aim",
+  "Força Retrô": "Retro Power",
+  "Corrente Tsunami": "Tsunami Current",
+  "Erupção": "Eruption",
+  "Renascimento": "Rebirth",
+  "Olho da Tempestade": "Eye of the Storm",
+  "Corte Samurai": "Samurai Cut",
+  "Voo Celestial": "Celestial Flight",
+  "Decreto Real": "Royal Decree",
 };
 
 const ABILITY_DESC_EN: Record<string, string> = {
@@ -1782,6 +1861,16 @@ const ABILITY_DESC_EN: Record<string, string> = {
   "Chamas azuis e raios em volta do taco: efeito triplo na próxima tacada.": "Blue flames and lightning around the cue: triple spin on the next shot.",
   "+40% de força na próxima tacada, com a coroa GG brilhando.": "+40% power on the next shot, with the GG crown shining.",
   "Próxima tacada com efeito triplo e rastro de confete colorido.": "Next shot with triple spin and a colorful confetti trail.",
+  // v3.2: descrições dos tacos de fragmentos
+  "A linha de mira fica um pouco mais longa e firme na próxima tacada.": "The aim line gets a little longer and steadier on the next shot.",
+  "A próxima tacada sai com mais força, como nos salões antigos.": "The next shot comes out stronger, like in the old halls.",
+  "Efeito máximo na próxima tacada, sem desviar a branca.": "Maximum spin on the next shot, with no cue-ball drift.",
+  "A próxima tacada sai com +30% de força.": "The next shot comes out with +30% power.",
+  "Se a bola 8 cair antes da hora, ela volta para a mesa uma vez por partida.": "If the 8 ball drops too early, it returns to the table once per match.",
+  "Mostra a linha de desvio da bola alvo por alguns segundos.": "Shows the target ball deflection line for a few seconds.",
+  "Precisão máxima: trajetória completa da tacada por alguns segundos.": "Maximum precision: full shot trajectory for a few seconds.",
+  "Mira perfeita com força extra na próxima tacada.": "Perfect aim with extra power on the next shot.",
+  "Tudo no máximo: força, efeito e mira perfeita na próxima tacada.": "Everything maxed: power, spin and perfect aim on the next shot.",
 };
 
 /** Nome do item na tela do jogador (EN por id, fallback PT original). */

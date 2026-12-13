@@ -75,7 +75,9 @@ export type AbilityKind =
   | "assinatura-ouro"
   | "furia-dragao"
   | "chama-tripla"
-  | "sorte-aipo";
+  | "sorte-aipo"
+  // v3.2: Fênix — segunda chance na bola 8 (1x por partida)
+  | "renascimento-fenix";
 
 export interface CueAbility {
   kind: AbilityKind;
@@ -136,7 +138,9 @@ export type CueShape =
   // Versão 2.74: o modelo EXATO que o dono mandou (alabarda black
   // anime com asa de morcego e runas vermelhas, GLB dele) — asa para
   // cima na partida e na loja, com fogo na lâmina (models.ts)
-  | "blackanime";
+  | "blackanime"
+  // v3.2: tacos de fragmentos — arte aprovada como textura (fragmentCue.ts)
+  | "fragmento";
 
 /** Procedural surface design painted onto the 3D cue's shaft and butt
  * (see cueArt.ts) so the in-match cue carries the SAME artwork as its
@@ -256,6 +260,11 @@ export interface ShopItem {
   eventOnly?: boolean;
   rewardOnly?: boolean;
   passOnly?: boolean;
+  // v3.2: taco exclusivo de fragmentos — nunca vendável por moedas/
+  // diamantes, só forjando com fragmentos (servidor é a autoridade;
+  // fragmentCost é o custo padrão de exibição, o Admin pode mudar).
+  fragmentOnly?: boolean;
+  fragmentCost?: number;
   // visual keys used by the 3D scene / previews
   cueColors?: { shaft: string; wrap: string; tip: string };
   // emissive glow color for the in-match 3D cue (neon / energy skins), so
@@ -553,6 +562,34 @@ export const SHOP_ITEMS: ShopItem[] = [
   // identidade da casa (preto / roxo neon / dourado / azul). O Taco
   // Coroa GG é o novo teto de gasto e o taco mais forte do jogo —
   // preço e poder finalmente combinam no topo.
+  // ---- Tacos de Fragmentos (v3.2): exclusivos, só forjando ----
+  { id: "cue-frag-bambu", name: "Taco de Bambu", category: "tacos", rarity: "comum", price: 0, fragmentOnly: true, fragmentCost: 5, blurb: "Bambu dourado leve e firme, com anéis de ouro.", cueColors: { shaft: "#d9b878", wrap: "#8a6a2f", tip: "#f5c542" }, cueGlow: "#a3e635", cueShape: "fragmento",
+    stats: { precisao: 58, forca: 52, efeito: 50, controle: 60 },
+    ability: { kind: "mira-firme", name: "Mira de Bambu", desc: "A linha de mira fica um pouco mais longa e firme na próxima tacada.", uses: 2, cooldownSec: 16, color: "#a3e635" } },
+  { id: "cue-frag-retro", name: "Taco Retrô", category: "tacos", rarity: "comum", price: 0, fragmentOnly: true, fragmentCost: 5, blurb: "Madeira antiga de salão clássico, pesada e certeira.", cueColors: { shaft: "#8a5a33", wrap: "#5b3a1e", tip: "#e8dcc3" }, cueGlow: "#f59e0b", cueShape: "fragmento",
+    stats: { precisao: 54, forca: 62, efeito: 48, controle: 56 },
+    ability: { kind: "tacada-ouro", name: "Força Retrô", desc: "A próxima tacada sai com mais força, como nos salões antigos.", uses: 2, cooldownSec: 18, powerMult: 1.18, color: "#f59e0b" } },
+  { id: "cue-frag-tsunami", name: "Taco Tsunami", category: "tacos", rarity: "raro", price: 0, fragmentOnly: true, fragmentCost: 12, blurb: "Ondas vivas enroladas no cabo, espuma azul-elétrica.", cueColors: { shaft: "#0e4d7a", wrap: "#082f4d", tip: "#38bdf8" }, cueGlow: "#38bdf8", cueShape: "fragmento",
+    stats: { precisao: 68, forca: 66, efeito: 82, controle: 70 },
+    ability: { kind: "efeito-perfeito", name: "Corrente Tsunami", desc: "Efeito máximo na próxima tacada, sem desviar a branca.", uses: 2, cooldownSec: 20, color: "#38bdf8" } },
+  { id: "cue-frag-vulcao", name: "Taco Vulcão", category: "tacos", rarity: "raro", price: 0, fragmentOnly: true, fragmentCost: 12, blurb: "Pedra vulcânica rachada com lava viva por dentro.", cueColors: { shaft: "#2b2118", wrap: "#17110d", tip: "#ff6a00" }, cueGlow: "#ff6a00", cueShape: "fragmento",
+    stats: { precisao: 64, forca: 80, efeito: 62, controle: 66 },
+    ability: { kind: "tacada-ouro", name: "Erupção", desc: "A próxima tacada sai com +30% de força.", uses: 2, cooldownSec: 20, powerMult: 1.3, color: "#ff6a00" } },
+  { id: "cue-frag-fenix", name: "Taco Fênix", category: "tacos", rarity: "epico", price: 0, fragmentOnly: true, fragmentCost: 40, blurb: "Cabeça de fênix dourada e penas de fogo no cabo.", cueColors: { shaft: "#7c2d12", wrap: "#431407", tip: "#ffb020" }, cueGlow: "#ff8c2a", cueShape: "fragmento",
+    stats: { precisao: 80, forca: 78, efeito: 76, controle: 82 },
+    ability: { kind: "renascimento-fenix", name: "Renascimento", desc: "Se a bola 8 cair antes da hora, ela volta para a mesa uma vez por partida.", uses: 1, cooldownSec: 0, color: "#ff8c2a" } },
+  { id: "cue-frag-tempestade", name: "Taco Tempestade", category: "tacos", rarity: "epico", price: 0, fragmentOnly: true, fragmentCost: 40, blurb: "Nuvens de tempestade e raios roxos presos no cabo.", cueColors: { shaft: "#241a3d", wrap: "#120a26", tip: "#c084fc" }, cueGlow: "#a855f7", cueShape: "fragmento",
+    stats: { precisao: 84, forca: 76, efeito: 80, controle: 78 },
+    ability: { kind: "corte-luz", name: "Olho da Tempestade", desc: "Mostra a linha de desvio da bola alvo por alguns segundos.", uses: 2, cooldownSec: 22, durationSec: 6, color: "#a855f7" } },
+  { id: "cue-frag-samurai", name: "Taco Samurai", category: "tacos", rarity: "epico", price: 0, fragmentOnly: true, fragmentCost: 40, blurb: "Guarda dourada de katana, cordão vermelho e flores de cerejeira.", cueColors: { shaft: "#d8c49a", wrap: "#1c1a22", tip: "#38bdf8" }, cueGlow: "#e879f9", cueShape: "fragmento",
+    stats: { precisao: 92, forca: 74, efeito: 72, controle: 86 },
+    ability: { kind: "mira-neon", name: "Corte Samurai", desc: "Precisão máxima: trajetória completa da tacada por alguns segundos.", uses: 2, cooldownSec: 24, durationSec: 6, color: "#e879f9" } },
+  { id: "cue-frag-dragao-celestial", name: "Taco Dragão Celestial", category: "tacos", rarity: "lendario", price: 0, fragmentOnly: true, fragmentCost: 100, blurb: "Um dragão dourado enrolado no cabo, entre nuvens azuis.", cueColors: { shaft: "#3b2a6b", wrap: "#1d1440", tip: "#f5c542" }, cueGlow: "#38bdf8", cueShape: "fragmento",
+    stats: { precisao: 95, forca: 92, efeito: 90, controle: 93 },
+    ability: { kind: "assinatura-ouro", name: "Voo Celestial", desc: "Mira perfeita com força extra na próxima tacada.", uses: 2, cooldownSec: 24, durationSec: 6, powerMult: 1.2, color: "#38bdf8" } },
+  { id: "cue-frag-rei-gg", name: "Taco Rei GG", category: "tacos", rarity: "lendario", price: 0, fragmentOnly: true, fragmentCost: 100, blurb: "Preto, roxo e ouro com gemas roxas: o taco do rei.", cueColors: { shaft: "#241536", wrap: "#120826", tip: "#a855f7" }, cueGlow: "#f5c542", cueShape: "fragmento",
+    stats: { precisao: 98, forca: 96, efeito: 95, controle: 97 },
+    ability: { kind: "furia-dragao", name: "Decreto Real", desc: "Tudo no máximo: força, efeito e mira perfeita na próxima tacada.", uses: 2, cooldownSec: 26, durationSec: 6, powerMult: 1.35, spinMult: 2, color: "#f5c542" } },
   { id: "cue-coroa-gg", name: "Taco Coroa GG", category: "tacos", rarity: "lendario", price: 6500, currency: "gems", blurb: "Preto, ouro e violeta com a coroa GG: o taco de quem manda na mesa.", cueColors: { shaft: "#171021", wrap: "#2e1065", tip: "#f5c542" }, cueGlow: "#a855f7", cueDesign: "coroa-gg-art",
     stats: { precisao: 96, forca: 96, efeito: 92, controle: 94 },
     ability: { kind: "tacada-ouro", name: "Coroação GG", desc: "+40% de força na próxima tacada, com a coroa GG brilhando.", uses: 2, cooldownSec: 20, powerMult: 1.4, color: "#f5c542" } },
@@ -639,6 +676,19 @@ export interface AdTier {
   label: string;
 }
 
+/** Tacos exclusivos de fragmentos (v3.2), na ordem da tela. */
+export const FRAGMENT_CUE_IDS = [
+  "cue-frag-bambu",
+  "cue-frag-retro",
+  "cue-frag-tsunami",
+  "cue-frag-vulcao",
+  "cue-frag-fenix",
+  "cue-frag-tempestade",
+  "cue-frag-samurai",
+  "cue-frag-dragao-celestial",
+  "cue-frag-rei-gg",
+] as const;
+
 export const AD_TIERS: AdTier[] = [
   { views: 3, kind: "coins", amount: 3000, label: "3.000 moedas" },
   { views: 6, kind: "gems", amount: 30, label: "30 diamantes" },
@@ -700,6 +750,10 @@ export function applyCatalogSync(
       ...item,
       name: renamed ? builtin.name : item.name,
       locked: builtin?.locked ?? item.locked,
+      // v3.2: taco de fragmentos nunca vira vendável por override.
+      fragmentOnly: builtin?.fragmentOnly ?? item.fragmentOnly,
+      fragmentCost: builtin?.fragmentCost ?? item.fragmentCost,
+      cueShape: builtin?.fragmentOnly ? builtin.cueShape : item.cueShape,
       // Moldura VIP (Versão 2.92): override salvo antes da arte nova
       // guarda frameArt "crown" — a arte VIP vence esse valor antigo.
       frameArt:

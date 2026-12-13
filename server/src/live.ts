@@ -118,6 +118,8 @@ export interface LiveShotParams {
   spinY: number;
   /** Multiplicador final de velocidade (stats do taco + habilidade). */
   speedFactor: number;
+  /** v3.2: Renascimento da Fênix armado (validado em actions.ts). */
+  fenixArmed?: boolean;
 }
 
 export interface LiveShotResult {
@@ -234,8 +236,20 @@ export interface LiveState {
       /** Aposta líquida da partida: +valor para o vencedor, -valor
        * para o perdedor, 0 sem aposta (Versão 2.48). */
       wager: number;
+      /** v3.2: drop de fragmentos do vencedor (null sem drop). */
+      fragment?: {
+        cueId: string;
+        amount: number;
+        progress: number;
+        required: number;
+        convertedCoins: number;
+        owned: boolean;
+        canForge: boolean;
+      } | null;
     }
   >;
+  /** v3.2: Renascimento da Fênix já usado por seat (1x por partida). */
+  fenixUsed?: [boolean, boolean];
 }
 
 export type LiveStatus = "waiting" | "playing" | "finished" | "abandoned";
@@ -630,6 +644,7 @@ export function resolveLiveShot(
   seat: LiveSeat,
   result: LiveShotResult,
   mode: LiveMode,
+  opts?: { fenixArmed?: boolean },
 ): LiveState {
   const state = cloneState(prev);
   const other: LiveSeat = seat === 0 ? 1 : 0;
@@ -720,6 +735,21 @@ export function resolveLiveShot(
       const onlyEightLeft = !state.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
       const cleared =
         (state.groups[seat] !== null && remainingFor(state, seat) === 0) || onlyEightLeft;
+      // v3.2 Renascimento da Fênix: 8 antes da hora (ou 8 + branca)
+      // com a habilidade armada e ainda não usada — a 8 volta para a
+      // mesa, falta com bola na mão do adversário, 1x por partida.
+      // Quem valida o taco equipado é actions.ts (fenixArmed).
+      const fenixUsed = state.fenixUsed ?? [false, false];
+      if (opts?.fenixArmed && !fenixUsed[seat] && !(cleared && !foul)) {
+        fenixUsed[seat] = true;
+        state.fenixUsed = fenixUsed;
+        respotBall(state, 8);
+        state.turnSeat = other;
+        state.ballInHandSeat = other;
+        state.foulMessage = "Renascimento da Fênix: a bola 8 voltou para a mesa!";
+        state.message = state.foulMessage;
+        return state;
+      }
       if (cleared && !foul) {
         state.winnerSeat = seat;
         state.winReason = "Encaçapou a bola 8 e venceu a partida!";

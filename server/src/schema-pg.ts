@@ -579,3 +579,15 @@ export const chestHistory = pgTable("chest_history", {
   converted: integer("converted").notNull().default(0),
   createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
 });
+
+// Fragmentos de tacos (v3.2, migração 0021): espelho Postgres de
+// cue_fragments — ver o comentário no schema SQLite.
+export const cueFragments = pgTable("cue_fragments", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  profileId: integer("profile_id").notNull(),
+  cueId: text("cue_id").notNull(),
+  amount: integer("amount").notNull().default(0),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull().default(0),
+}, (t) => [
+  uniqueIndex("cue_fragments_profile_cue_uq").on(t.profileId, t.cueId),
+]);

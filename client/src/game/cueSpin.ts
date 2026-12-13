@@ -16,7 +16,9 @@
 // Skins (aba Skins) continuam paradas, como sempre.
 
 /** Tempo de uma volta completa do taco na vitrine. */
-export const CUE_SPIN_PERIOD_MS = 3600;
+// v3.1 (pedido do Tiago): giro um pouco mais rápido, 3,6s -> 2,6s
+// por volta. Só tacos da aba Tacos giram; skins estáticas.
+export const CUE_SPIN_PERIOD_MS = 2600;
 
 /**
  * Ângulo do giro no instante t (ms, relógio do requestAnimationFrame).
