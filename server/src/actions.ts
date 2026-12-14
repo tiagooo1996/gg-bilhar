@@ -689,7 +689,52 @@ const ACHIEVEMENT_DEFS: Record<string, true> = {
   "champion": true,
   "rich-5000": true,
   "collector-5": true,
+  // v3.3 (pedido do dono): 2 conquistas bem difíceis, de longo prazo.
+  "online-wins-500": true,
+  "pot-5000": true,
 };
+
+// v3.3: as 2 conquistas difíceis pagam recompensa à altura, uma vez
+// só — o índice único de achievements garante o desbloqueio único e
+// a chave de idempotência do ledger garante o pagamento único.
+const HARD_ACHIEVEMENTS: Record<string, { coins: number; gems: number; label: string }> = {
+  "online-wins-500": { coins: 50000, gems: 250, label: "Lenda Viva GG" },
+  "pot-5000": { coins: 25000, gems: 100, label: "Imortal da Mesa" },
+};
+
+async function checkHardAchievements(
+  ctx: Ctx,
+  profileId: number,
+  counters: { onlineWins?: number; ballsPotted?: number },
+): Promise<string[]> {
+  const eligible: string[] = [];
+  if ((counters.onlineWins ?? 0) >= 500) eligible.push("online-wins-500");
+  if ((counters.ballsPotted ?? 0) >= 5000) eligible.push("pot-5000");
+  const unlockedNow: string[] = [];
+  for (const id of eligible) {
+    if (!(await unlockAchievement(ctx, profileId, id))) continue;
+    const reward = HARD_ACHIEVEMENTS[id]!;
+    const db = ctx.db<typeof schema>();
+    const after = await db
+      .update(schema.profiles)
+      .set({
+        coins: sql`${schema.profiles.coins} + ${reward.coins}`,
+        gems: sql`${schema.profiles.gems} + ${reward.gems}`,
+      })
+      .where(eq(schema.profiles.id, profileId))
+      .returning({ coins: schema.profiles.coins, gems: schema.profiles.gems });
+    await addLedger(ctx, profileId, reward.coins, `Conquista ${reward.label}`, after[0]?.coins ?? reward.coins, {
+      currency: "coins",
+      idempotencyKey: `ach:${id}:${profileId}:coins`,
+    });
+    await addLedger(ctx, profileId, reward.gems, `Conquista ${reward.label}`, after[0]?.gems ?? reward.gems, {
+      currency: "gems",
+      idempotencyKey: `ach:${id}:${profileId}:gems`,
+    });
+    unlockedNow.push(id);
+  }
+  return unlockedNow;
+}
 
 const STARTING_COINS = 1000;
 const DAILY_REWARD = 250;
@@ -989,13 +1034,19 @@ function vipActiveAt(profile: { vipUntil?: number | null }, nowMs: number = Date
 /** Entrega o VIP: estende a partir do fim atual (renovação não perde
  * dias) ou de agora, e libera a Moldura VIP GG no inventário. */
 async function grantVip(ctx: Ctx, profileId: number, config: PremiumConfig): Promise<number> {
+  return grantVipDays(ctx, profileId, config.vip.days);
+}
+
+/** VIP por N dias (compra usa os dias da config; o Baú drop do dono
+ * pode dar qualquer quantidade de dias). Mesma extensão atômica. */
+async function grantVipDays(ctx: Ctx, profileId: number, days: number): Promise<number> {
   const db = ctx.db<typeof schema>();
   await loadProfile(ctx, profileId);
   // M9 (v3.0): extensão ATÔMICA no banco — compras concorrentes somam
   // os dois períodos (antes: ler vipUntil, calcular e gravar fazia a
   // segunda compra sobrescrever a primeira: cobrava 2x, entregava 1x).
   const now = Date.now();
-  const durMs = config.vip.days * 24 * 60 * 60 * 1000;
+  const durMs = days * 24 * 60 * 60 * 1000;
   const rows = await db
     .update(schema.profiles)
     .set({
@@ -1479,6 +1530,295 @@ async function quickPhrasesState(ctx: Ctx, profile: ProfileRow) {
     equippedIds: equippedPhraseIds(profile, config, ownedIds),
     maxEquipped: QUICK_PHRASE_MAX_EQUIPPED,
   };
+}
+
+// ------------------------------------------- Avisos + Baú drop --
+// Pedido do dono: (1) painel de aviso global — ele escreve título e
+// mensagem, define quanto tempo fica no ar e aparece para todos;
+// quem fecha não vê de novo (dispensa gravada no servidor). (2) Baú
+// drop flutuante — ele monta o prêmio (moedas, diamantes, item,
+// fragmentos, dias de VIP, frase rápida ou Baú GG guardado), a
+// quantidade total (ou ilimitado) e o tempo no ar; o jogador toca,
+// abre e o baú some para ele. Um resgate por jogador por drop, com
+// trava atômica no servidor (índice único + claimed_count
+// condicional): corrida/duplo clique nunca duplica, expirado ou
+// encerrado recusa, quantidade limitada esgotada some para todos.
+// Só o dono cria/encerra (requireAdmin = dono+sessão+PIN, que inclui
+// requireOwnerSession) — staff é bloqueado no servidor.
+
+const dropRewardKindSchema = z.enum([
+  "coins", "gems", "item", "fragment", "vip-days", "phrase", "chest",
+]);
+type DropRewardKind = z.infer<typeof dropRewardKindSchema>;
+
+const broadcastViewSchema = z.object({
+  id: z.number(), title: z.string(), message: z.string(),
+  createdAt: z.number(), expiresAt: z.number(),
+});
+const chestDropViewSchema = z.object({
+  id: z.number(), rewardKind: dropRewardKindSchema,
+  rewardAmount: z.number(), rewardItemId: z.string(),
+  totalQuantity: z.number(), claimedCount: z.number(),
+  createdAt: z.number(), expiresAt: z.number(),
+});
+
+type BroadcastRow = typeof schema.broadcasts.$inferSelect;
+type ChestDropRow = typeof schema.chestDrops.$inferSelect;
+
+function broadcastView(row: BroadcastRow) {
+  return {
+    id: row.id, title: row.title, message: row.message,
+    createdAt: row.createdAt, expiresAt: row.expiresAt,
+  };
+}
+function chestDropView(row: ChestDropRow) {
+  return {
+    id: row.id,
+    rewardKind: row.rewardKind as DropRewardKind,
+    rewardAmount: row.rewardAmount,
+    rewardItemId: row.rewardItemId,
+    totalQuantity: row.totalQuantity,
+    claimedCount: row.claimedCount,
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+  };
+}
+
+/** Avisos ativos que ESTE jogador ainda não fechou + baús drop no ar
+ * que ele ainda não pegou (e que ainda têm quantidade). Leitura leve
+ * para o polling curto da home/lobby — duas consultas indexadas por
+ * linhas vivas, sem tocar em partida. */
+async function homeNotices(ctx: Ctx, profileId: number) {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const activeBroadcasts = await db
+    .select()
+    .from(schema.broadcasts)
+    .where(and(eq(schema.broadcasts.endedAt, 0), gt(schema.broadcasts.expiresAt, now)))
+    .orderBy(schema.broadcasts.id)
+    .limit(10);
+  let broadcasts: ReturnType<typeof broadcastView>[] = [];
+  if (activeBroadcasts.length > 0) {
+    const dismissed = await db
+      .select({ broadcastId: schema.broadcastDismissals.broadcastId })
+      .from(schema.broadcastDismissals)
+      .where(eq(schema.broadcastDismissals.profileId, profileId));
+    const dismissedIds = new Set(dismissed.map((d) => d.broadcastId));
+    broadcasts = activeBroadcasts.filter((b) => !dismissedIds.has(b.id)).map(broadcastView);
+  }
+  const activeDrops = await db
+    .select()
+    .from(schema.chestDrops)
+    .where(and(eq(schema.chestDrops.endedAt, 0), gt(schema.chestDrops.expiresAt, now)))
+    .orderBy(schema.chestDrops.expiresAt)
+    .limit(10);
+  let drops: ReturnType<typeof chestDropView>[] = [];
+  if (activeDrops.length > 0) {
+    const claims = await db
+      .select({ dropId: schema.chestDropClaims.dropId })
+      .from(schema.chestDropClaims)
+      .where(eq(schema.chestDropClaims.profileId, profileId));
+    const claimedIds = new Set(claims.map((c) => c.dropId));
+    drops = activeDrops
+      .filter((d) => !claimedIds.has(d.id))
+      .filter((d) => d.totalQuantity === 0 || d.claimedCount < d.totalQuantity)
+      .map(chestDropView);
+  }
+  return { broadcasts, drops, serverNow: now };
+}
+
+/** Valida o prêmio montado pelo dono ANTES de o drop ir ao ar: item
+ * precisa existir no catálogo e não ser foto travada/exclusiva nem
+ * taco de fragmentos (esses têm desbloqueio próprio — o drop não
+ * pode vazar foto do dono/moderador nem furar a forja); frase precisa
+ * existir, estar ativa e não ser das grátis. */
+async function assertDropReward(
+  ctx: Ctx,
+  kind: DropRewardKind,
+  amount: number,
+  itemId: string,
+): Promise<void> {
+  if (kind === "item") {
+    const def = ITEM_PRICES[itemId];
+    if (!def) throw new Error("Item desconhecido no catálogo.");
+    if (def.locked || def.ownerOnly || def.staffOnly) {
+      throw new Error("Esse item é foto travada/exclusiva e não pode ir no baú drop.");
+    }
+    if (def.fragmentOnly) {
+      throw new Error("Taco de fragmentos só sai forjando — no baú drop use fragmentos dele.");
+    }
+  } else if (kind === "fragment") {
+    if (!FRAGMENT_CUE_IDS.includes(itemId)) {
+      throw new Error("Escolha de qual taco são os fragmentos.");
+    }
+  } else if (kind === "phrase") {
+    const config = await getQuickPhrasesConfig(ctx);
+    const phrase = config.phrases.find((ph) => ph.id === itemId);
+    if (!phrase || !phrase.active) throw new Error("Essa frase não está ativa na loja.");
+    if (phrase.free) throw new Error("Essa frase já é grátis para todo mundo.");
+  }
+  if (kind !== "item" && kind !== "phrase" && amount < 1) {
+    throw new Error("A quantidade do prêmio precisa ser pelo menos 1.");
+  }
+}
+
+const dropClaimResultSchema = z.object({
+  rewardKind: dropRewardKindSchema,
+  rewardAmount: z.number(),
+  rewardItemId: z.string(),
+  // item/frase repetidos viram moeda (mesmo padrão do Baú GG)
+  converted: z.boolean(),
+  convertedAmount: z.number(),
+  convertedCurrency: z.enum(["coins", "gems"]),
+  coins: z.number(),
+  gems: z.number(),
+  chestCount: z.number(),
+  vipUntil: z.number(),
+  fragment: fragmentAwardSchema.nullable(),
+});
+
+/** Entrega o prêmio de um drop já reservado (claim + contagem já
+ * garantidos por claimChestDrop). Reutiliza os mesmos helpers dos
+ * outros prêmios: creditCoins/creditGems+ledger, grantFragments,
+ * grantVipDays, inventário e chestCount guardado. */
+async function deliverDropReward(ctx: Ctx, profile: ProfileRow, drop: ChestDropRow) {
+  const db = ctx.db<typeof schema>();
+  const kind = drop.rewardKind as DropRewardKind;
+  const amount = drop.rewardAmount;
+  let coins = profile.coins;
+  let gems = profile.gems;
+  let chestCount = profile.chestCount ?? 0;
+  let vipUntil = profile.vipUntil ?? 0;
+  let converted = false;
+  let convertedAmount = 0;
+  let convertedCurrency: "coins" | "gems" = "coins";
+  let fragment: FragmentAward | null = null;
+  const reason = "Baú drop do dono";
+  if (kind === "coins") {
+    coins = (await creditCoins(ctx, profile.id, amount)) ?? coins + amount;
+    await addLedger(ctx, profile.id, amount, reason, coins, {
+      currency: "coins", idempotencyKey: `chest-drop:${drop.id}:${profile.id}`,
+    });
+  } else if (kind === "gems") {
+    gems = (await creditGems(ctx, profile.id, amount)) ?? gems + amount;
+    await addLedger(ctx, profile.id, amount, reason, gems, {
+      currency: "gems", idempotencyKey: `chest-drop:${drop.id}:${profile.id}`,
+    });
+  } else if (kind === "fragment") {
+    fragment = await grantFragments(ctx, profile.id, drop.rewardItemId, amount, "baú drop");
+    if (fragment && fragment.convertedCoins > 0) {
+      converted = true;
+      convertedAmount = fragment.convertedCoins;
+      coins += fragment.convertedCoins;
+    }
+  } else if (kind === "vip-days") {
+    vipUntil = await grantVipDays(ctx, profile.id, amount);
+  } else if (kind === "chest") {
+    const rows = await db
+      .update(schema.profiles)
+      .set({ chestCount: sql`${schema.profiles.chestCount} + ${amount}` })
+      .where(eq(schema.profiles.id, profile.id))
+      .returning({ chestCount: schema.profiles.chestCount });
+    chestCount = rows[0]?.chestCount ?? chestCount + amount;
+  } else {
+    // item do catálogo ou frase rápida: inventário uma vez só;
+    // repetido converte no preço dele (mínimo 100 moedas/10 diamantes)
+    const inventoryId = kind === "phrase" ? phraseItemId(drop.rewardItemId) : drop.rewardItemId;
+    if (await ownsItem(ctx, profile.id, inventoryId)) {
+      converted = true;
+      if (kind === "phrase") {
+        const config = await getQuickPhrasesConfig(ctx);
+        const phrase = config.phrases.find((ph) => ph.id === drop.rewardItemId);
+        convertedCurrency = phrase?.currency ?? "coins";
+        convertedAmount = Math.max(convertedCurrency === "gems" ? 10 : 100, phrase?.price ?? 0);
+      } else {
+        const def = ITEM_PRICES[drop.rewardItemId];
+        convertedCurrency = def?.currency ?? "coins";
+        convertedAmount = Math.max(convertedCurrency === "gems" ? 10 : 100, def?.price ?? 0);
+      }
+      if (convertedCurrency === "gems") {
+        gems = (await creditGems(ctx, profile.id, convertedAmount)) ?? gems + convertedAmount;
+        await addLedger(ctx, profile.id, convertedAmount, `${reason} — repetido`, gems, {
+          currency: "gems", idempotencyKey: `chest-drop:${drop.id}:${profile.id}`,
+        });
+      } else {
+        coins = (await creditCoins(ctx, profile.id, convertedAmount)) ?? coins + convertedAmount;
+        await addLedger(ctx, profile.id, convertedAmount, `${reason} — repetido`, coins, {
+          currency: "coins", idempotencyKey: `chest-drop:${drop.id}:${profile.id}`,
+        });
+      }
+    } else {
+      await db.insert(schema.inventory).values({ profileId: profile.id, itemId: inventoryId });
+    }
+  }
+  return {
+    rewardKind: kind,
+    rewardAmount: amount,
+    rewardItemId: drop.rewardItemId,
+    converted,
+    convertedAmount,
+    convertedCurrency,
+    coins,
+    gems,
+    chestCount,
+    vipUntil,
+    fragment,
+  };
+}
+
+/** Resgate atômico do baú drop:
+ * 1) reserva uma unidade com UPDATE condicional (no ar, não encerrado
+ *    e com quantidade sobrando) — quem perde a corrida pelo último
+ *    baú recebe "acabou", sem claim gravado;
+ * 2) grava o claim (índice único drop+jogador) — duplo clique/corrida
+ *    do mesmo jogador: o segundo devolve a reserva e recebe "já pegou";
+ * 3) entrega o prêmio; se a entrega falhar, desfaz claim+reserva. */
+async function claimChestDrop(ctx: Ctx, profile: ProfileRow, dropId: number) {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const reserved = await db
+    .update(schema.chestDrops)
+    .set({ claimedCount: sql`${schema.chestDrops.claimedCount} + 1` })
+    .where(and(
+      eq(schema.chestDrops.id, dropId),
+      eq(schema.chestDrops.endedAt, 0),
+      gt(schema.chestDrops.expiresAt, now),
+      sql`(${schema.chestDrops.totalQuantity} = 0 OR ${schema.chestDrops.claimedCount} < ${schema.chestDrops.totalQuantity})`,
+    ))
+    .returning();
+  const drop = reserved[0];
+  if (!drop) {
+    const rows = await db.select().from(schema.chestDrops).where(eq(schema.chestDrops.id, dropId)).limit(1);
+    const existing = rows[0];
+    if (!existing) throw new Error("Esse baú não existe mais.");
+    if (existing.endedAt !== 0) throw new Error("O dono encerrou esse baú.");
+    if (existing.expiresAt <= now) throw new Error("Esse baú já saiu do ar.");
+    throw new Error("Os baús acabaram — outros jogadores pegaram primeiro.");
+  }
+  const releaseReservation = async () => {
+    await db
+      .update(schema.chestDrops)
+      .set({ claimedCount: sql`${schema.chestDrops.claimedCount} - 1` })
+      .where(and(eq(schema.chestDrops.id, dropId), sql`${schema.chestDrops.claimedCount} > 0`));
+  };
+  try {
+    await db.insert(schema.chestDropClaims).values({
+      dropId, profileId: profile.id, claimedAt: now,
+    });
+  } catch {
+    await releaseReservation();
+    throw new Error("Você já pegou esse baú.");
+  }
+  try {
+    return await deliverDropReward(ctx, profile, drop);
+  } catch (e) {
+    await db.delete(schema.chestDropClaims).where(and(
+      eq(schema.chestDropClaims.dropId, dropId),
+      eq(schema.chestDropClaims.profileId, profile.id),
+    )).catch(() => {});
+    await releaseReservation();
+    throw e;
+  }
 }
 
 /** Credits a paid order exactly once: the atomic claim flips
@@ -4681,6 +5021,15 @@ async function buildState(
   // as fotos que este perfil já pode equipar — o cliente só exibe;
   // o desbloqueio de verdade é decidido em photoUnlockStatus.
   const onlineWins = await countOnlineWins(ctx, profileId);
+  // v3.3: conquistas difíceis retroativas — quem já passou da meta
+  // desbloqueia (e recebe) ao abrir o jogo; idempotente.
+  const hardUnlocked = await checkHardAchievements(ctx, profileId, {
+    onlineWins,
+    ballsPotted: profile.ballsPotted,
+  });
+  if (hardUnlocked.length > 0) {
+    for (const id of hardUnlocked) if (!ach.some((r) => r.achievementId === id)) ach.push({ id: 0, profileId, achievementId: id, unlockedAt: new Date() } as (typeof ach)[number]);
+  }
   const unlockedPhotos: string[] = [];
   for (const [id, def] of Object.entries(ITEM_PRICES)) {
     if (!def.locked || def.slot !== "avatar") continue;
@@ -5258,6 +5607,10 @@ async function applyMatchResult(
   if (input.origin === "online") {
     await bumpSeasonStats(ctx, profile.id, input.won, xpEarned);
   }
+  // v3.3: conquistas difíceis — vitórias online contam do histórico
+  // (já gravado acima); bolas do contador do perfil.
+  const onlineWinsNow = input.origin === "online" && input.won ? await countOnlineWins(ctx, profile.id) : undefined;
+  unlocked.push(...(await checkHardAchievements(ctx, profile.id, { onlineWins: onlineWinsNow, ballsPotted })));
   return { coinsEarned, gemsEarned, xpEarned, newLevel: level, leveledUp, unlocked };
 }
 
@@ -13553,6 +13906,208 @@ export const Actions = {
       await setTextSetting(ctx, "fragmentsConfig", JSON.stringify(args.config));
       ctx.invalidateQueries();
       return getFragmentsConfig(ctx);
+    },
+  }),
+
+  // ------------------------------------- Avisos + Baú drop (dono) --
+  getHomeNotices: defineAction({
+    description:
+      "Avisos globais + Baú drop: avisos do dono ainda no ar que o jogador não fechou e baús drop flutuantes que ele ainda não pegou (com quantidade sobrando). Leitura leve para o polling curto da home/lobby; em partida o cliente nem chama — aparece ao voltar ao lobby.",
+    request: z.object({ profileId: z.number().int().positive(), sessionToken: z.string().min(8).max(128).optional() }),
+    response: z.object({
+      broadcasts: z.array(broadcastViewSchema),
+      drops: z.array(chestDropViewSchema),
+      serverNow: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      return homeNotices(ctx, profile.id);
+    },
+  }),
+
+  dismissBroadcast: defineAction({
+    description:
+      "Aviso global: o jogador fecha o painel e não vê esse aviso de novo (dispensa gravada no servidor, vale em qualquer aparelho). Fechar duas vezes não dá erro.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      broadcastId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      await db.insert(schema.broadcastDismissals).values({
+        broadcastId: args.broadcastId, profileId: profile.id, dismissedAt: Date.now(),
+      }).onConflictDoNothing();
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  claimChestDrop: defineAction({
+    description:
+      "Baú drop flutuante: resgata o prêmio uma única vez por jogador — reserva atômica da quantidade, claim único no servidor, expirado/encerrado/esgotado recusado sem creditar nada. O prêmio (moedas, diamantes, item, fragmentos, dias de VIP, frase ou Baú GG guardado) é entregue na hora pelos mesmos helpers dos outros prêmios; item/frase repetidos convertem em moeda.",
+    request: z.object({
+      profileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128).optional(),
+      dropId: z.number().int().positive(),
+    }),
+    response: dropClaimResultSchema,
+    async handler(ctx, args) {
+      await requireSession(ctx, args.profileId, args.sessionToken);
+      const profile = await loadProfile(ctx, args.profileId);
+      await enforceBan(ctx, profile);
+      const result = await claimChestDrop(ctx, profile, args.dropId);
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  adminGetNotices: defineAction({
+    description:
+      "Admin (dono): avisos e baús drop recentes com contadores — quantos fecharam cada aviso e quantos resgataram cada baú, quem está no ar, expirado ou encerrado. Staff não acessa.",
+    request: z.object({ callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128), pin: z.string().min(4).max(8).optional() }),
+    response: z.object({
+      broadcasts: z.array(broadcastViewSchema.extend({
+        endedAt: z.number(), dismissedCount: z.number(),
+      })),
+      drops: z.array(chestDropViewSchema.extend({ endedAt: z.number() })),
+      serverNow: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const broadcastRows = await db.select().from(schema.broadcasts)
+        .orderBy(desc(schema.broadcasts.id)).limit(20);
+      const dismissals = broadcastRows.length
+        ? await db.select({ broadcastId: schema.broadcastDismissals.broadcastId })
+            .from(schema.broadcastDismissals)
+            .where(inArray(schema.broadcastDismissals.broadcastId, broadcastRows.map((b) => b.id)))
+        : [];
+      const dismissedBy = new Map<number, number>();
+      for (const d of dismissals) dismissedBy.set(d.broadcastId, (dismissedBy.get(d.broadcastId) ?? 0) + 1);
+      const dropRows = await db.select().from(schema.chestDrops)
+        .orderBy(desc(schema.chestDrops.id)).limit(20);
+      return {
+        broadcasts: broadcastRows.map((b) => ({
+          ...broadcastView(b), endedAt: b.endedAt, dismissedCount: dismissedBy.get(b.id) ?? 0,
+        })),
+        drops: dropRows.map((d) => ({ ...chestDropView(d), endedAt: d.endedAt })),
+        serverNow: Date.now(),
+      };
+    },
+  }),
+
+  adminSendBroadcast: defineAction({
+    description:
+      "Admin (dono): envia o painel de aviso global — título, mensagem e duração em minutos. Aparece para todos que estão online (polling da home) e para quem entrar depois, até expirar ou o dono encerrar. Staff não envia.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      title: z.string().trim().min(1).max(80),
+      message: z.string().trim().min(1).max(600),
+      durationMinutes: z.number().int().min(1).max(10080),
+    }),
+    response: broadcastViewSchema,
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const rows = await db.insert(schema.broadcasts).values({
+        title: args.title, message: args.message,
+        createdBy: args.callerProfileId, createdAt: now,
+        expiresAt: now + args.durationMinutes * 60000, endedAt: 0,
+      }).returning();
+      await logAdminAction(ctx, args.callerProfileId, "aviso_global", null,
+        `Aviso "${args.title}" por ${args.durationMinutes} min`);
+      ctx.invalidateQueries();
+      return broadcastView(rows[0]!);
+    },
+  }),
+
+  adminEndBroadcast: defineAction({
+    description:
+      "Admin (dono): encerra um aviso global antes do prazo — some da tela de todo mundo no próximo polling. Staff não acessa.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      broadcastId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.broadcasts).set({ endedAt: Date.now() })
+        .where(and(eq(schema.broadcasts.id, args.broadcastId), eq(schema.broadcasts.endedAt, 0)));
+      await logAdminAction(ctx, args.callerProfileId, "aviso_global_encerrar", null,
+        `Aviso #${args.broadcastId} encerrado`);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adminCreateChestDrop: defineAction({
+    description:
+      "Admin (dono): solta o baú drop flutuante — prêmio (moedas, diamantes, item do catálogo, fragmentos de um taco, dias de VIP, frase rápida ou Baú GG guardado), quantidade total de baús (0 = ilimitado) e tempo no ar em minutos. Um resgate por jogador; acabou a quantidade, some para todos. Staff não acessa.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      rewardKind: dropRewardKindSchema,
+      rewardAmount: z.number().int().min(0).max(10000000),
+      rewardItemId: z.string().trim().max(60).default(""),
+      totalQuantity: z.number().int().min(0).max(1000000),
+      durationMinutes: z.number().int().min(1).max(10080),
+    }),
+    response: chestDropViewSchema,
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      await assertDropReward(ctx, args.rewardKind, args.rewardAmount, args.rewardItemId);
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const rows = await db.insert(schema.chestDrops).values({
+        rewardKind: args.rewardKind,
+        rewardAmount: args.rewardKind === "item" || args.rewardKind === "phrase" ? 1 : args.rewardAmount,
+        rewardItemId: args.rewardItemId,
+        totalQuantity: args.totalQuantity,
+        claimedCount: 0,
+        createdBy: args.callerProfileId,
+        createdAt: now,
+        expiresAt: now + args.durationMinutes * 60000,
+        endedAt: 0,
+      }).returning();
+      await logAdminAction(ctx, args.callerProfileId, "bau_drop", null,
+        `Baú drop ${args.rewardKind} x${args.rewardAmount} ${args.rewardItemId} qtd=${args.totalQuantity === 0 ? "ilimitado" : args.totalQuantity} por ${args.durationMinutes} min`);
+      ctx.invalidateQueries();
+      return chestDropView(rows[0]!);
+    },
+  }),
+
+  adminEndChestDrop: defineAction({
+    description:
+      "Admin (dono): encerra um baú drop antes do prazo — some da tela de todo mundo e nenhum resgate novo passa. Quem já pegou fica com o prêmio. Staff não acessa.",
+    request: z.object({
+      callerProfileId: z.number().int().positive(),
+      sessionToken: z.string().min(8).max(128),
+      pin: z.string().min(4).max(8).optional(),
+      dropId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireAdmin(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.chestDrops).set({ endedAt: Date.now() })
+        .where(and(eq(schema.chestDrops.id, args.dropId), eq(schema.chestDrops.endedAt, 0)));
+      await logAdminAction(ctx, args.callerProfileId, "bau_drop_encerrar", null,
+        `Baú drop #${args.dropId} encerrado`);
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 

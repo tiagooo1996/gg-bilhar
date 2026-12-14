@@ -1,4 +1,4 @@
-// Tacos de Fragmentos (v3.2): a arte aprovada de cada taco vira a
+// Tacos de Fragmentos (v3.2; artes padronizadas v3.3): a arte aprovada de cada taco vira a
 // textura do taco 3D, no mesmo padrão do Black Anime (v2.75): plano
 // com recorte alfa sobre um núcleo 3D discreto nas cores do taco,
 // para ter corpo girando na loja e não virar papel na partida. O
@@ -28,18 +28,22 @@ export interface FragmentCueArt {
   wrap: string;
   tip: string;
   glow: string;
+  /** eixo do taco no recorte (px de 384; centro = 192). A arte do
+   * Bambu nasce ~47px acima do centro: sem compensar, o plano fica
+   * ao lado do núcleo 3D e parece DOIS tacos na partida. */
+  axisY: number;
 }
 
 export const FRAGMENT_CUE_ART: Record<string, FragmentCueArt> = {
-  "cue-frag-bambu": { url: bambuCut, aspect: 239 / 1024, shaft: "#d9b878", wrap: "#8a6a2f", tip: "#f5c542", glow: "#a3e635" },
-  "cue-frag-retro": { url: retroCut, aspect: 244 / 1024, shaft: "#8a5a33", wrap: "#5b3a1e", tip: "#e8dcc3", glow: "#f59e0b" },
-  "cue-frag-tsunami": { url: tsunamiCut, aspect: 582 / 1024, shaft: "#0e4d7a", wrap: "#082f4d", tip: "#38bdf8", glow: "#38bdf8" },
-  "cue-frag-vulcao": { url: vulcaoCut, aspect: 396 / 1024, shaft: "#2b2118", wrap: "#17110d", tip: "#ff6a00", glow: "#ff6a00" },
-  "cue-frag-fenix": { url: fenixCut, aspect: 538 / 1024, shaft: "#7c2d12", wrap: "#431407", tip: "#ffb020", glow: "#ff8c2a" },
-  "cue-frag-tempestade": { url: tempestadeCut, aspect: 533 / 1024, shaft: "#241a3d", wrap: "#120a26", tip: "#c084fc", glow: "#a855f7" },
-  "cue-frag-samurai": { url: samuraiCut, aspect: 335 / 1024, shaft: "#d8c49a", wrap: "#1c1a22", tip: "#38bdf8", glow: "#e879f9" },
-  "cue-frag-dragao-celestial": { url: dragaoCut, aspect: 551 / 1024, shaft: "#3b2a6b", wrap: "#1d1440", tip: "#f5c542", glow: "#38bdf8" },
-  "cue-frag-rei-gg": { url: reiCut, aspect: 388 / 1024, shaft: "#241536", wrap: "#120826", tip: "#a855f7", glow: "#f5c542" },
+  "cue-frag-bambu": { url: bambuCut, aspect: 384 / 1024, shaft: "#a97f42", wrap: "#8a6a2f", tip: "#f5c542", glow: "#a3e635", axisY: 145 },
+  "cue-frag-retro": { url: retroCut, aspect: 384 / 1024, shaft: "#8a5a33", wrap: "#5b3a1e", tip: "#e8dcc3", glow: "#f59e0b", axisY: 188 },
+  "cue-frag-tsunami": { url: tsunamiCut, aspect: 384 / 1024, shaft: "#0e4d7a", wrap: "#082f4d", tip: "#38bdf8", glow: "#38bdf8", axisY: 186 },
+  "cue-frag-vulcao": { url: vulcaoCut, aspect: 384 / 1024, shaft: "#2b2118", wrap: "#17110d", tip: "#ff6a00", glow: "#ff6a00", axisY: 182 },
+  "cue-frag-fenix": { url: fenixCut, aspect: 384 / 1024, shaft: "#7c2d12", wrap: "#431407", tip: "#ffb020", glow: "#ff8c2a", axisY: 190 },
+  "cue-frag-tempestade": { url: tempestadeCut, aspect: 384 / 1024, shaft: "#241a3d", wrap: "#120a26", tip: "#c084fc", glow: "#a855f7", axisY: 190 },
+  "cue-frag-samurai": { url: samuraiCut, aspect: 384 / 1024, shaft: "#d8c49a", wrap: "#1c1a22", tip: "#38bdf8", glow: "#e879f9", axisY: 178 },
+  "cue-frag-dragao-celestial": { url: dragaoCut, aspect: 384 / 1024, shaft: "#3b2a6b", wrap: "#1d1440", tip: "#f5c542", glow: "#38bdf8", axisY: 190 },
+  "cue-frag-rei-gg": { url: reiCut, aspect: 384 / 1024, shaft: "#241536", wrap: "#120826", tip: "#a855f7", glow: "#f5c542", axisY: 200 },
 };
 
 export interface FragmentCue {
@@ -79,7 +83,7 @@ export function buildFragmentCue(
     metalness: 0.25,
     clearcoat: 0.7,
     emissive: new THREE.Color(art.glow),
-    emissiveIntensity: 0.12,
+    emissiveIntensity: 0.05,
   });
   const wrapMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(art.wrap),
@@ -87,7 +91,7 @@ export function buildFragmentCue(
     metalness: 0.2,
     clearcoat: 0.5,
     emissive: new THREE.Color(art.glow),
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.07,
   });
   const tipMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(art.tip),
@@ -117,18 +121,25 @@ export function buildFragmentCue(
     return m;
   };
   // núcleo 3D discreto por baixo da arte
-  group.add(seg(0.011, 0.013, 0.05, -0.025, tipMat));
-  group.add(seg(0.013, 0.02, 0.95, -0.525, shaftMat));
-  group.add(seg(0.021, 0.021, 0.03, -1.0, goldMat));
-  group.add(seg(0.021, 0.03, 0.72, -1.375, wrapMat));
-  group.add(seg(0.031, 0.031, 0.025, -1.72, goldMat));
-  group.add(seg(0.03, 0.028, 0.04, -1.75, wrapMat));
+  // núcleo fino (v3.3, correção do Bambu "parece 2"): fica escondido
+  // sob a arte alinhada; só dá corpo de lado no giro da loja.
+  group.add(seg(0.007, 0.008, 0.05, -0.025, tipMat));
+  group.add(seg(0.008, 0.012, 0.95, -0.525, shaftMat));
+  group.add(seg(0.013, 0.013, 0.03, -1.0, goldMat));
+  group.add(seg(0.013, 0.018, 0.72, -1.375, wrapMat));
+  group.add(seg(0.019, 0.019, 0.025, -1.72, goldMat));
+  group.add(seg(0.018, 0.017, 0.04, -1.75, wrapMat));
 
   // a arte aprovada como textura (o destaque), mesmo caminho do
   // Black Anime: plano com recorte alfa, ponta na origem.
   {
     const L = 1.86;
-    const W = Math.min(0.66, Math.max(0.34, L * art.aspect));
+    // v3.3: proporcao exata do recorte (1024x384), sem clamp.
+    // O fator 1,134 compensa a escala nao-uniforme do grupo na
+    // partida (espessura 0,5 x comprimento 0,567) — sem ele a arte
+    // aparecia ~12% achatada na mesa. Na loja o giro e uniforme e
+    // o taco fica um toque mais largo, sem deformar.
+    const W = L * art.aspect * 1.134;
     const geo = new THREE.PlaneGeometry(W, L, 1, 1);
     const uv = geo.attributes.uv as THREE.BufferAttribute;
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -145,7 +156,9 @@ export function buildFragmentCue(
       toneMapped: false,
     });
     const mesh = new THREE.Mesh(geo, artMat);
-    mesh.position.set(0, 0.021, -0.92);
+    // compensa o eixo fora do centro no recorte: a arte assenta
+    // exatamente sobre o núcleo (sem isso o Bambu parecia 2 tacos).
+    mesh.position.set(-((192 - art.axisY) / 384) * W, 0.016, -0.92);
     mesh.renderOrder = 3;
     group.add(mesh);
   }

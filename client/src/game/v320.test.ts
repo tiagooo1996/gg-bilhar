@@ -100,7 +100,7 @@ describe("v3.2 telas, aviso, loja e Admin", () => {
     expect(app).toContain("prize.fragment");
     expect(app).toContain("fragmentAward");
     expect(app).toContain("Forjar");
-    expect(app).toContain("GG Bilhar v3.2</p>");
+    expect(app).toContain("GG Bilhar v3.3</p>");
   });
 
   test("loja mostra progresso/forjar e exclui fragmentOnly do comprar", () => {
@@ -150,7 +150,7 @@ describe("v3.2 telas, aviso, loja e Admin", () => {
 
 describe("v3.2 troféus", () => {
   test("cada conquista tem arte própria GG em WebP", () => {
-    expect(ACHIEVEMENTS).toHaveLength(10);
+    expect(ACHIEVEMENTS).toHaveLength(12); // v3.3: +2 difíceis
     expect(Object.keys(TROPHY_IMAGES).sort()).toEqual(ACHIEVEMENTS.map((a) => a.id).sort());
     for (const achievement of ACHIEVEMENTS) {
       expect(TROPHY_IMAGES[achievement.id]).toBeTruthy();

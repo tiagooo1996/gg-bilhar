@@ -13,6 +13,13 @@ import win9ball from "../assets/trofeu-win-9ball.webp";
 import champion from "../assets/trofeu-champion.webp";
 import rich5000 from "../assets/trofeu-rich-5000.webp";
 import collector5 from "../assets/trofeu-collector-5.webp";
+import onlineWins500 from "../assets/trofeu-online-wins-500.webp";
+import pot5000 from "../assets/trofeu-pot-5000.webp";
+// v3.3 (pedido do dono): trofeu bonito ao lado das Medalhas no
+// perfil — taca dourada com coroa, bola 8 e gemas roxas.
+import trofeuGg from "../assets/trofeu-gg.webp";
+
+export const TROPHY_ART = trofeuGg;
 
 export const TROPHY_IMAGES: Record<string, string> = {
   "first-win": firstWin,
@@ -25,4 +32,6 @@ export const TROPHY_IMAGES: Record<string, string> = {
   champion,
   "rich-5000": rich5000,
   "collector-5": collector5,
+  "online-wins-500": onlineWins500,
+  "pot-5000": pot5000,
 };

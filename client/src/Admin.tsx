@@ -18,6 +18,7 @@ import {
   Gem,
   Gift,
   Medal,
+  Megaphone,
   Package,
   Play,
   Plus,
@@ -2827,6 +2828,311 @@ function EconomyTab({ toast, callerId }: { toast: (m: string) => void; callerId:
 // fragmento de missão. Staff é bloqueado no servidor (requireAdmin).
 type FragmentsConfigData = ApiResponse<typeof api, "adminGetFragments">;
 
+// Avisos e Drops (pedido do dono): painel de aviso global + baú drop
+// flutuante. Só o dono (aba escondida do staff e servidor bloqueia).
+// O aviso aparece para todos até expirar/encerrar; quem fecha não vê
+// de novo. O baú fica flutuando na home pelo tempo definido, um
+// resgate por jogador, quantidade total ou ilimitado.
+type NoticesData = ApiResponse<typeof api, "adminGetNotices">;
+type DropKind = NoticesData["drops"][number]["rewardKind"];
+
+const DROP_KIND_LABELS: Record<DropKind, string> = {
+  coins: "Moedas",
+  gems: "Diamantes",
+  item: "Item do catálogo",
+  fragment: "Fragmentos de taco",
+  "vip-days": "Dias de VIP GG",
+  phrase: "Frase rápida",
+  chest: "Baú GG guardado",
+};
+const DURATION_PRESETS = [
+  { label: "10 min", minutes: 10 },
+  { label: "30 min", minutes: 30 },
+  { label: "1 hora", minutes: 60 },
+  { label: "6 horas", minutes: 360 },
+  { label: "24 horas", minutes: 1440 },
+  { label: "3 dias", minutes: 4320 },
+  { label: "7 dias", minutes: 10080 },
+] as const;
+
+function NoticesTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
+  const queryClient = useQueryClient();
+  const noticesQ = useQuery({
+    queryKey: ["admin-notices"],
+    queryFn: () => api.adminGetNotices({ ...adminAuth(callerId) }),
+    refetchInterval: 15_000,
+  });
+  const settingsQ = useQuery({
+    queryKey: ["admin-settings"],
+    queryFn: () => api.adminGetSettings({ ...adminAuth(callerId) }),
+  });
+  const phrases = (settingsQ.data?.quickPhrasesConfig.phrases ?? []).filter((ph) => ph.active && !ph.free);
+  const dropItems = getShopItems().filter((i) => !i.locked && !i.fragmentOnly);
+
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
+  const [broadcastMinutes, setBroadcastMinutes] = useState("1440");
+  const [kind, setKind] = useState<DropKind>("coins");
+  const [amount, setAmount] = useState("1000");
+  const [itemId, setItemId] = useState("");
+  const [cueId, setCueId] = useState<string>(FRAGMENT_CUE_IDS[0]);
+  const [phraseId, setPhraseId] = useState("");
+  const [unlimited, setUnlimited] = useState(true);
+  const [quantity, setQuantity] = useState("50");
+  const [dropMinutes, setDropMinutes] = useState("30");
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-notices"] });
+    void queryClient.invalidateQueries({ queryKey: ["home-notices"] });
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : "Algo deu errado. Tente de novo.");
+
+  const sendBroadcast = useMutation({
+    mutationFn: () => api.adminSendBroadcast({
+      ...adminAuth(callerId),
+      title: title.trim(),
+      message: message.trim(),
+      durationMinutes: Math.max(1, Math.min(10080, intOf(broadcastMinutes) || 60)),
+    }),
+    onSuccess: () => {
+      toast("Aviso enviado — já está aparecendo para todos.");
+      setTitle("");
+      setMessage("");
+      refresh();
+    },
+    onError: fail,
+  });
+  const endBroadcast = useMutation({
+    mutationFn: (broadcastId: number) => api.adminEndBroadcast({ ...adminAuth(callerId), broadcastId }),
+    onSuccess: () => { toast("Aviso encerrado — sumiu da tela de todos."); refresh(); },
+    onError: fail,
+  });
+  const createDrop = useMutation({
+    mutationFn: () => api.adminCreateChestDrop({
+      ...adminAuth(callerId),
+      rewardKind: kind,
+      rewardAmount: Math.max(0, intOf(amount)),
+      rewardItemId: kind === "item" ? itemId : kind === "fragment" ? cueId : kind === "phrase" ? phraseId : "",
+      totalQuantity: unlimited ? 0 : Math.max(1, intOf(quantity) || 1),
+      durationMinutes: Math.max(1, Math.min(10080, intOf(dropMinutes) || 30)),
+    }),
+    onSuccess: () => {
+      toast("Baú drop no ar — já está flutuando na home dos jogadores.");
+      refresh();
+    },
+    onError: fail,
+  });
+  const endDrop = useMutation({
+    mutationFn: (dropId: number) => api.adminEndChestDrop({ ...adminAuth(callerId), dropId }),
+    onSuccess: () => { toast("Baú drop encerrado — sumiu da tela de todos."); refresh(); },
+    onError: fail,
+  });
+
+  const now = noticesQ.data?.serverNow ?? Date.now();
+  const statusOf = (expiresAt: number, endedAt: number) =>
+    endedAt !== 0 ? "Encerrado" : expiresAt > now ? "No ar" : "Expirado";
+  const untilLabel = (expiresAt: number) =>
+    new Date(expiresAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const dropPrizeLabel = (d: NoticesData["drops"][number]) => {
+    switch (d.rewardKind) {
+      case "coins": return `${fmt(d.rewardAmount)} moedas`;
+      case "gems": return `${fmt(d.rewardAmount)} diamantes`;
+      case "item": return itemById(d.rewardItemId).name;
+      case "fragment": return `${fmt(d.rewardAmount)} fragmentos — ${itemById(d.rewardItemId).name}`;
+      case "vip-days": return `${fmt(d.rewardAmount)} dia(s) de VIP GG`;
+      case "phrase": return `Frase: “${phrases.find((ph) => ph.id === d.rewardItemId)?.text ?? d.rewardItemId}”`;
+      case "chest": return `${fmt(d.rewardAmount)} Baú GG guardado`;
+    }
+  };
+  const durationChips = (value: string, set: (v: string) => void) => (
+    <div className="mt-1.5 flex flex-wrap gap-1.5">
+      {DURATION_PRESETS.map((p) => (
+        <button
+          key={p.minutes}
+          type="button"
+          onClick={() => set(String(p.minutes))}
+          aria-pressed={intOf(value) === p.minutes}
+          className={intOf(value) === p.minutes
+            ? "gg-btn-primary px-2.5 py-1.5 text-xs whitespace-nowrap"
+            : "gg-btn-ghost px-2.5 py-1.5 text-xs whitespace-nowrap"}
+        >
+          {p.label}
+        </button>
+      ))}
+    </div>
+  );
+  const amountLabel = kind === "coins" ? "Moedas por baú"
+    : kind === "gems" ? "Diamantes por baú"
+    : kind === "fragment" ? "Fragmentos por baú"
+    : kind === "vip-days" ? "Dias de VIP por baú"
+    : "Baús GG guardados por resgate";
+
+  return (
+    <div className="space-y-3">
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Megaphone size={18} aria-hidden /> Painel de aviso para todos
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Escreva o título e a mensagem, escolha quanto tempo fica no ar e envie: aparece para quem está online e para quem entrar depois, até expirar ou você encerrar. Quem fechar não vê de novo.
+        </p>
+        <div className="mt-3 space-y-2">
+          <label className="block">
+            <span className={labelCls}>Título do aviso</span>
+            <input className={inputCls} value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Evento hoje às 20h!" />
+          </label>
+          <label className="block">
+            <span className={labelCls}>Mensagem</span>
+            <textarea className={inputCls} value={message} maxLength={600} rows={3} onChange={(e) => setMessage(e.target.value)} placeholder="Ex.: Hoje tem torneio valendo prêmio especial. Entra lá e boa sorte!" />
+          </label>
+          <div>
+            <NumField label="Tempo no ar (minutos)" value={broadcastMinutes} onChange={setBroadcastMinutes} min={1} max={10080} />
+            {durationChips(broadcastMinutes, setBroadcastMinutes)}
+          </div>
+          <button
+            type="button"
+            className="gg-btn-gold w-full py-3 disabled:opacity-45"
+            disabled={sendBroadcast.isPending || !title.trim() || !message.trim()}
+            onClick={() => sendBroadcast.mutate()}
+          >
+            {sendBroadcast.isPending ? "Enviando…" : "Enviar aviso para todos"}
+          </button>
+        </div>
+        {(noticesQ.data?.broadcasts.length ?? 0) > 0 && (
+          <ul className="mt-3 space-y-2">
+            {noticesQ.data!.broadcasts.map((b) => {
+              const status = statusOf(b.expiresAt, b.endedAt);
+              return (
+                <li key={b.id} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="min-w-0 flex-1 font-black break-words">{b.title}</p>
+                    <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase ${status === "No ar" ? "bg-green-500/25 text-green-300" : "bg-black/40 text-[var(--dim)]"}`}>{status}</span>
+                  </div>
+                  <p className="mt-0.5 text-sm font-semibold break-words text-[var(--dim)]">{b.message}</p>
+                  <p className="mt-1 text-xs font-bold text-[var(--dim)]">
+                    {status === "No ar" ? `No ar até ${untilLabel(b.expiresAt)}` : `Prazo era ${untilLabel(b.expiresAt)}`}
+                    {" · "}{fmt(b.dismissedCount)} jogador(es) já fecharam
+                  </p>
+                  {status === "No ar" && (
+                    <button type="button" className="mt-2 rounded-xl border border-red-400/50 bg-red-500/15 px-3 py-2 text-sm font-black text-red-200 disabled:opacity-45" disabled={endBroadcast.isPending} onClick={() => endBroadcast.mutate(b.id)}>
+                      Encerrar aviso agora
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="gg-panel p-4">
+        <p className="flex items-center gap-2 font-black text-[var(--gold)]">
+          <Gift size={18} aria-hidden /> Baú drop flutuante
+        </p>
+        <p className="mt-1.5 text-sm leading-relaxed font-semibold text-[var(--dim)]">
+          Monte o prêmio e solte: um baú pequeno e bonito fica flutuando na home dos jogadores pelo tempo que você colocar, com contagem regressiva. A pessoa toca, abre, pega o prêmio e o baú some para ela. Um resgate por jogador — quem está em partida vê ao voltar ao lobby.
+        </p>
+        <div className="mt-3 space-y-2">
+          <label className="block">
+            <span className={labelCls}>Prêmio do baú</span>
+            <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as DropKind)}>
+              {(Object.keys(DROP_KIND_LABELS) as DropKind[]).map((k) => (
+                <option key={k} value={k}>{DROP_KIND_LABELS[k]}</option>
+              ))}
+            </select>
+          </label>
+          {kind === "item" && (
+            <label className="block">
+              <span className={labelCls}>Item do catálogo</span>
+              <select className={inputCls} value={itemId} onChange={(e) => setItemId(e.target.value)}>
+                <option value="">Escolha o item…</option>
+                {dropItems.map((i) => (
+                  <option key={i.id} value={i.id}>{i.name}</option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs font-semibold text-[var(--dim)]">Fotos travadas/exclusivas e tacos de fragmentos não entram (têm desbloqueio próprio). Item repetido vira moedas/diamantes para quem já tem.</span>
+            </label>
+          )}
+          {kind === "fragment" && (
+            <label className="block">
+              <span className={labelCls}>Fragmentos de qual taco</span>
+              <select className={inputCls} value={cueId} onChange={(e) => setCueId(e.target.value)}>
+                {FRAGMENT_CUE_IDS.map((id) => (
+                  <option key={id} value={id}>{itemById(id).name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {kind === "phrase" && (
+            <label className="block">
+              <span className={labelCls}>Frase rápida</span>
+              <select className={inputCls} value={phraseId} onChange={(e) => setPhraseId(e.target.value)}>
+                <option value="">Escolha a frase…</option>
+                {phrases.map((ph) => (
+                  <option key={ph.id} value={ph.id}>{ph.text}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {kind !== "item" && kind !== "phrase" && (
+            <NumField label={amountLabel} value={amount} onChange={setAmount} min={1} />
+          )}
+          <label className="flex items-center gap-2.5 font-black">
+            <input type="checkbox" className="h-5 w-5 accent-green-500" checked={unlimited} onChange={(e) => setUnlimited(e.target.checked)} />
+            Baús ilimitados (todo mundo pode pegar)
+          </label>
+          {!unlimited && (
+            <NumField label="Quantidade total de baús" value={quantity} onChange={setQuantity} min={1} />
+          )}
+          <div>
+            <NumField label="Tempo no ar (minutos)" value={dropMinutes} onChange={setDropMinutes} min={1} max={10080} />
+            {durationChips(dropMinutes, setDropMinutes)}
+          </div>
+          <button
+            type="button"
+            className="gg-btn-gold w-full py-3 disabled:opacity-45"
+            disabled={createDrop.isPending || (kind === "item" && !itemId) || (kind === "phrase" && !phraseId) || (kind !== "item" && kind !== "phrase" && intOf(amount) < 1)}
+            onClick={() => createDrop.mutate()}
+          >
+            {createDrop.isPending ? "Soltando…" : "Soltar baú drop agora"}
+          </button>
+        </div>
+        {(noticesQ.data?.drops.length ?? 0) > 0 && (
+          <ul className="mt-3 space-y-2">
+            {noticesQ.data!.drops.map((d) => {
+              const status = statusOf(d.expiresAt, d.endedAt);
+              const soldOut = d.totalQuantity > 0 && d.claimedCount >= d.totalQuantity;
+              return (
+                <li key={d.id} className="rounded-xl border border-[var(--border)] bg-black/30 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="min-w-0 flex-1 font-black break-words">{dropPrizeLabel(d)}</p>
+                    <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase ${status === "No ar" && !soldOut ? "bg-green-500/25 text-green-300" : "bg-black/40 text-[var(--dim)]"}`}>
+                      {soldOut && status === "No ar" ? "Esgotado" : status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs font-bold text-[var(--dim)]">
+                    {fmt(d.claimedCount)} resgate(s)
+                    {d.totalQuantity > 0 ? ` de ${fmt(d.totalQuantity)} baús` : " · ilimitado"}
+                    {" · "}{status === "No ar" ? `no ar até ${untilLabel(d.expiresAt)}` : `prazo era ${untilLabel(d.expiresAt)}`}
+                  </p>
+                  {status === "No ar" && !soldOut && (
+                    <button type="button" className="mt-2 rounded-xl border border-red-400/50 bg-red-500/15 px-3 py-2 text-sm font-black text-red-200 disabled:opacity-45" disabled={endDrop.isPending} onClick={() => endDrop.mutate(d.id)}>
+                      Encerrar baú agora
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {noticesQ.isError && (
+          <p className="mt-2 text-sm font-bold text-red-300">Não foi possível carregar avisos e drops.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function FragmentsTab({ toast, callerId }: { toast: (m: string) => void; callerId: number }) {
   const queryClient = useQueryClient();
   const configQ = useQuery({ queryKey: ["admin-fragments"], queryFn: () => api.adminGetFragments({ ...adminAuth(callerId) }) });
@@ -4419,7 +4725,7 @@ export function AdminScreen({
   currentProfileId: number;
 }) {
   const [tab, setTab] = useState<
-    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "fragmentos" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "fragmentos" | "avisos" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
   >("jogadores");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
@@ -4546,6 +4852,7 @@ export function AdminScreen({
     premium: { title: "Loja Premium", desc: "VIP GG, Pacote Iniciante e Baú GG — preços, benefícios, chances do baú e entrega de baús." },
     frases: { title: "Frases rápidas", desc: "Frases do chat da partida vendáveis na loja — texto, preço, moeda, raridade e ativar/desativar." },
     fragmentos: { title: "Fragmentos de Tacos", desc: "Metas de forja, conversão de repetido, participação dos 9 tacos, drop de vitória online e fragmento de missão. Só o dono." },
+    avisos: { title: "Avisos e Drops", desc: "Painel de aviso para todos os jogadores e baú drop flutuante com prêmio, quantidade e tempo no ar. Só o dono." },
     passe: { title: "Passe de Elite", desc: "Temporada, recompensas por nível e preço do Passe de Elite." },
     liga: { title: "Liga GG", desc: "Divisões da liga, pontos necessários, bônus % por vitória online e prêmio de fim de temporada." },
     evento: { title: "Central de Eventos", desc: "Trocar o evento ativo, criar eventos novos (Ano Novo, Carnaval, Páscoa) e editar nome, datas, presente diário e missões." },
@@ -4746,6 +5053,7 @@ export function AdminScreen({
         {isOwner && tabBtn("premium", "Premium", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("frases", "Frases", <MessageCircle size={16} aria-hidden />)}
         {isOwner && tabBtn("fragmentos", "Fragmentos", <Puzzle size={16} aria-hidden />)}
+        {isOwner && tabBtn("avisos", "Avisos e Drops", <Megaphone size={16} aria-hidden />)}
         {isOwner && tabBtn("passe", "Passe", <Crown size={16} aria-hidden />)}
         {isOwner && tabBtn("liga", "Liga", <Trophy size={16} aria-hidden />)}
         {isOwner && tabBtn("evento", "Evento", <Gift size={16} aria-hidden />)}
@@ -4896,6 +5204,7 @@ export function AdminScreen({
       {isOwner && tab === "premium" && <PremiumEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "frases" && <PhrasesEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "fragmentos" && <FragmentsTab toast={toast} callerId={currentProfileId} />}
+      {isOwner && tab === "avisos" && <NoticesTab toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "passe" && <PassEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "liga" && <LeagueEditor toast={toast} callerId={currentProfileId} />}
       {isOwner && tab === "evento" && <EventCenterEditor toast={toast} callerId={currentProfileId} />}

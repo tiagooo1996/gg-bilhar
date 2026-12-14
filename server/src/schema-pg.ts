@@ -591,3 +591,47 @@ export const cueFragments = pgTable("cue_fragments", {
 }, (t) => [
   uniqueIndex("cue_fragments_profile_cue_uq").on(t.profileId, t.cueId),
 ]);
+
+// Avisos globais + Baú drop (migração 0022): espelho Postgres de
+// broadcasts/broadcast_dismissals/chest_drops/chest_drop_claims —
+// ver o comentário no schema SQLite.
+export const broadcasts = pgTable("broadcasts", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  createdBy: integer("created_by").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull().default(0),
+  endedAt: bigint("ended_at", { mode: "number" }).notNull().default(0),
+});
+
+export const broadcastDismissals = pgTable("broadcast_dismissals", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  broadcastId: integer("broadcast_id").notNull(),
+  profileId: integer("profile_id").notNull(),
+  dismissedAt: bigint("dismissed_at", { mode: "number" }).notNull().default(0),
+}, (t) => [
+  uniqueIndex("broadcast_dismissals_uq").on(t.broadcastId, t.profileId),
+]);
+
+export const chestDrops = pgTable("chest_drops", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  rewardKind: text("reward_kind").notNull(),
+  rewardAmount: integer("reward_amount").notNull().default(0),
+  rewardItemId: text("reward_item_id").notNull().default(""),
+  totalQuantity: integer("total_quantity").notNull().default(0),
+  claimedCount: integer("claimed_count").notNull().default(0),
+  createdBy: integer("created_by").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull().default(0),
+  endedAt: bigint("ended_at", { mode: "number" }).notNull().default(0),
+});
+
+export const chestDropClaims = pgTable("chest_drop_claims", {
+  id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+  dropId: integer("drop_id").notNull(),
+  profileId: integer("profile_id").notNull(),
+  claimedAt: bigint("claimed_at", { mode: "number" }).notNull().default(0),
+}, (t) => [
+  uniqueIndex("chest_drop_claims_uq").on(t.dropId, t.profileId),
+]);

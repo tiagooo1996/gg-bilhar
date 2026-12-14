@@ -62,3 +62,7 @@ export const tournamentStageBonuses =
   active.tournamentStageBonuses as typeof sqliteSchema.tournamentStageBonuses;
 export const chestHistory = active.chestHistory as typeof sqliteSchema.chestHistory;
 export const cueFragments = active.cueFragments as typeof sqliteSchema.cueFragments;
+export const broadcasts = active.broadcasts as typeof sqliteSchema.broadcasts;
+export const broadcastDismissals = active.broadcastDismissals as typeof sqliteSchema.broadcastDismissals;
+export const chestDrops = active.chestDrops as typeof sqliteSchema.chestDrops;
+export const chestDropClaims = active.chestDropClaims as typeof sqliteSchema.chestDropClaims;

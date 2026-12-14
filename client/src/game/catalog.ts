@@ -857,6 +857,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "champion", title: "Campeão de torneio", desc: "Vença um torneio GG Bilhar", icon: "award" },
   { id: "rich-5000", title: "Cofre cheio", desc: "Acumule 5.000 moedas", icon: "coins" },
   { id: "collector-5", title: "Colecionador", desc: "Tenha 10 itens no inventário", icon: "package" },
+  // v3.3 (pedido do dono): 2 conquistas bem difíceis, de longo prazo,
+  // com recompensa à altura paga pelo servidor uma única vez.
+  { id: "online-wins-500", title: "Lenda Viva GG", desc: "Vença 500 partidas online — prêmio: 50.000 moedas + 250 diamantes", icon: "crown" },
+  { id: "pot-5000", title: "Imortal da Mesa", desc: "Encaçape 5.000 bolas no total — prêmio: 25.000 moedas + 100 diamantes", icon: "flame" },
 ];
 
 // ------------------------------------------------------- demo data (labeled) --

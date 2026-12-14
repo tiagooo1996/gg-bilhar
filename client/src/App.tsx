@@ -39,6 +39,7 @@ Loader2,
 Lock,
 LogIn,
 Medal,
+Megaphone,
 MessageCircle,
 Music,
 Package,
@@ -107,7 +108,7 @@ type Rarity,
 type ShopItem,
 } from "./game/catalog";
 import { AVATAR_IMAGES, ITEM_IMAGES, PASSE_DRAGON_BANNER } from "./game/itemImages";
-import { TROPHY_IMAGES } from "./game/trophyImages";
+import { TROPHY_ART, TROPHY_IMAGES } from "./game/trophyImages";
 import { liveStateApplyDecision, liveUiSignature } from "./game/liveView";
 import { LiveSocket, type LiveAimMsg } from "./game/liveSocket";
 import {
@@ -133,6 +134,8 @@ import logoImg from "./assets/logo-gg-bilhar.webp";
 import medalhaOuro from "./assets/medalha-ouro.webp";
 import medalhaPrata from "./assets/medalha-prata.webp";
 import medalhaBronze from "./assets/medalha-bronze.webp";
+import bauDropImg from "./assets/bau-drop-gg.webp";
+import bauDropAbertoImg from "./assets/bau-drop-gg-aberto.webp";
 const SEASON_MEDAL_ART = [medalhaOuro, medalhaPrata, medalhaBronze] as const;
 // v2.79 (velocidade): o Painel Admin só carrega quando o dono abre —
 // fora do bundle inicial que todo jogador baixa na abertura.
@@ -312,7 +315,7 @@ function FragmentsScreen({ state, back, toast, goRecharge, go }: { state: GameSt
             return (
               <article key={item.id} className="gg-panel flex min-w-0 flex-col overflow-hidden" style={cueState.canForge ? { borderColor: "rgba(245,197,66,0.75)" } : undefined}>
                 <div className="relative" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-                  {img ? <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="h-44 w-full object-contain" loading="lazy" /> : <div className="flex h-44 items-center justify-center text-purple-300"><Puzzle size={54} aria-hidden /></div>}
+                  {img ? <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="aspect-[3/2] w-full object-contain" loading="lazy" /> : <div className="flex aspect-[3/2] items-center justify-center text-purple-300"><Puzzle size={54} aria-hidden /></div>}
                   <span className="absolute top-2 left-2 flex h-9 w-9 items-center justify-center rounded-lg text-xl font-black italic" style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[rankOf(item)], border: `2px solid ${RANK_COLORS[rankOf(item)]}` }} aria-label={`Rank ${rankOf(item)}`}>{rankOf(item)}</span>
                   <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md border border-[rgba(168,85,247,0.7)] bg-black/65 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-purple-200 uppercase"><Puzzle size={11} aria-hidden />{tr("Fragmentos")}</span>
                 </div>
@@ -700,6 +703,227 @@ function QueryErrorState({ message, onRetry, retrying = false }: { message: stri
         <RefreshCw size={15} aria-hidden /> {retrying ? tr("Carregando…") : tr("Tentar de novo")}
       </button>
     </div>
+  );
+}
+
+// ------------------------------------------- Avisos + Baú drop --
+// Pedido do dono: painel de aviso global (ele manda, aparece para
+// todos; fechar grava no servidor e não volta) e baú drop flutuante
+// pequeno na home/lobby com contagem regressiva — tocar abre, o
+// prêmio entra na hora e o baú some para quem pegou. O overlay só é
+// montado fora da partida (o AppShell troca a árvore inteira pelo
+// GameScreen durante o jogo), então nada cobre a mesa: quem está
+// jogando vê ao voltar ao lobby. Polling leve de 20s só nesta tela.
+type HomeBroadcast = ApiResponse<typeof api, "getHomeNotices">["broadcasts"][number];
+type HomeChestDrop = ApiResponse<typeof api, "getHomeNotices">["drops"][number];
+type DropClaimPrize = ApiResponse<typeof api, "claimChestDrop">;
+
+function dropCountdownLabel(expiresAt: number, nowMs: number): string {
+  const left = Math.max(0, Math.floor((expiresAt - nowMs) / 1000));
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  const s = left % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function HomeNoticesOverlay({ profileId, toast, hidden = false }: { profileId: number; toast: (m: string) => void; hidden?: boolean }) {
+  const queryClient = useQueryClient();
+  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<number>>(new Set());
+  const [claimedIds, setClaimedIds] = useState<ReadonlySet<number>>(new Set());
+  const [openingDropId, setOpeningDropId] = useState<number | null>(null);
+  const [prize, setPrize] = useState<DropClaimPrize | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const noticesQ = useQuery({
+    queryKey: ["home-notices", profileId],
+    queryFn: () => api.getHomeNotices({ profileId }),
+    refetchInterval: 20_000,
+  });
+  const broadcasts = (noticesQ.data?.broadcasts ?? []).filter((b) => !dismissedIds.has(b.id));
+  const broadcast: HomeBroadcast | undefined = broadcasts[0];
+  const drops = (noticesQ.data?.drops ?? []).filter(
+    (d) => !claimedIds.has(d.id) && d.expiresAt > nowMs,
+  );
+  const drop: HomeChestDrop | undefined = drops[0];
+  // Texto da frase do prêmio vem do catálogo de frases (só busca se
+  // o baú no ar ou o prêmio aberto for uma frase).
+  const phrasesQ = useQuery({
+    queryKey: ["quick-phrases", profileId],
+    queryFn: () => api.getQuickPhrases({ profileId }),
+    enabled: drop?.rewardKind === "phrase" || prize?.rewardKind === "phrase",
+  });
+  const phraseText = (phraseId: string) =>
+    phrasesQ.data?.phrases.find((ph) => ph.id === phraseId)?.text ?? "";
+
+  // Contagem regressiva do baú (1s, só enquanto há baú na tela).
+  useEffect(() => {
+    if (!drop) return;
+    setNowMs(Date.now());
+    const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [drop?.id]);
+
+  const dismiss = useMutation({
+    mutationFn: (broadcastId: number) => api.dismissBroadcast({ profileId, broadcastId }),
+    onError: () => {
+      // sem rede o aviso volta no próximo polling — honesto, sem travar
+      void queryClient.invalidateQueries({ queryKey: ["home-notices", profileId] });
+    },
+  });
+  const closeBroadcast = (b: HomeBroadcast) => {
+    setDismissedIds((prev) => new Set(prev).add(b.id));
+    dismiss.mutate(b.id);
+  };
+
+  const claim = useMutation({
+    mutationFn: (dropId: number) => api.claimChestDrop({ profileId, dropId }),
+    onSuccess: (result, dropId) => {
+      setClaimedIds((prev) => new Set(prev).add(dropId));
+      // tremida curta do baú fechado, depois o prêmio com o baú aberto
+      window.setTimeout(() => {
+        setOpeningDropId(null);
+        setPrize(result);
+      }, 950);
+      void queryClient.invalidateQueries({ queryKey: ["state", profileId] });
+      void queryClient.invalidateQueries({ queryKey: ["premium-shop", profileId] });
+      void queryClient.invalidateQueries({ queryKey: ["quick-phrases", profileId] });
+      void queryClient.invalidateQueries({ queryKey: ["home-notices", profileId] });
+    },
+    onError: (e, dropId) => {
+      setOpeningDropId(null);
+      setClaimedIds((prev) => new Set(prev).add(dropId));
+      toast(e instanceof Error ? tr(e.message) : tr("Algo deu errado. Tente de novo."));
+      void queryClient.invalidateQueries({ queryKey: ["home-notices", profileId] });
+    },
+  });
+  const openDrop = (d: HomeChestDrop) => {
+    if (openingDropId != null || claim.isPending) return;
+    setOpeningDropId(d.id);
+    claim.mutate(d.id);
+  };
+
+  const prizeLabel = (p: DropClaimPrize): string => {
+    switch (p.rewardKind) {
+      case "coins": return tr("{n} moedas", { n: fmt(p.rewardAmount) });
+      case "gems": return tr("{n} diamantes", { n: fmt(p.rewardAmount) });
+      case "item": return itemName(itemById(p.rewardItemId));
+      case "fragment": return itemName(itemById(p.rewardItemId));
+      case "vip-days":
+        return tr(p.rewardAmount === 1 ? "{n} dia de VIP GG" : "{n} dias de VIP GG", { n: fmt(p.rewardAmount) });
+      case "phrase": {
+        const text = phraseText(p.rewardItemId);
+        return text ? `${tr("Frase rápida nova")}: “${tr(text)}”` : tr("Frase rápida nova");
+      }
+      case "chest":
+        return tr(p.rewardAmount === 1 ? "{n} Baú GG guardado" : "{n} Baús GG guardados", { n: fmt(p.rewardAmount) });
+    }
+  };
+
+  if (hidden) return null;
+  const remaining = drop && drop.totalQuantity > 0
+    ? Math.max(0, drop.totalQuantity - drop.claimedCount)
+    : null;
+
+  return (
+    <>
+      {drop && !prize && (
+        <div className="fixed right-3 bottom-20 z-[45] flex flex-col items-end">
+          <button
+            type="button"
+            onClick={() => openDrop(drop)}
+            disabled={openingDropId != null}
+            aria-label={`${tr("Baú drop")} — ${tr("Presente do dono")}. ${tr("Toque para abrir")}. ${dropCountdownLabel(drop.expiresAt, nowMs)}`}
+            className="relative flex flex-col items-end"
+          >
+            <span
+              aria-hidden
+              className="gg-chest-glow absolute top-1/2 left-1/2 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full"
+              style={{ background: "radial-gradient(circle, rgba(245,197,66,0.5) 0%, rgba(168,85,247,0.35) 45%, transparent 70%)" }}
+            />
+            <img
+              src={bauDropImg}
+              alt=""
+              aria-hidden
+              draggable={false}
+              className={`relative w-16 drop-shadow-[0_8px_16px_rgba(0,0,0,0.6)] ${openingDropId === drop.id ? "gg-chest-shake" : "gg-chest-float"}`}
+            />
+            <span className="relative -mt-1 flex items-center gap-1 rounded-full border border-[rgba(245,197,66,0.65)] bg-[rgba(13,6,32,0.92)] px-2 py-0.5 text-[11px] leading-tight font-black whitespace-nowrap text-[var(--gold)] tabular-nums">
+              <Clock size={11} aria-hidden /> {dropCountdownLabel(drop.expiresAt, nowMs)}
+            </span>
+            {remaining != null && (
+              <span className="relative mt-1 rounded-full bg-[rgba(13,6,32,0.85)] px-2 py-0.5 text-[10px] leading-tight font-black whitespace-nowrap text-purple-200">
+                {remaining === 1 ? tr("Último baú!") : tr("Restam {n} baús", { n: fmt(remaining) })}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {openingDropId != null && !prize && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6" role="status" aria-label={tr("Abrindo o baú…")}>
+          <div className="flex flex-col items-center text-center">
+            <img src={bauDropImg} alt="" aria-hidden draggable={false} className="gg-chest-shake w-44 drop-shadow-[0_14px_28px_rgba(0,0,0,0.65)]" />
+            <p className="mt-2 text-base font-black text-[var(--gold)]">{tr("Abrindo o baú…")}</p>
+          </div>
+        </div>
+      )}
+
+      {prize && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-6" role="dialog" aria-label={tr("Baú drop")}>
+          <div className="gg-panel-solid gg-pop max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-b-none p-5 text-center sm:rounded-b-[14px]">
+            <img src={bauDropAbertoImg} alt="" aria-hidden draggable={false} className="mx-auto w-52 max-w-full drop-shadow-[0_14px_28px_rgba(0,0,0,0.65)]" />
+            <p className="mt-1 text-xs font-black tracking-wide text-[var(--dim)] uppercase">{tr("Você ganhou")}</p>
+            <p className="mt-0.5 text-2xl leading-tight font-black break-words text-[var(--gold)]">{prizeLabel(prize)}</p>
+            {prize.fragment && <FragmentAwardCard award={prize.fragment} />}
+            {prize.converted && !prize.fragment && (
+              <p className="mt-1.5 text-sm font-semibold text-[var(--dim)]">
+                {tr("Item repetido convertido em {n} {unit}.", {
+                  n: fmt(prize.convertedAmount),
+                  unit: prize.convertedCurrency === "gems" ? tr("diamantes") : tr("moedas"),
+                })}
+              </p>
+            )}
+            <button type="button" className="gg-btn-gold mt-4 w-full px-4 py-3 text-base" onClick={() => setPrize(null)}>
+              {tr("Entendi")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {broadcast && !prize && openingDropId == null && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-6" role="dialog" aria-label={tr("Aviso do GG Bilhar")}>
+          <div className="gg-panel-solid gg-pop max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-b-none p-5 sm:rounded-b-[14px]">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[rgba(245,197,66,0.6)] bg-[linear-gradient(150deg,rgba(245,197,66,0.25),rgba(124,58,237,0.35))] text-[var(--gold)]" aria-hidden>
+                <Megaphone size={22} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-black tracking-wide text-purple-300 uppercase">{tr("Aviso do GG Bilhar")}</p>
+                <h2 className="text-lg leading-tight font-black break-words">{broadcast.title}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => closeBroadcast(broadcast)}
+                aria-label={tr("Fechar")}
+                className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="mt-3 text-[15px] leading-relaxed font-semibold break-words whitespace-pre-wrap">{broadcast.message}</p>
+            {broadcasts.length > 1 && (
+              <p className="mt-2 text-xs font-bold text-[var(--dim)]">
+                {tr("Aviso {a} de {b}", { a: 1, b: broadcasts.length })}
+              </p>
+            )}
+            <button type="button" className="gg-btn-gold mt-4 w-full px-4 py-3 text-base" onClick={() => closeBroadcast(broadcast)}>
+              {tr("Entendi")}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -3740,7 +3964,7 @@ function GameScreen({
       {gameOver && winner !== null && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70 p-5">
           <div className="gg-panel gg-pop w-full max-w-sm p-6 text-center">
-            <Trophy size={44} className="mx-auto text-[var(--gold)]" fill={winner === 0 ? "#f5c542" : "none"} aria-hidden />
+            <img src={TROPHY_ART} alt="" aria-hidden draggable={false} className="mx-auto h-[76px] w-[76px] rounded-2xl object-cover select-none" style={winner === 0 ? { boxShadow: "0 0 22px rgba(245,197,66,0.55)" } : { filter: "grayscale(1) brightness(0.6)", opacity: 0.6 }} />
             <h2 className="gg-gold-text mt-2 text-3xl font-black italic">
               {winner === 0 ? tr("VITÓRIA!") : cfg.opponent === "local" ? tr("JOGADOR 2 VENCEU!") : tr("DERROTA")}
             </h2>
@@ -4979,7 +5203,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.2</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.3</p>
         </Modal>
       )}
     </div>
@@ -6975,7 +7199,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
             <img
               src={ITEM_IMAGES[selected.id]}
               alt={tr("Arte de {name}", { name: itemName(selected) })}
-              className={selected.category === "fotos" ? "aspect-square w-full object-contain" : "h-[240px] w-full object-contain"}
+              className={selected.category === "fotos" ? "aspect-square w-full object-contain" : selected.category === "tacos" ? "aspect-[3/2] w-full object-contain" : "h-[240px] w-full object-contain"}
             />
             <span
               className="absolute top-2 left-2 flex h-11 w-11 items-center justify-center rounded-xl text-2xl font-black italic"
@@ -7755,7 +7979,7 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
       ) : tier.kind === "gems" ? (
         <Gem size={30} className="text-sky-300" aria-hidden />
       ) : (
-        <img src={ITEM_IMAGES["cue-gold"]} alt="" className="h-10 w-10 rounded-lg object-cover" aria-hidden />
+        <img src={ITEM_IMAGES["cue-gold"]} alt="" className="h-10 w-[60px] rounded-lg object-contain" aria-hidden />
       );
     return (
       <div key={tier.views} className="gg-panel flex flex-col items-center gap-1 p-3 text-center">
@@ -9210,7 +9434,7 @@ function PassScreen({
         img ? (
           <span
             key="item"
-            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border)]"
+            className={`flex h-12 ${item.category === "tacos" ? "w-[72px]" : "w-12"} shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border)]`}
             style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
           >
             <img src={img} alt={tr("Miniatura de {name}", { name: itemName(item) })} className="h-full w-full object-contain" loading="lazy" />
@@ -9897,9 +10121,9 @@ function MedalsTrophiesCard({
         <div className="min-w-0 p-3">
           <p className="flex items-center gap-2 text-[15px] font-black whitespace-nowrap">
             <Trophy size={18} className="shrink-0 text-[var(--gold)]" aria-hidden />{tr("Troféus")}</p>
-          <div className="mt-3 flex items-center gap-2">
-            <Trophy size={40} className="shrink-0 text-[var(--gold)]" fill="#f5c542" aria-hidden />
-            <span className="block text-3xl leading-none font-black tabular-nums">{fmt(wins)}</span>
+          <div className="mt-3 flex min-w-0 items-center gap-1.5">
+            <img src={TROPHY_ART} alt="" aria-hidden draggable={false} className="h-[44px] w-[44px] shrink-0 rounded-xl object-cover select-none" style={{ boxShadow: "0 0 14px rgba(245,197,66,0.4)" }} />
+            <span className="block min-w-0 text-[26px] leading-none font-black tabular-nums">{fmt(wins)}</span>
           </div>
           <span className="mt-1 block text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{tr("Vitórias")}</span>
         </div>
@@ -11019,6 +11243,10 @@ function AchievementsScreen({ state, back }: { state: GameState; back: () => voi
         return { cur: profile.coins, target: 5000 };
       case "collector-5":
         return { cur: state.ownedItems.length, target: 10 };
+      case "online-wins-500":
+        return { cur: state.onlineWins ?? 0, target: 500 };
+      case "pot-5000":
+        return { cur: profile.ballsPotted, target: 5000 };
       default:
         return null;
     }
@@ -11442,7 +11670,7 @@ function TournamentsScreen({
         className="gg-panel gg-glow mt-4 p-5 text-center"
         style={{ background: "linear-gradient(160deg, rgba(124,58,237,0.45), rgba(21,11,38,0.97) 65%)" }}
       >
-        <Trophy size={40} className="mx-auto text-[var(--gold)]" fill="#f5c542" aria-hidden />
+        <img src={TROPHY_ART} alt="" aria-hidden draggable={false} className="mx-auto h-[76px] w-[76px] rounded-2xl object-cover select-none" style={{ boxShadow: "0 0 22px rgba(245,197,66,0.5)" }} />
         <h2 className="gg-gold-text mt-1 text-2xl font-black italic">{tr("TORNEIOS GG BILHAR")}</h2>
         <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed font-semibold text-[var(--dim)]">{tr("Torneios de evento com jogadores de verdade — sem bots, sem adversário de teste. Entre num evento liberado, vença as quartas, a semifinal e a final ao vivo para levar a premiação.")}</p>
       </div>
@@ -11906,6 +12134,7 @@ function AppShell() {
         </Suspense>
       )}
       <BottomNav screen={screen} go={setScreen} missionsBadge={pendingMissions} />
+      <HomeNoticesOverlay profileId={profileId} toast={toast} hidden={screen === "admin"} />
       <Toast msg={toastMsg} />
     </div>
   );

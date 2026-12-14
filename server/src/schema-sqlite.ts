@@ -658,3 +658,54 @@ export const cueFragments = sqliteTable("cue_fragments", {
 }, (t) => [
   uniqueIndex("cue_fragments_profile_cue_uq").on(t.profileId, t.cueId),
 ]);
+
+// Avisos globais + Baú drop (migração 0035): o dono manda um aviso
+// (título+mensagem) que aparece para todos até expirar ou ele encerrar;
+// quem fecha não vê de novo (broadcast_dismissals, um por jogador).
+// O baú drop é o baú flutuante com prêmio e tempo no ar: um resgate
+// por jogador (índice único), quantidade total opcional (0 = sem
+// limite) e claimed_count incrementado atomicamente no resgate —
+// acabou a quantidade, some para todos. Só o dono cria/encerra.
+export const broadcasts = sqliteTable("broadcasts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  createdBy: integer("created_by").notNull(),
+  createdAt: integer("created_at").notNull().default(0),
+  expiresAt: integer("expires_at").notNull().default(0),
+  endedAt: integer("ended_at").notNull().default(0),
+});
+
+export const broadcastDismissals = sqliteTable("broadcast_dismissals", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  broadcastId: integer("broadcast_id").notNull(),
+  profileId: integer("profile_id").notNull(),
+  dismissedAt: integer("dismissed_at").notNull().default(0),
+}, (t) => [
+  uniqueIndex("broadcast_dismissals_uq").on(t.broadcastId, t.profileId),
+]);
+
+export const chestDrops = sqliteTable("chest_drops", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  // coins | gems | item | fragment | vip-days | phrase | chest
+  rewardKind: text("reward_kind").notNull(),
+  rewardAmount: integer("reward_amount").notNull().default(0),
+  // item do catálogo / taco de fragmentos / frase rápida ("" nos demais)
+  rewardItemId: text("reward_item_id").notNull().default(""),
+  // 0 = ilimitado (todo mundo pode pegar enquanto estiver no ar)
+  totalQuantity: integer("total_quantity").notNull().default(0),
+  claimedCount: integer("claimed_count").notNull().default(0),
+  createdBy: integer("created_by").notNull(),
+  createdAt: integer("created_at").notNull().default(0),
+  expiresAt: integer("expires_at").notNull().default(0),
+  endedAt: integer("ended_at").notNull().default(0),
+});
+
+export const chestDropClaims = sqliteTable("chest_drop_claims", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  dropId: integer("drop_id").notNull(),
+  profileId: integer("profile_id").notNull(),
+  claimedAt: integer("claimed_at").notNull().default(0),
+}, (t) => [
+  uniqueIndex("chest_drop_claims_uq").on(t.dropId, t.profileId),
+]);

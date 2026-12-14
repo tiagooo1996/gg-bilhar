@@ -252,3 +252,28 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .gg-fx-particle, .gg-fx-ball { animation: none; }
 }
+
+/* Avisos + Baú drop do dono: baú pequeno flutuante com brilho
+   discreto (só transform/filter — barato no celular) e tremida
+   curta ao abrir. Quem prefere menos movimento não vê animação. */
+@keyframes gg-chest-float {
+  0%, 100% { transform: translateY(0) rotate(-1.2deg); }
+  50% { transform: translateY(-7px) rotate(1.2deg); }
+}
+.gg-chest-float { animation: gg-chest-float 2.6s ease-in-out infinite; }
+@keyframes gg-chest-glow {
+  0%, 100% { opacity: 0.55; transform: scale(0.92); }
+  50% { opacity: 0.95; transform: scale(1.08); }
+}
+.gg-chest-glow { animation: gg-chest-glow 2.6s ease-in-out infinite; }
+@keyframes gg-chest-shake {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-4deg) scale(1.04); }
+  40% { transform: rotate(4deg) scale(1.06); }
+  60% { transform: rotate(-3deg) scale(1.08); }
+  80% { transform: rotate(3deg) scale(1.1); }
+}
+.gg-chest-shake { animation: gg-chest-shake 0.9s ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .gg-chest-float, .gg-chest-glow, .gg-chest-shake { animation: none; }
+}

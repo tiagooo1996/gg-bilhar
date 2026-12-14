@@ -12,7 +12,7 @@ import tacoPrata from "../assets/taco-prata.webp";
 import tacoVermelho from "../assets/taco-vermelho.webp";
 // Taco Black Anime (Versão 2.75): a arte que o dono mandou, usada
 // como textura do taco (blackAnimeCue.ts) e arte do item.
-import tacoBlackAnime from "../assets/taco-black-anime.webp";
+import tacoBlackAnime from "../assets/taco-black-anime-card.webp"; // v3.3: card 960x640 padrao; a textura da partida segue taco-black-anime.webp
 import skinSabre from "../assets/skin-sabre.webp";
 import skinCaneta from "../assets/skin-caneta.webp";
 import skinDragao from "../assets/skin-dragao.webp";
