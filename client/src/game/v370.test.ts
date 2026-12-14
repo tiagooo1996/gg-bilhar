@@ -1,4 +1,4 @@
-// GG Bilhar v3.7 — dono testou a v3.6 e mandou print da Vassoura
+// GG Bilhar v3.8 — dono testou a v3.6 e mandou print da Vassoura
 // na partida ("Que coisa mais horrorosa"): lápis gigante com palha
 // enrolada no meio. Causas: núcleo com coreScale 2,4 (base com 94%
 // do diâmetro da bola), plano da arte deslocado ao lado do cabo e
@@ -15,7 +15,7 @@ const catalog = read("./catalog.ts");
 
 describe("v3.7 Vassoura: modelo 3D próprio, sem lápis gigante", () => {
   test("rodapé v3.7", () => {
-    expect(app).toContain("GG Bilhar v3.7</p>");
+    expect(app).toContain("GG Bilhar v3.8</p>");
   });
   test("vassoura desvia do caminho genérico (sem plano de arte)", () => {
     expect(fragmentCue).toContain('if (cueId === "cue-vassoura") return buildBroomCue(flameTexture, opts?.preview);');

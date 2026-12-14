@@ -1,4 +1,4 @@
-// GG Bilhar v3.7 — dono reprovou a v3.5 ("os tacos nada a ver com
+// GG Bilhar v3.8 — dono reprovou a v3.5 ("os tacos nada a ver com
 // as fotos e efeitos, mudou tudo") e definiu: "Corrija tudo, olha
 // item por item, e deixa como tava e só melhore os tacos muito
 // simples sem efeito". Grade volta ao 3D de antes (lazy, giro
@@ -78,6 +78,6 @@ describe("v3.6 tacos simples com arte e efeito", () => {
     expect(cueArt).toContain("v3.6: Elite GG");
   });
   test("rodapé v3.6", () => {
-    expect(app).toContain("GG Bilhar v3.7</p>");
+    expect(app).toContain("GG Bilhar v3.8</p>");
   });
 });
