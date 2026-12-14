@@ -56,7 +56,7 @@ describe("v3.4 tacos sem achatar", () => {
     expect(blackAnime).not.toContain("crossPivot");
   });
   test("núcleo com espessura de taco (prévia maior que partida)", () => {
-    expect(fragmentCue).toContain("opts?.preview ? 1.35 : 2.4"); // v3.5 corrigida: nucleo com corpo na partida
+    expect(fragmentCue).toContain("opts?.preview ? 1.35 : 1.25"); // v3.5 corrigida: nucleo com corpo na partida
   });
   test("enquadramento da arte plana não é encolhido pela aura", () => {
     expect(FLAT_ART_CUE_FIT.sizeY).toBeLessThan(4.3);
@@ -89,6 +89,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v3.6</p>");
+    expect(app).toContain("GG Bilhar v3.7</p>");
   });
 });

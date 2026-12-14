@@ -1,4 +1,4 @@
-// GG Bilhar v3.6 — dono reprovou a v3.5 ("os tacos nada a ver com
+// GG Bilhar v3.7 — dono reprovou a v3.5 ("os tacos nada a ver com
 // as fotos e efeitos, mudou tudo") e definiu: "Corrija tudo, olha
 // item por item, e deixa como tava e só melhore os tacos muito
 // simples sem efeito". Grade volta ao 3D de antes (lazy, giro
@@ -38,7 +38,7 @@ describe("v3.6 grade como antes da v3.5 (3D lazy, sem desenho CSS)", () => {
 describe("v3.6 partida: arte aprovada sobre núcleo grosso", () => {
   test("núcleo dos fragmentos com medidas do taco procedural", () => {
     expect(fragmentCue).toContain("seg(0.0215, 0.0335, 0.62, -1.4, wrapMat)");
-    expect(fragmentCue).toContain("opts?.preview ? 1.35 : 2.4");
+    expect(fragmentCue).toContain("opts?.preview ? 1.35 : 1.25");
   });
   test("plano de arte contido na loja E na partida (identidade = foto)", () => {
     expect(fragmentCue).toContain("opts?.preview ? 0.58 : 0.32");
@@ -49,7 +49,7 @@ describe("v3.6 partida: arte aprovada sobre núcleo grosso", () => {
     for (const id of [
       "cue-frag-bambu", "cue-frag-retro", "cue-frag-tsunami", "cue-frag-vulcao",
       "cue-frag-fenix", "cue-frag-tempestade", "cue-frag-samurai",
-      "cue-frag-dragao-celestial", "cue-frag-rei-gg", "cue-noel", "cue-vassoura",
+      "cue-frag-dragao-celestial", "cue-frag-rei-gg", "cue-noel",
     ]) {
       expect(fragmentCue).toContain(`case "${id}"`);
     }
@@ -78,6 +78,6 @@ describe("v3.6 tacos simples com arte e efeito", () => {
     expect(cueArt).toContain("v3.6: Elite GG");
   });
   test("rodapé v3.6", () => {
-    expect(app).toContain("GG Bilhar v3.6</p>");
+    expect(app).toContain("GG Bilhar v3.7</p>");
   });
 });

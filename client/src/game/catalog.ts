@@ -542,7 +542,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Espacial é DIFERENTE da skin "Foguete" que já existia (amarela,
   // categoria peles): este é branco/vermelho/azul, categoria tacos,
   // com janelinha, aletas e chama — nome, arte e modelo próprios.
-  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Uma vassoura de verdade: cabo de madeira e cerdas de palha amarradas na ponta.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#f5c542" }, cueGlow: "#fbbf24", cueShape: "fragmento", cueDesign: "broom-art",
+  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Uma vassoura de verdade: cabo de madeira e cerdas de palha amarradas na base.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#f5c542" }, cueGlow: "#fbbf24", cueShape: "fragmento", cueDesign: "broom-art",
     stats: { precisao: 84, forca: 88, efeito: 95, controle: 82 },
     ability: { kind: "efeito-perfeito", name: "Varredura Mágica", desc: "Efeito máximo na próxima tacada, sem desvio lateral — varre a mesa inteira.", uses: 2, cooldownSec: 15, color: "#fbbf24" } },
   { id: "cue-foguete-espacial", name: "Taco Foguete Espacial", category: "tacos", rarity: "lendario", price: 1500, currency: "gems", blurb: "Foguete branco e vermelho com janelinha, aletas azuis e chama viva na cauda.", cueColors: { shaft: "#f8fafc", wrap: "#1d4ed8", tip: "#38bdf8" }, cueGlow: "#38bdf8", cueShape: "rocketship", cueDesign: "rocketship-art",
