@@ -526,7 +526,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Versão 2.72: itens temáticos compráveis só durante o evento
   // (12/12 a 26/12/2026); a skin da rena é a recompensa exclusiva
   // das missões de Natal e nunca está à venda.
-  { id: "cue-noel", name: "Taco Noel", category: "tacos", rarity: "epico", price: 6500, christmas: true, blurb: "Vermelho Noel e verde pinheiro com flocos de neve e detalhes em ouro.", cueColors: { shaft: "#dc2626", wrap: "#166534", tip: "#f5c542" }, cueGlow: "#f5c542", cueDesign: "christmas-art",
+  { id: "cue-noel", name: "Taco Noel", category: "tacos", rarity: "epico", price: 6500, christmas: true, blurb: "Vermelho Noel e verde pinheiro com flocos de neve e detalhes em ouro.", cueColors: { shaft: "#dc2626", wrap: "#166534", tip: "#f5c542" }, cueGlow: "#f5c542", cueShape: "fragmento", cueDesign: "christmas-art",
     stats: { precisao: 90, forca: 84, efeito: 88, controle: 90 },
     ability: { kind: "mira-neon", name: "Nevasca da Mira", desc: "Mostra a trajetória completa da tacada por 8 segundos, sob a neve.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#7dd3fc" } },
   { id: "table-natal", name: "Mesa Natalina", category: "mesas", rarity: "epico", price: 5500, christmas: true, blurb: "Feltro verde pinheiro com guirlanda, luzinhas e neve em volta do logo GG.", felt: "#0b5d34", rail: "#7f1d1d", feltPattern: "natal" },
@@ -542,7 +542,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Espacial é DIFERENTE da skin "Foguete" que já existia (amarela,
   // categoria peles): este é branco/vermelho/azul, categoria tacos,
   // com janelinha, aletas e chama — nome, arte e modelo próprios.
-  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Uma vassoura de verdade: cabo de madeira e cerdas de palha amarradas na ponta.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#f5c542" }, cueGlow: "#fbbf24", cueShape: "broom", cueDesign: "broom-art",
+  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Uma vassoura de verdade: cabo de madeira e cerdas de palha amarradas na ponta.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#f5c542" }, cueGlow: "#fbbf24", cueShape: "fragmento", cueDesign: "broom-art",
     stats: { precisao: 84, forca: 88, efeito: 95, controle: 82 },
     ability: { kind: "efeito-perfeito", name: "Varredura Mágica", desc: "Efeito máximo na próxima tacada, sem desvio lateral — varre a mesa inteira.", uses: 2, cooldownSec: 15, color: "#fbbf24" } },
   { id: "cue-foguete-espacial", name: "Taco Foguete Espacial", category: "tacos", rarity: "lendario", price: 1500, currency: "gems", blurb: "Foguete branco e vermelho com janelinha, aletas azuis e chama viva na cauda.", cueColors: { shaft: "#f8fafc", wrap: "#1d4ed8", tip: "#38bdf8" }, cueGlow: "#38bdf8", cueShape: "rocketship", cueDesign: "rocketship-art",

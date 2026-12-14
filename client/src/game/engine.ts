@@ -1378,7 +1378,11 @@ export function cueThicknessScale(shape?: string): number {
   // foguete"): espessura ~30% menor em todos os tacos/skins —
   // base do taco comum ≈33% do diâmetro da bola (era ~46%), ponta
   // ≈14% (era ~19%), cabeça do dragão ≈60% (era ~85%).
-  if (shape === "blackanime" || shape === "fragmento") return 0.5;
+  if (shape === "blackanime") return 0.5;
+  // v3.5 (dono: "os tacos ainda fino, até na partida"): fragmentos,
+  // Noel e Vassoura com corpo de taco de verdade — base ≈53% do
+  // diâmetro da bola, sem virar o foguete da v2.84.
+  if (shape === "fragmento") return 0.62;
   return shape ? 0.56 : 0.52;
 }
 

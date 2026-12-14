@@ -5203,7 +5203,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.4</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.5</p>
         </Modal>
       )}
     </div>

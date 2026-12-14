@@ -19,7 +19,7 @@ import {
   SHOP_CUE_ANGLE_RAD,
   subscribeShopScrolling,
 } from "./previewLifecycle";
-import { ITEM_IMAGES } from "./itemImages";
+import { CUE_CUT_IMAGES, ITEM_IMAGES } from "./itemImages";
 import { makeFeltTexture, makeFlameTexture, makeWoodTexture } from "./engine";
 import { tr } from "../i18n";
 
@@ -637,7 +637,7 @@ export function PreviewPlaceholder({ item }: { item: ShopItem }) {
         aria-hidden
         className="block w-[86%]"
         style={{
-          height: 20,
+          height: 34,
           transform: `rotate(${-SHOP_CUE_ANGLE_RAD}rad)`,
           clipPath: "polygon(0 18%, 78% 38%, 100% 46%, 100% 54%, 78% 62%, 0 82%)",
           background: `linear-gradient(90deg, ${c.wrap} 0%, ${c.wrap} 34%, #f5c542 35%, #f5c542 38%, ${c.shaft} 39%, ${c.shaft} 92%, ${c.tip} 93%)`,
@@ -1328,58 +1328,108 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
   );
 }
 
-/** Lazy variant (Versão 2.31; histerese v3.4): monta a prévia WebGL
- * quando o cartão entra na tela e só desmonta quando ele fica LONGE
- * (>520px). Antes montar/desmontar a cada passagem pela margem de
- * 260px criava e destruía contextos WebGL sem parar durante a
- * rolagem — a grade piscava, mostrava a barra borrada de reserva e
- * o compositor duplicava cartões/textos (vídeo do dono). Com
- * histerese, rolar para cima e para baixo não remonta nada. */
+/** Prévia da GRADE (v3.5): arte/CSS, ZERO WebGL.
+ *
+ * O dono rolou a loja no aparelho dele e o fantasma/duplicação
+ * continuou mesmo com o giro pausado na rolagem (v3.4): cada cartão
+ * era um canvas WebGL — dezenas de layers do compositor montando,
+ * desmontando e repintando durante o scroll no WebView dele. A
+ * correção de raiz é não ter canvas na grade: a prévia é a arte do
+ * item grande no cartão (recorte transparente dos fragmentos,
+ * arte ampliada dos demais) com balanço leve em transform para os
+ * tacos da aba Tacos (só eles "giram"; skins estáticas), mesa em
+ * CSS e taco procedural grosso em CSS para quem não tem arte.
+ * O 3D de verdade continua no detalhe do item (ItemPreview, um
+ * canvas por vez) e na partida. */
 export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
-  const mountedRef = useRef(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const set = (v: boolean) => {
-      if (mountedRef.current !== v) {
-        mountedRef.current = v;
-        setMounted(v);
-      }
-    };
-    const near = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) if (e.isIntersecting) set(true);
-      },
-      { rootMargin: "80px" },
-    );
-    const far = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) if (!e.isIntersecting) set(false);
-      },
-      { rootMargin: "520px" },
-    );
-    near.observe(el);
-    far.observe(el);
-    return () => {
-      near.disconnect();
-      far.disconnect();
-    };
-  }, []);
-  return (
-    <div ref={ref} style={{ height }} className="w-full overflow-hidden">
-      {mounted ? (
-        <ItemPreview item={item} height={height} spin={spin} />
-      ) : (
-        <div
-          className="flex h-full w-full items-center justify-center overflow-hidden"
-          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
+  const sway = spin && item.category === "tacos";
+  const cut = CUE_CUT_IMAGES[item.id];
+  const img = ITEM_IMAGES[item.id];
+  const bg = "linear-gradient(160deg,#1d1145,#0d0620)";
+  if ((item.category === "tacos" || item.category === "peles") && cut) {
+    return (
+      <div style={{ height, background: bg }} className="relative flex w-full items-center justify-center overflow-hidden" role="img" aria-label={tr("Pré-visualização de {name}", { name: item.name })}>
+        <img
+          src={cut}
+          alt=""
           aria-hidden
+          draggable={false}
+          loading="lazy"
+          className={sway ? "gg-cue-sway" : undefined}
+          style={{
+            width: item.id === "cue-noel" || item.id === "cue-vassoura" ? "148%" : "172%",
+            maxWidth: "none",
+            transform: sway ? undefined : "rotate(-35deg)",
+            filter: item.cueGlow ? `drop-shadow(0 6px 14px rgba(0,0,0,0.6)) drop-shadow(0 0 12px ${item.cueGlow}66)` : "drop-shadow(0 6px 14px rgba(0,0,0,0.6))",
+          }}
+        />
+      </div>
+    );
+  }
+  if ((item.category === "tacos" || item.category === "peles") && img) {
+    return (
+      <div style={{ height, background: bg }} className="relative flex w-full items-center justify-center overflow-hidden" role="img" aria-label={tr("Pré-visualização de {name}", { name: item.name })}>
+        <img
+          src={img}
+          alt=""
+          aria-hidden
+          draggable={false}
+          loading="lazy"
+          className={`h-full w-full object-cover ${sway ? "gg-cue-sway-art" : ""}`}
+          style={sway ? undefined : { transform: "scale(1.32)" }}
+        />
+      </div>
+    );
+  }
+  if (item.category === "mesas" && item.felt) {
+    const rail = item.rail ?? "#7a4a21";
+    return (
+      <div style={{ height, background: bg }} className="relative flex w-full items-center justify-center overflow-hidden" role="img" aria-label={tr("Pré-visualização de {name}", { name: item.name })}>
+        <div
+          aria-hidden
+          className="relative"
+          style={{
+            width: "88%",
+            aspectRatio: "2 / 1.12",
+            transform: "rotate(-5deg)",
+            borderRadius: 14,
+            background: item.felt,
+            border: `10px solid ${rail}`,
+            boxShadow: "inset 0 0 0 2px rgba(245,197,66,0.45), inset 0 0 34px rgba(0,0,0,0.45), 0 10px 22px rgba(0,0,0,0.55)",
+          }}
         >
-          <PreviewPlaceholder item={item} />
+          {[[4, 6], [96, 6], [4, 94], [96, 94], [50, 4], [50, 96]].map(([x, y], i) => (
+            <span key={i} className="absolute block rounded-full" style={{ left: `${x}%`, top: `${y}%`, width: 17, height: 17, transform: "translate(-50%,-50%)", background: "radial-gradient(circle at 40% 35%, #2a2f3a, #020204 70%)", boxShadow: "0 0 0 2px rgba(200,210,225,0.55)" }} />
+          ))}
+          <span className="absolute inset-0 flex items-center justify-center font-black italic" style={{ color: "rgba(245,197,66,0.5)", fontSize: 21, letterSpacing: 1 }}>
+            GG
+          </span>
         </div>
-      )}
+      </div>
+    );
+  }
+  if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
+    const c = item.cueColors;
+    return (
+      <div style={{ height, background: bg }} className="relative flex w-full items-center justify-center overflow-hidden" role="img" aria-label={tr("Pré-visualização de {name}", { name: item.name })}>
+        <span
+          aria-hidden
+          className={`relative block ${sway ? "gg-cue-sway" : ""}`}
+          style={{
+            width: "96%",
+            height: Math.max(20, Math.round(height * 0.15)),
+            transform: sway ? undefined : "rotate(-35deg)",
+            clipPath: "polygon(0 14%, 34% 30%, 78% 41%, 100% 46%, 100% 54%, 78% 59%, 34% 70%, 0 86%)",
+            background: `linear-gradient(180deg, rgba(255,255,255,0.38), rgba(255,255,255,0) 42%, rgba(0,0,0,0.42) 88%), linear-gradient(90deg, ${c.wrap} 0%, ${c.wrap} 30%, #f5c542 31%, #f5c542 34%, ${c.shaft} 35%, ${c.shaft} 90%, #f5f2e8 91%, #f5f2e8 96%, ${c.tip} 97%)`,
+            filter: item.cueGlow ? `drop-shadow(0 6px 12px rgba(0,0,0,0.6)) drop-shadow(0 0 10px ${item.cueGlow}88)` : "drop-shadow(0 6px 12px rgba(0,0,0,0.6))",
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div style={{ height, background: bg }} className="flex w-full items-center justify-center overflow-hidden" role="img" aria-label={tr("Pré-visualização de {name}", { name: item.name })}>
+      <PreviewPlaceholder item={item} />
     </div>
   );
 }

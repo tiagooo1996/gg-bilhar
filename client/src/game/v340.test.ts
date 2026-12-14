@@ -30,9 +30,11 @@ describe("v3.4 loja sem fantasma na rolagem", () => {
     expect(preview).toContain("PREVIEW_MAX_PIXEL_RATIO");
   });
   test("lazy com histerese: monta perto, só desmonta longe", () => {
-    expect(preview).toContain('rootMargin: "80px"');
-    expect(preview).toContain('rootMargin: "520px"');
-    expect(preview).not.toContain('rootMargin: "260px"');
+    // v3.5 supersedeu: a grade não usa mais WebGL (fantasma persistia
+    // no aparelho do dono) — sem montar/desmontar canvas ao rolar.
+    const lazy = preview.slice(preview.indexOf("export function ItemPreviewLazy"));
+    expect(lazy).not.toContain("IntersectionObserver");
+    expect(lazy).not.toContain("<canvas");
   });
   test("reserva é a arte do item, nunca barra borrada", () => {
     expect(preview).toContain("PreviewPlaceholder");
@@ -53,7 +55,7 @@ describe("v3.4 tacos sem achatar", () => {
     expect(blackAnime).not.toContain("crossPivot");
   });
   test("núcleo com espessura de taco (prévia maior que partida)", () => {
-    expect(fragmentCue).toContain("opts?.preview ? 2.15 : 1.45");
+    expect(fragmentCue).toContain("opts?.preview ? 1.35 : 2.4"); // v3.5 corrigida: nucleo com corpo na partida
   });
   test("enquadramento da arte plana não é encolhido pela aura", () => {
     expect(FLAT_ART_CUE_FIT.sizeY).toBeLessThan(4.3);
@@ -86,6 +88,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v3.4</p>");
+    expect(app).toContain("GG Bilhar v3.5</p>");
   });
 });

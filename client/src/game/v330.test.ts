@@ -71,7 +71,10 @@ describe("v3.3 tacos padronizados e sem achatamento", () => {
     for (const art of Object.values(FRAGMENT_CUE_ART)) {
       expect(art.aspect).toBe(384 / 1024);
     }
-    expect(fragmentCue).toContain("const W = L * art.aspect * 1.134;");
+    // v3.5 corrigida: plano de arte so na previa da loja; na
+    // partida o plano gigante (Vassoura) foi removido
+    expect(fragmentCue).toContain("if (opts?.preview) {");
+    expect(fragmentCue).not.toContain("art.aspect * 1.134 * 1.5");
     expect(fragmentCue).not.toContain("Math.min(0.66");
   });
   test("eixo da arte alinhado ao núcleo (Bambu não parece 2 tacos)", () => {
@@ -82,10 +85,10 @@ describe("v3.3 tacos padronizados e sem achatamento", () => {
       expect(art.axisY).toBeGreaterThan(100);
       expect(art.axisY).toBeLessThan(284);
     }
-    expect(fragmentCue).toContain("mesh.position.set(-((192 - art.axisY) / 384) * W");
-    // núcleo fino e discreto, escondido sob a arte
-    expect(fragmentCue).toContain("seg(0.008, 0.012, 0.95");
-    expect(fragmentCue).not.toContain("seg(0.013, 0.02, 0.95");
+    // v3.5: compensação com o zoom do plano; núcleo com corpo de
+    // taco procedural (o fino da v3.3/v3.4 foi reprovado no celular)
+    expect(fragmentCue).toContain("mesh.position.set(-((192 - art.axisY) / 384) * W * crop");
+    expect(fragmentCue).toContain("seg(0.0215, 0.0335, 0.62");
   });
   test("quadros 3:2 nas telas de taco (fragmentos, detalhe, passe)", () => {
     expect(app.match(/aspect-\[3\/2\] w-full object-contain/g)?.length).toBeGreaterThanOrEqual(2);
@@ -107,6 +110,6 @@ describe("v3.3 tacos padronizados e sem achatamento", () => {
     expect(i18n).toContain('"Imortal da Mesa": "Immortal of the Table"');
   });
   test("rodapé v3.3", () => {
-    expect(app).toContain("GG Bilhar v3.4</p>");
+    expect(app).toContain("GG Bilhar v3.5</p>");
   });
 });

@@ -154,3 +154,40 @@ export const ITEM_IMAGES: Record<string, string> = {
   "foto-moderador-gg": fotoModeradorGg,
   "foto-dono-gg": fotoDonoGg,
 };
+
+// v3.5: recortes transparentes dos tacos de fragmentos para a grade
+// da loja (sem WebGL): o taco horizontal grande, girado em CSS,
+// ocupa o cartão com corpo — a arte de card (960×640 com fundo)
+// encolhia o taco no meio da aura e ele lia fino/igual aos outros.
+import tacoFragBambuCut from "../assets/taco-frag-bambu-cut.webp";
+import tacoFragRetroCut from "../assets/taco-frag-retro-cut.webp";
+import tacoFragTsunamiCut from "../assets/taco-frag-tsunami-cut.webp";
+import tacoFragVulcaoCut from "../assets/taco-frag-vulcao-cut.webp";
+import tacoFragFenixCut from "../assets/taco-frag-fenix-cut.webp";
+import tacoFragTempestadeCut from "../assets/taco-frag-tempestade-cut.webp";
+import tacoFragSamuraiCut from "../assets/taco-frag-samurai-cut.webp";
+import tacoFragDragaoCut from "../assets/taco-frag-dragao-celestial-cut.webp";
+import tacoFragReiCut from "../assets/taco-frag-rei-gg-cut.webp";
+
+export const CUE_CUT_IMAGES: Record<string, string> = {
+  "cue-frag-bambu": tacoFragBambuCut,
+  "cue-frag-retro": tacoFragRetroCut,
+  "cue-frag-tsunami": tacoFragTsunamiCut,
+  "cue-frag-vulcao": tacoFragVulcaoCut,
+  "cue-frag-fenix": tacoFragFenixCut,
+  "cue-frag-tempestade": tacoFragTempestadeCut,
+  "cue-frag-samurai": tacoFragSamuraiCut,
+  "cue-frag-dragao-celestial": tacoFragDragaoCut,
+  "cue-frag-rei-gg": tacoFragReiCut,
+};
+
+// v3.5: Noel e Vassoura realistas — card para detalhe/aviso e
+// recorte transparente para a grade da loja.
+import tacoNoelCard from "../assets/taco-noel-card.webp";
+import tacoVassouraCard from "../assets/taco-vassoura-card.webp";
+import tacoNoelCut from "../assets/taco-noel-cut.webp";
+import tacoVassouraCut from "../assets/taco-vassoura-cut.webp";
+ITEM_IMAGES["cue-noel"] = tacoNoelCard;
+ITEM_IMAGES["cue-vassoura"] = tacoVassouraCard;
+CUE_CUT_IMAGES["cue-noel"] = tacoNoelCut;
+CUE_CUT_IMAGES["cue-vassoura"] = tacoVassouraCut;

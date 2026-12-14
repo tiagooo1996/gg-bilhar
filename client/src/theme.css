@@ -277,3 +277,23 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .gg-chest-float, .gg-chest-glow, .gg-chest-shake { animation: none; }
 }
+
+/* v3.5 (rolagem da loja bugando no aparelho do dono mesmo com o
+   giro pausado): a grade da loja NÃO usa mais WebGL — cada cartão
+   era um canvas/compositor layer e o WebView dele duplicava
+   cartões/textos ao rolar. Prévia da grade é arte/CSS com balanço
+   leve só em transform (compositor, sem repaint); o 3D de verdade
+   fica só no detalhe do item (um canvas por vez). */
+@keyframes gg-cue-sway {
+  0%, 100% { transform: rotate(-39deg) scaleY(1); }
+  50% { transform: rotate(-31deg) scaleY(0.94); }
+}
+.gg-cue-sway { animation: gg-cue-sway 2.6s ease-in-out infinite; }
+@keyframes gg-cue-sway-art {
+  0%, 100% { transform: scale(1.32) rotate(-2.5deg); }
+  50% { transform: scale(1.32) rotate(2.5deg); }
+}
+.gg-cue-sway-art { animation: gg-cue-sway-art 2.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .gg-cue-sway, .gg-cue-sway-art { animation: none; }
+}
