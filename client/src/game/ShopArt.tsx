@@ -369,7 +369,7 @@ export function FxTrailPreview({ item, height = 140 }: { item: ShopItem; height?
   const steps = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
   return (
     <svg
-      viewBox="0 0 320 140"
+      viewBox="35 -25 250 140"
       style={{ width: "100%", height, display: "block" }}
       role="img"
       aria-label={item.name}

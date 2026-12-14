@@ -53,7 +53,7 @@ function loadArtTexture(): THREE.Texture {
  * (ponta na origem, corpo para -Z, asa para +X, arte para +Y).
  * `flameTexture` é a textura de chama compartilhada do motor/prévia;
  * sem ela, o taco vem sem os sprites de fogo. */
-export function buildBlackAnimeCue(flameTexture?: THREE.Texture): BlackAnimeCue {
+export function buildBlackAnimeCue(flameTexture?: THREE.Texture, _opts?: { preview?: boolean }): BlackAnimeCue {
   const group = new THREE.Group();
   const mats: BlackAnimeCue["mats"] = [];
   const flames: BlackAnimeCue["flames"] = [];

@@ -17,7 +17,7 @@ const actions = readFileSync(
 
 describe("v3.1 prints do Tiago", () => {
   test("rodapé v3.2", () => {
-    expect(app).toContain("GG Bilhar v3.3</p>");
+    expect(app).toContain("GG Bilhar v3.4</p>");
     expect(app).not.toContain("GG Bilhar v3.0</p>");
   });
 
@@ -62,7 +62,7 @@ describe("v3.1 prints do Tiago", () => {
 
   test("tacos padronizados: ponta alto-direita, giro mais rápido", () => {
     expect(preview).toContain("group.rotation.z = -theta;");
-    expect(preview).toContain("holder.rotation.z = Math.PI;");
+    expect(preview).toContain("holder.quaternion"); // v3.4: modelo no mesmo lado/tamanho
     expect(CUE_SPIN_PERIOD_MS).toBe(2600);
     // skins continuam estáticas: giro só na aba Tacos
     expect(preview).toContain('const effectiveSpin = spin && item.category === "tacos";');

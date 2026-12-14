@@ -8,12 +8,18 @@ import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { buildFragmentCue } from "./fragmentCue";
-import { cueSpinAngle } from "./cueSpin";
+import { cueSpinAngle, cueSpinAngleFlat } from "./cueSpin";
 import {
   disposePreviewResources,
+  FLAT_ART_CUE_FIT,
+  isShopScrolling,
   markSharedResources,
+  PREVIEW_MAX_PIXEL_RATIO,
   previewShouldAnimate,
+  SHOP_CUE_ANGLE_RAD,
+  subscribeShopScrolling,
 } from "./previewLifecycle";
+import { ITEM_IMAGES } from "./itemImages";
 import { makeFeltTexture, makeFlameTexture, makeWoodTexture } from "./engine";
 import { tr } from "../i18n";
 
@@ -615,6 +621,53 @@ function buildPreviewShape(shape: CueShape, glow?: string, design?: string): THR
 
 export { BallSetDots } from "./BallSetDots";
 
+/** Reserva enquanto a prévia 3D não monta (ou se o WebGL cair):
+ * a arte estática do item quando existe — nunca a "barra de luz
+ * borrada" que o dono viu no vídeo (Gohan/Bambu) — ou a silhueta
+ * do taco no ângulo padrão da loja, com ponta e base legíveis. */
+export function PreviewPlaceholder({ item }: { item: ShopItem }) {
+  const img = ITEM_IMAGES[item.id];
+  if (img) {
+    return <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" draggable={false} />;
+  }
+  const c = item.cueColors;
+  if (c && (item.category === "tacos" || item.category === "peles")) {
+    return (
+      <span
+        aria-hidden
+        className="block w-[86%]"
+        style={{
+          height: 20,
+          transform: `rotate(${-SHOP_CUE_ANGLE_RAD}rad)`,
+          clipPath: "polygon(0 18%, 78% 38%, 100% 46%, 100% 54%, 78% 62%, 0 82%)",
+          background: `linear-gradient(90deg, ${c.wrap} 0%, ${c.wrap} 34%, #f5c542 35%, #f5c542 38%, ${c.shaft} 39%, ${c.shaft} 92%, ${c.tip} 93%)`,
+          filter: item.cueGlow ? `drop-shadow(0 0 10px ${item.cueGlow})` : "drop-shadow(0 4px 10px rgba(0,0,0,0.55))",
+        }}
+      />
+    );
+  }
+  if (item.category === "mesas" && item.felt) {
+    return (
+      <span
+        aria-hidden
+        className="block h-[62%] w-[82%] rounded-[10px] border-4"
+        style={{ background: item.felt, borderColor: item.rail ?? "#7a4a21", boxShadow: "inset 0 0 0 2px rgba(245,197,66,0.35), 0 8px 18px rgba(0,0,0,0.5)" }}
+      />
+    );
+  }
+  return (
+    <span
+      aria-hidden
+      className="block h-14 w-14 rounded-full border-2"
+      style={{
+        background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.5), rgba(255,255,255,0) 52%), ${item.cueGlow ?? item.felt ?? "#7c3aed"}`,
+        borderColor: "rgba(245,197,66,0.55)",
+        boxShadow: "0 8px 18px rgba(0,0,0,0.5)",
+      }}
+    />
+  );
+}
+
 export function ItemPreview({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   // Versão 2.31: if WebGL cannot start (or the context is lost — the
@@ -644,7 +697,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       setFailed(true);
     };
     canvas.addEventListener("webglcontextlost", onContextLost);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, PREVIEW_MAX_PIXEL_RATIO));
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 30);
     scene.add(new THREE.HemisphereLight(0xb9a7ff, 0x0a0618, 1.1));
@@ -784,11 +837,11 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // v3.2: taco de fragmentos — arte aprovada girando na
         // diagonal (ponta no alto à direita), mesmo padrão do
         // Black Anime, giro de 2,6s no eixo do taco.
-        const built = buildFragmentCue(item.id, makeFlameTexture());
+        const built = buildFragmentCue(item.id, makeFlameTexture(), { preview: true });
         if (built) {
           const holder = new THREE.Group();
-          const wingDir = new THREE.Vector3(-0.83, 0.55, 0).normalize();
-          const tipDir = new THREE.Vector3(0.55, 0.83, 0).normalize();
+          const wingDir = new THREE.Vector3(-Math.cos(SHOP_CUE_ANGLE_RAD), Math.sin(SHOP_CUE_ANGLE_RAD), 0).normalize();
+          const tipDir = new THREE.Vector3(Math.sin(SHOP_CUE_ANGLE_RAD), Math.cos(SHOP_CUE_ANGLE_RAD), 0).normalize();
           cueSpinAxis = tipDir.clone();
           const normal = new THREE.Vector3().crossVectors(tipDir, wingDir).normalize();
           if (normal.z < 0) normal.negate();
@@ -808,10 +861,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // arte dele (ponta no alto à direita, asa para cima, trevo da
         // ponteira embaixo), girando como todo taco da aba Tacos.
         // Fogo discreto, só um toque na asa e na ponteira.
-        const built = buildBlackAnimeCue(makeFlameTexture());
+        const built = buildBlackAnimeCue(makeFlameTexture(), { preview: true });
         const holder = new THREE.Group();
-        const wingDir = new THREE.Vector3(-0.83, 0.55, 0).normalize();
-        const tipDir = new THREE.Vector3(0.55, 0.83, 0).normalize();
+        const wingDir = new THREE.Vector3(-Math.cos(SHOP_CUE_ANGLE_RAD), Math.sin(SHOP_CUE_ANGLE_RAD), 0).normalize();
+        const tipDir = new THREE.Vector3(Math.sin(SHOP_CUE_ANGLE_RAD), Math.cos(SHOP_CUE_ANGLE_RAD), 0).normalize();
         // o giro é em torno da linha ponta→base (tipDir), não do eixo
         // vertical da tela — a ponta fica no lugar e a asa gira em
         // volta do taco, igual aos outros tacos da aba
@@ -849,18 +902,31 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         const fallback = buildProceduralCue();
         spinGroup.add(fallback);
         const holder = new THREE.Group();
-        holder.rotation.x = Math.PI / 2; // butt up, emblem toward the camera
-        holder.position.y = -1.95;
-        // v3.1 (pedido do Tiago): todos os tacos virados para o mesmo
-        // lado — ponta no alto à direita, base embaixo à esquerda,
-        // igual às artes das skins. O modelo nascia com a base para
-        // cima; girar 180° no plano da tela põe a base embaixo sem
-        // virar o emblema para longe da câmera.
-        holder.rotation.z = Math.PI;
+        // v3.4 (pente fino da loja): o modelo entra no MESMO quadro
+        // dos outros tacos — eixo longitudinal no Y local (base
+        // embaixo, ponta em cima, emblema para a câmera), para o
+        // giro no eixo e a diagonal padrão valerem igual. Antes a
+        // ordem de Euler deixava a base para cima (Gohan virado ao
+        // contrário dos demais) e o modelo, com comprimento natural
+        // ~1,8 contra ~4,0 do procedural, aparecia com metade do
+        // tamanho no cartão.
+        holder.quaternion
+          .setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI)
+          .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
         spinGroup.add(holder);
         void loadModel(item.cueShape).then((root) => {
           if (disposed || !root) return;
           markSharedResources(root); // GLB em cache: não descartar
+          const box = new THREE.Box3().setFromObject(root);
+          const size = box.getSize(new THREE.Vector3());
+          const center = box.getCenter(new THREE.Vector3());
+          const length = Math.max(size.z, size.y, size.x, 0.001);
+          const scale = 3.95 / length; // mesmo comprimento visual dos procedurais
+          root.scale.setScalar(scale);
+          // centro do modelo no centro do cartão: o deslocamento é
+          // aplicado no espaço do holder (eixo já orientado acima)
+          const offset = center.clone().multiplyScalar(scale).applyQuaternion(holder.quaternion);
+          holder.position.copy(offset.negate());
           spinGroup.remove(fallback);
           holder.add(root);
           requestPreviewFrame();
@@ -905,7 +971,12 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const size = bbox.getSize(new THREE.Vector3());
       // centra o taco no quadro (o giro no eixo continua no centro)
       spinGroup.position.set(-center.x, -center.y, -center.z);
-      cueFit = { sizeX: Math.max(size.x, 0.3), sizeY: Math.max(size.y, 0.3), blackanime: item.cueShape === "blackanime" || item.cueShape === "fragmento" };
+      // v3.4: arte plana enquadra pelo padrão (sem a aura encolher
+      // o taco); os demais pela bounding box real.
+      const flatArt = item.cueShape === "blackanime" || item.cueShape === "fragmento";
+      cueFit = flatArt
+        ? { sizeX: FLAT_ART_CUE_FIT.sizeX, sizeY: FLAT_ART_CUE_FIT.sizeY, blackanime: true }
+        : { sizeX: Math.max(size.x, 0.3), sizeY: Math.max(size.y, 0.3), blackanime: false };
       camera.position.set(0, 0, 4.9);
     } else if (item.modelKey) {
       // Moldura Dragon de Diamantes / Medalha Super Saiyajin (pente fino
@@ -1091,14 +1162,16 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         // base embaixo à esquerda para todo taco/skin 3D, igual às
         // artes estáticas das skins (antes o procedural apontava
         // para a esquerda e o Black Anime para a direita).
-        const theta = cueFit.blackanime ? 0 : aspect >= 1.35 ? 1.08 : aspect >= 0.9 ? 0.72 : 0.38;
+        // v3.4: mesmo ângulo em todo cartão/tela (a arte plana já
+        // nasce nesse ângulo no holder; o procedural gira até ele).
+        const theta = cueFit.blackanime ? 0 : SHOP_CUE_ANGLE_RAD;
         const cos = Math.cos(theta);
         const sin = Math.sin(theta);
         const projW = cueFit.sizeX * cos + cueFit.sizeY * sin;
         const projH = cueFit.sizeY * cos + cueFit.sizeX * sin;
         const visibleH = 2 * 4.9 * Math.tan((19 * Math.PI) / 180);
         const visibleW = visibleH * aspect;
-        const scale = Math.min(visibleW / projW, visibleH / projH) * 0.94;
+        const scale = Math.min(visibleW / projW, visibleH / projH) * 0.98;
         group.scale.setScalar(scale);
         group.rotation.z = -theta;
       }
@@ -1125,6 +1198,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         spin,
         category: item.category,
         hasFlames: previewFlames.length > 0,
+        scrolling: isShopScrolling(),
       });
     const frame = (t: number) => {
       // Só taco da aba Tacos gira (regra do dono) — e gira no EIXO
@@ -1134,7 +1208,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const effectiveSpin = spin && item.category === "tacos";
       if (cueSpinGroup) {
         if (effectiveSpin) {
-          const angle = cueSpinAngle(t);
+          const angle = cueSpinAxis ? cueSpinAngleFlat(t) : cueSpinAngle(t);
           if (cueSpinAxis) {
             cueSpinGroup.quaternion.setFromAxisAngle(cueSpinAxis, angle);
           } else {
@@ -1194,6 +1268,12 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       else start();
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // v3.4 anti-fantasma: durante a rolagem o giro pausa (quadro
+    // parado rola com o cartão); retoma quando a rolagem para.
+    const unsubScroll = subscribeShopScrolling((scrolling) => {
+      if (scrolling) stopLoop();
+      else start();
+    });
     const ro =
       parent && typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
@@ -1209,6 +1289,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       io?.disconnect();
       ro?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
+      unsubScroll();
       canvas.removeEventListener("webglcontextlost", onContextLost);
       // cleanup completo: geometria/material/textura próprios +
       // contexto WebGL liberado na hora (compartilhados são pulados).
@@ -1225,38 +1306,14 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
   }, [item, height, spin, failed]);
 
   if (failed) {
-    const c = item.cueColors;
     return (
       <div
         style={{ height, background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
-        className="flex w-full items-center justify-center"
+        className="flex w-full items-center justify-center overflow-hidden"
         role="img"
         aria-label={tr("Pré-visualização de {name}", { name: item.name })}
       >
-        {c ? (
-          <div
-            aria-hidden
-            style={{
-              width: "72%",
-              height: 13,
-              borderRadius: 999,
-              transform: "rotate(-22deg)",
-              background: `linear-gradient(90deg, ${c.wrap}, ${c.shaft} 55%, ${c.tip})`, // base à esquerda, ponta à direita (v3.1)
-              boxShadow: item.cueGlow ? `0 0 18px ${item.cueGlow}` : "0 4px 14px rgba(0,0,0,0.5)",
-            }}
-          />
-        ) : (
-          <div
-            aria-hidden
-            style={{
-              width: "58%",
-              height: "58%",
-              borderRadius: 12,
-              background: item.felt ? `linear-gradient(160deg, ${item.felt}, #0d0620)` : "linear-gradient(160deg,#3b2566,#150b26)",
-              border: "1px solid rgba(245,197,66,0.4)",
-            }}
-          />
-        )}
+        <PreviewPlaceholder item={item} />
       </div>
     );
   }
@@ -1265,57 +1322,62 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     <canvas
       key={`${item.id}-${height}-${spin ? "spin" : "still"}`}
       ref={ref}
-      style={{ width: "100%", height }}
+      style={{ width: "100%", height, display: "block" }}
       aria-label={tr("Pré-visualização 3D de {name}", { name: item.name })}
     />
   );
 }
 
-/** Lazy variant (Versão 2.31): mounts the real WebGL preview only
- * while the card is on (or near) the screen and unmounts it when it
- * scrolls far away. A shop grid full of simultaneous WebGL contexts
- * made phones drop contexts and show blank/broken cue images — with
- * lazy mounting only a handful of previews are ever alive at once. */
+/** Lazy variant (Versão 2.31; histerese v3.4): monta a prévia WebGL
+ * quando o cartão entra na tela e só desmonta quando ele fica LONGE
+ * (>520px). Antes montar/desmontar a cada passagem pela margem de
+ * 260px criava e destruía contextos WebGL sem parar durante a
+ * rolagem — a grade piscava, mostrava a barra borrada de reserva e
+ * o compositor duplicava cartões/textos (vídeo do dono). Com
+ * histerese, rolar para cima e para baixo não remonta nada. */
 export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const mountedRef = useRef(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver(
+    const set = (v: boolean) => {
+      if (mountedRef.current !== v) {
+        mountedRef.current = v;
+        setMounted(v);
+      }
+    };
+    const near = new IntersectionObserver(
       (entries) => {
-        for (const e of entries) setVisible(e.isIntersecting);
+        for (const e of entries) if (e.isIntersecting) set(true);
       },
-      { rootMargin: "260px" },
+      { rootMargin: "80px" },
     );
-    io.observe(el);
-    return () => io.disconnect();
+    const far = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) if (!e.isIntersecting) set(false);
+      },
+      { rootMargin: "520px" },
+    );
+    near.observe(el);
+    far.observe(el);
+    return () => {
+      near.disconnect();
+      far.disconnect();
+    };
   }, []);
   return (
-    <div ref={ref} style={{ height }} className="w-full">
-      {visible ? (
+    <div ref={ref} style={{ height }} className="w-full overflow-hidden">
+      {mounted ? (
         <ItemPreview item={item} height={height} spin={spin} />
       ) : (
         <div
-          className="flex h-full w-full items-center justify-center"
+          className="flex h-full w-full items-center justify-center overflow-hidden"
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
           aria-hidden
         >
-          {item.cueColors ? (
-            <span
-              className="block h-[13px] w-[72%] rounded-full"
-              style={{
-                transform: "rotate(-22deg)",
-                background: `linear-gradient(90deg, ${item.cueColors.wrap}, ${item.cueColors.shaft} 55%, ${item.cueColors.tip})`,
-                boxShadow: item.cueGlow ? `0 0 18px ${item.cueGlow}` : "0 4px 14px rgba(0,0,0,0.5)",
-              }}
-            />
-          ) : (
-            <span
-              className="h-9 w-9 rounded-full"
-              style={{ background: item.cueGlow ?? item.felt ?? "#7c3aed", opacity: 0.45, filter: "blur(3px)" }}
-            />
-          )}
+          <PreviewPlaceholder item={item} />
         </div>
       )}
     </div>

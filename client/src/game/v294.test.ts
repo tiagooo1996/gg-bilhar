@@ -19,7 +19,7 @@ describe("v2.94 loja compacta", () => {
     expect(app).not.toContain("min-h-[92px]");
     expect(app).toContain("flex flex-1 items-start gap-1.5 px-2 pt-2 pb-1.5");
     expect(app).toContain("h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs");
-    expect(app).toContain("px-2 py-1.5 text-center text-[13px] leading-snug font-black break-words");
+    expect(app).toContain("px-1 py-1.5 text-center text-[11px] leading-snug font-black"); // v3.4: palavra inteira no balão
     // botão de comprar/equipar menor, preço K/M/B continua via fmt
     expect(app).toContain('tr("Comprar por {n}", { n: fmt(phrase.price) })');
   });
@@ -42,6 +42,6 @@ describe("v2.94 loja compacta", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v3.3</p>");
+    expect(app).toContain("GG Bilhar v3.4</p>");
   });
 });

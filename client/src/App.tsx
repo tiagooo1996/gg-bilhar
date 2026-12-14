@@ -5203,7 +5203,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.3</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.4</p>
         </Modal>
       )}
     </div>
@@ -6480,7 +6480,7 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
       <div className="mt-2 grid grid-cols-3 gap-1.5">
         <button type="button" onClick={() => { setView("vip"); setOrder(null); }} className="min-w-0 rounded-2xl border border-[rgba(245,197,66,0.55)] bg-[linear-gradient(160deg,rgba(245,197,66,0.20),rgba(124,58,237,0.25))] p-2.5 text-left">
           <Crown size={20} className="text-[var(--gold)]" aria-hidden />
-          <p className="mt-1 text-sm font-black">VIP GG</p>
+          <p className="mt-1 text-[12px] leading-tight font-black">VIP GG</p>
           <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">
             {data.vipActive
               ? tr("Ativo — {n} dias restantes", { n: vipDaysLeft })
@@ -6491,7 +6491,7 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
         {data.starterAvailable ? (
           <button type="button" onClick={() => { setView("starter"); setOrder(null); }} className="min-w-0 rounded-2xl border border-[rgba(34,211,238,0.55)] bg-[linear-gradient(160deg,rgba(34,211,238,0.18),rgba(124,58,237,0.25))] p-2.5 text-left">
             <Gift size={20} className="text-cyan-300" aria-hidden />
-            <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
+            <p className="mt-1 text-[12px] leading-tight font-black">{tr("Pacote Iniciante")}</p>
             <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única da primeira compra")}</p>
             {/* v3.1: preços empilhados — lado a lado o "R$ 4,99"
                 vazava por cima do cartão do Baú com fonte maior */}
@@ -6505,7 +6505,7 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
         ) : (
           <div className="min-w-0 rounded-2xl border border-[var(--border)] bg-black/25 p-2.5 opacity-60">
             <Gift size={20} className="text-[var(--dim)]" aria-hidden />
-            <p className="mt-1 text-sm font-black">{tr("Pacote Iniciante")}</p>
+            <p className="mt-1 text-[12px] leading-tight font-black">{tr("Pacote Iniciante")}</p>
             <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única já aproveitada")}</p>
           </div>
         )}
@@ -6760,7 +6760,7 @@ function PhrasesShopSection({
                 >
                   {RANK_FOR_RARITY[phrase.rarity]}
                 </span>
-                <span className="min-w-0 flex-1 rounded-xl rounded-bl-sm border border-[rgba(168,85,247,0.55)] bg-[rgba(30,16,56,0.92)] px-2 py-1.5 text-center text-[13px] leading-snug font-black break-words text-white shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+                <span className="min-w-0 flex-1 rounded-xl rounded-bl-sm border border-[rgba(168,85,247,0.55)] bg-[rgba(30,16,56,0.92)] px-1 py-1.5 text-center text-[11px] leading-snug font-black text-white shadow-[0_6px_18px_rgba(0,0,0,0.45)] [overflow-wrap:normal] [word-break:normal]">
                   {tr(phrase.text)}
                 </span>
               </div>
@@ -6967,8 +6967,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // (owner: "a foto da esfera tá muito grande no inventário")
     if (item.category === "avatares" && item.avatarKey) {
       return (
-        <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <AvatarBadge avatarKey={item.avatarKey} size={84} />
+        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <AvatarBadge avatarKey={item.avatarKey} size={96} />
         </div>
       );
     }
@@ -6976,8 +6976,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // Preta Premium tinha imagem estática e era a única que não girava
     if (item.category === "mesas")
       return (
-        <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <ItemPreviewLazy item={item} height={140} />
+        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={170} />
         </div>
       );
     const img = ITEM_IMAGES[item.id];
@@ -7008,7 +7008,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
         // pontas). Skins têm a mesma altura das skins sem arte (170px) e a
         // borda da arte estática esmaece no fundo do card — sem emenda preta.
         <div
-          className={`flex w-full items-center justify-center ${isSkin ? "h-[170px]" : "h-[140px]"}`}
+          className="flex h-[170px] w-full items-center justify-center"
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         >
           <img
@@ -7026,8 +7026,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // conteúdo inteiro (6*27+28 = 190px) — com 140px as bolas 11–15
       // invadiam o nome do item (bug reportado pelo dono)
       return (
-        <div className="flex h-[190px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <BallSetDots item={item} height={190} />
+        <div className="flex h-[170px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} height={170} />
         </div>
       );
     }
@@ -7036,14 +7036,14 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // forma do efeito (chama, floco, neve, raio, estrela, diamante);
       // "Sem Efeito" mostra o caminho vazio com selo de desligado
       return (
-        <div className="flex h-[140px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <FxTrailPreview item={item} height={140} />
+        <div className="flex h-[170px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <FxTrailPreview item={item} height={170} />
         </div>
       );
     }
     return (
-      <div className="flex h-[140px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-        <AvatarBadge avatarKey={profile.avatar} size={84} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
+      <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <AvatarBadge avatarKey={profile.avatar} size={96} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
   };
@@ -7473,7 +7473,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                   </span>
                 )}
                 {item.fragmentOnly && (
-                  <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md border border-[rgba(168,85,247,0.75)] bg-black/70 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-purple-200 uppercase">
+                  <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-md border border-[rgba(168,85,247,0.75)] bg-black/70 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-purple-200 uppercase">
                     <Puzzle size={11} aria-hidden />{tr("Fragmentos")}
                   </span>
                 )}

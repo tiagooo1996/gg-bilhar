@@ -70,6 +70,7 @@ function loadTexture(cueId: string, url: string): THREE.Texture {
 export function buildFragmentCue(
   cueId: string,
   flameTexture?: THREE.Texture,
+  opts?: { preview?: boolean },
 ): FragmentCue | null {
   const art = FRAGMENT_CUE_ART[cueId];
   if (!art) return null;
@@ -113,8 +114,17 @@ export function buildFragmentCue(
     { mat: tipMat, base: tipMat.emissiveIntensity },
   );
 
+  // v3.4 ("por que os tacos parecem achatado?"): a arte é um plano;
+  // girando na loja ele fica de perfil 2× por volta e o taco some
+  // numa linha — achatado. O núcleo fino da v3.3 (para o Bambu não
+  // parecer 2) não segurava o corpo nesse instante. Agora o núcleo
+  // tem espessura de taco de verdade (mais na prévia da loja, onde
+  // ele é visto de perto; moderado na partida, sem cobrir a mira).
+  // Na loja o giro da arte plana oscila ±55° (cueSpinAngleFlat):
+  // nunca chega ao perfil, então nunca achata nem some.
+  const coreScale = opts?.preview ? 2.15 : 1.45;
   const seg = (rTip: number, rButt: number, len: number, z: number, mat: THREE.Material) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(rTip, rButt, len, 18), mat);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rTip * coreScale, rButt * coreScale, len, 18), mat);
     m.rotation.x = Math.PI / 2;
     m.position.z = z;
     m.castShadow = true;

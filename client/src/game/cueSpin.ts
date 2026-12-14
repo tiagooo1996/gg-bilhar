@@ -29,3 +29,14 @@ export function cueSpinAngle(tMs: number): number {
   const turns = tMs / CUE_SPIN_PERIOD_MS;
   return -turns * Math.PI * 2;
 }
+
+/** Giro da arte plana (fragmentos/Black Anime) na loja, v3.4.
+ * A arte é um plano: numa volta completa ele fica de perfil 2× e o
+ * taco achata/some numa linha — o "taco achatado" do vídeo do dono.
+ * Oscilando ±55° em torno da frente, no mesmo período dos demais
+ * tacos, a arte está sempre legível e o núcleo 3D dá a espessura;
+ * nunca perfil, nunca achatado. */
+export const FLAT_ART_SPIN_AMPLITUDE_RAD = 0.96;
+export function cueSpinAngleFlat(tMs: number): number {
+  return -Math.sin((tMs / CUE_SPIN_PERIOD_MS) * Math.PI * 2) * FLAT_ART_SPIN_AMPLITUDE_RAD;
+}
