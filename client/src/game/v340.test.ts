@@ -30,11 +30,12 @@ describe("v3.4 loja sem fantasma na rolagem", () => {
     expect(preview).toContain("PREVIEW_MAX_PIXEL_RATIO");
   });
   test("lazy com histerese: monta perto, só desmonta longe", () => {
-    // v3.5 supersedeu: a grade não usa mais WebGL (fantasma persistia
-    // no aparelho do dono) — sem montar/desmontar canvas ao rolar.
+    // v3.6 (dono reprovou a grade CSS da v3.5: "deixa como tava"):
+    // grade volta ao 3D lazy com histerese da v3.4.
     const lazy = preview.slice(preview.indexOf("export function ItemPreviewLazy"));
-    expect(lazy).not.toContain("IntersectionObserver");
-    expect(lazy).not.toContain("<canvas");
+    expect(lazy).toContain("IntersectionObserver");
+    expect(lazy).toContain('rootMargin: "80px"');
+    expect(lazy).toContain('rootMargin: "520px"');
   });
   test("reserva é a arte do item, nunca barra borrada", () => {
     expect(preview).toContain("PreviewPlaceholder");
@@ -88,6 +89,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v3.5</p>");
+    expect(app).toContain("GG Bilhar v3.6</p>");
   });
 });

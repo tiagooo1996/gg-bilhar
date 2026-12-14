@@ -48,7 +48,7 @@ export const FRAGMENT_CUE_ART: Record<string, FragmentCueArt> = {
   "cue-frag-samurai": { url: samuraiCut, aspect: 384 / 1024, shaft: "#d8c49a", wrap: "#1c1a22", tip: "#38bdf8", glow: "#e879f9", axisY: 178 },
   "cue-frag-dragao-celestial": { url: dragaoCut, aspect: 384 / 1024, shaft: "#3b2a6b", wrap: "#1d1440", tip: "#f5c542", glow: "#38bdf8", axisY: 190 },
   "cue-frag-rei-gg": { url: reiCut, aspect: 384 / 1024, shaft: "#241536", wrap: "#120826", tip: "#a855f7", glow: "#f5c542", axisY: 200 },
-  "cue-noel": { url: noelCut, aspect: 384 / 1024, shaft: "#d9b878", wrap: "#991b1b", tip: "#f5c542", glow: "#f5c542", axisY: 192 },
+  "cue-noel": { url: noelCut, aspect: 384 / 1024, shaft: "#b91c1c", wrap: "#166534", tip: "#f5c542", glow: "#f5c542", axisY: 192 },
   "cue-vassoura": { url: vassouraCut, aspect: 384 / 1024, shaft: "#b07a3f", wrap: "#7c4a21", tip: "#38bdf8", glow: "#fbbf24", axisY: 192 },
 };
 
@@ -84,54 +84,28 @@ export function buildFragmentCue(
   const mats: FragmentCue["mats"] = [];
   const flames: FragmentCue["flames"] = [];
 
-  // Na partida NAO ha plano de arte: a faixa central da arte aprovada
-  // e pintada no nucleo cilindrico (como os designs dos outros
-  // tacos). O plano achatado com aura era a causa da Vassoura
-  // gigante, da coluna retangular do Tsunami e das manchas — taco
-  // de verdade e cilindro, e a identidade vem da pintura + emblema.
-  let stripTex: THREE.Texture | undefined;
-  if (!opts?.preview) {
-    // Textura OPACA em canvas: fundo na cor do taco + faixa central
-    // da arte por cima. Usar o recorte alfa direto nao funciona: o
-    // fade da borda da tela poe transparent=true em todo material e
-    // o alpha do mapa apagava o cilindro inteiro, sobrando uma
-    // agulha (print do dono). Canvas 128x512, arte girada 90 graus
-    // para correr ao longo do cabo.
-    const canvas = document.createElement("canvas");
-    canvas.width = 128; canvas.height = 512;
-    const ctx = canvas.getContext("2d")!;
-    ctx.fillStyle = art.shaft; ctx.fillRect(0, 0, 128, 512);
-    stripTex = new THREE.CanvasTexture(canvas);
-    stripTex.colorSpace = THREE.SRGBColorSpace;
-    stripTex.wrapS = THREE.RepeatWrapping;
-    const img = new Image();
-    img.onload = () => {
-      ctx.save();
-      ctx.translate(64, 256); ctx.rotate(-Math.PI / 2);
-      // faixa central da arte (eixo do taco) ao longo do cabo
-      ctx.drawImage(img, 0, Math.max(0, art.axisY - 64), 1024, 128, -256, -64, 512, 128);
-      ctx.restore();
-      stripTex!.needsUpdate = true;
-    };
-    img.src = art.url;
-  }
+  // v3.6 (dono reprovou a v3.5: "os tacos nada a ver com as fotos
+  // e efeitos, mudou tudo"): volta a arte aprovada como plano sobre
+  // o núcleo grosso, na loja E na partida — é a foto do taco que dá
+  // a identidade (palha da Vassoura na base, gorro do Noel, penas da
+  // Fênix). A faixa pintada no cilindro da v3.5 lia como padrão
+  // laranja fino, sem identidade. O plano é contido (largura de
+  // taco, crop central, alphaTest alto): sem Vassoura gigante.
   const shaftMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(stripTex ? "#ffffff" : art.shaft),
-    map: stripTex,
+    color: new THREE.Color(art.shaft),
     roughness: 0.32,
     metalness: 0.25,
     clearcoat: 0.7,
     emissive: new THREE.Color(art.glow),
-    emissiveIntensity: stripTex ? 0.22 : 0.05,
+    emissiveIntensity: 0.05,
   });
   const wrapMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(stripTex ? "#ffffff" : art.wrap),
-    map: stripTex,
+    color: new THREE.Color(art.wrap),
     roughness: 0.45,
     metalness: 0.2,
     clearcoat: 0.5,
     emissive: new THREE.Color(art.glow),
-    emissiveIntensity: stripTex ? 0.26 : 0.07,
+    emissiveIntensity: 0.07,
   });
   const tipMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(art.tip),
@@ -342,9 +316,9 @@ export function buildFragmentCue(
       break;
   }
 
-  // No detalhe da loja a arte aprovada aparece inteira como plano
-  // (vitrine); na partida quem manda e o cilindro pintado acima.
-  if (opts?.preview) {
+  // Arte aprovada como plano contido sobre o núcleo, na vitrine e
+  // na partida (v3.6: identidade = foto do taco).
+  {
     const L = 1.86;
     // Correcao pos-print do dono (Vassoura GIGANTE na partida): o
     // plano da arte tinha largura L*aspect*1,134*1,5 = 1,19 local;

@@ -60,16 +60,41 @@ export type InternalCueDesign = CueDesign | "reindeer-art" | "black-anime-art";
 
 const DESIGNS: Record<InternalCueDesign, DesignDef> = {
   wood: {
-    finish: { metalness: 0.05, roughness: 0.5, emissiveIntensity: 0.1 },
-    glowDefault: "#ffffff",
-    shaft: [{ k: "grain", c: "#8a5a2b", a: 0.35 }, { k: "grain", c: "#e8c188", a: 0.25 }],
-    butt: [{ k: "grain", c: "#2e1c0d", a: 0.4 }, { k: "lattice", c: GOLD, a: 0.35 }],
+    // v3.6 (dono: "só melhore os tacos muito simples sem efeito"):
+    // Clássico ganha veios ricos, enrolamento de linho, anéis
+    // dourados e brilho quente discreto — clássico, não neon.
+    finish: { metalness: 0.18, roughness: 0.34, emissiveIntensity: 0.32 },
+    glowDefault: "#f5c542",
+    shaft: [
+      { k: "grain", c: "#8a5a2b", a: 0.55 },
+      { k: "grain", c: "#e8c188", a: 0.4 },
+      { k: "ringbands", c: GOLD, a: 0.85, s: 0.1 },
+      { k: "stars", c: "glow", a: 0.28, g: true },
+    ],
+    butt: [
+      { k: "grain", c: "#2e1c0d", a: 0.55 },
+      { k: "lattice", c: GOLD, a: 0.55 },
+      { k: "filigree", c: GOLD, a: 0.5 },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.12 },
+    ],
   },
   "carbon-pro": {
-    finish: { metalness: 0.55, roughness: 0.38, emissiveIntensity: 0.15 },
-    glowDefault: "#e5e7eb",
-    shaft: [{ k: "carbon", a: 0.5 }, { k: "ringbands", c: SILVER, a: 0.8, s: 0.12 }],
-    butt: [{ k: "carbon", a: 0.6 }, { k: "filigree", c: SILVER, a: 0.3 }],
+    // v3.6: carbono com trama marcada, filete azul elétrico aceso e
+    // detalhes cromados — profissional premium, com efeito.
+    finish: { metalness: 0.65, roughness: 0.3, emissiveIntensity: 0.55 },
+    glowDefault: "#38bdf8",
+    shaft: [
+      { k: "carbon", a: 0.75 },
+      { k: "circuit", c: "glow", a: 0.5, g: true },
+      { k: "ringbands", c: SILVER, a: 0.9, s: 0.12 },
+      { k: "ringbands", c: "glow", a: 0.85, s: 0.3, g: true },
+    ],
+    butt: [
+      { k: "carbon", a: 0.8 },
+      { k: "hexgrid", c: "glow", a: 0.45, g: true },
+      { k: "filigree", c: SILVER, a: 0.6 },
+      { k: "ringbands", c: SILVER, a: 0.9, s: 0.14 },
+    ],
   },
   "gold-engraved": {
     finish: { metalness: 0.95, roughness: 0.3, emissiveIntensity: 0.55 },
@@ -89,8 +114,11 @@ const DESIGNS: Record<InternalCueDesign, DesignDef> = {
     finish: { metalness: 0.95, roughness: 0.28, emissiveIntensity: 0.5 },
     glowDefault: "#a855f7",
     shaft: [
-      { k: "panels", c: DARK, a: 0.85 },
-      { k: "inlay", c: "#3f4652", a: 0.9 },
+      // v3.6: prata polida de verdade (painéis negros só como
+      // detalhe, sem apagar o cabo prateado)
+      { k: "panels", c: DARK, a: 0.38 },
+      { k: "inlay", c: "#3f4652", a: 0.75 },
+      { k: "filigree", c: "#8a5f10", a: 0.35 },
       { k: "smoke", c: "glow", a: 0.35, g: true },
     ],
     butt: [
@@ -140,16 +168,40 @@ const DESIGNS: Record<InternalCueDesign, DesignDef> = {
     ],
   },
   legend: {
-    finish: { metalness: 0.6, roughness: 0.3, emissiveIntensity: 0.7 },
+    // v3.6: Lendário GG imponente — ouro gravado, gemas roxas
+    // acesas e aura dourada.
+    finish: { metalness: 0.8, roughness: 0.24, emissiveIntensity: 0.9 },
     glowDefault: "#f5c542",
-    shaft: [{ k: "filigree", c: GOLD, a: 0.8 }, { k: "inlay", c: "glow", a: 0.8, g: true }],
-    butt: [{ k: "lattice", c: GOLD, a: 0.6 }, { k: "filigree", c: GOLD, a: 0.85 }],
+    shaft: [
+      { k: "filigree", c: GOLD, a: 0.95 },
+      { k: "inlay", c: "#a855f7", a: 0.85, g: true },
+      { k: "stars", c: "glow", a: 0.45, g: true },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.1 },
+    ],
+    butt: [
+      { k: "lattice", c: GOLD, a: 0.75 },
+      { k: "filigree", c: GOLD, a: 1 },
+      { k: "knurl", c: "#8a5f10", a: 0.5 },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.14 },
+    ],
   },
   elite: {
-    finish: { metalness: 0.6, roughness: 0.3, emissiveIntensity: 0.9 },
+    // v3.6: Elite GG com identidade de verdade — circuito roxo
+    // aceso, filigrana dourada e gemas roxas na base.
+    finish: { metalness: 0.7, roughness: 0.26, emissiveIntensity: 1.05 },
     glowDefault: "#a855f7",
-    shaft: [{ k: "circuit", c: "glow", a: 0.7, g: true }, { k: "filigree", c: GOLD, a: 0.6 }],
-    butt: [{ k: "hexgrid", c: "glow", a: 0.6, g: true }, { k: "filigree", c: GOLD, a: 0.7 }],
+    shaft: [
+      { k: "circuit", c: "glow", a: 0.9, g: true },
+      { k: "filigree", c: GOLD, a: 0.75 },
+      { k: "ringbands", c: GOLD, a: 0.9, s: 0.1 },
+      { k: "stars", c: "glow", a: 0.4, g: true },
+    ],
+    butt: [
+      { k: "hexgrid", c: "glow", a: 0.8, g: true },
+      { k: "filigree", c: GOLD, a: 0.9 },
+      { k: "inlay", c: "glow", a: 0.85, g: true },
+      { k: "ringbands", c: GOLD, a: 0.95, s: 0.14 },
+    ],
   },
   "trident-regal": {
     finish: { metalness: 0.45, roughness: 0.3, emissiveIntensity: 0.8 },
@@ -508,16 +560,18 @@ const DESIGNS: Record<InternalCueDesign, DesignDef> = {
   "madeira-nobre-art": {
     // v3.0 (Taco Madeira Nobre): madeira escura nobre com veios e
     // filete dourado — o primeiro upgrade, sem brilho neon.
-    finish: { metalness: 0.12, roughness: 0.42, emissiveIntensity: 0.18 },
+    finish: { metalness: 0.22, roughness: 0.32, emissiveIntensity: 0.4 },
     glowDefault: "#f5c542",
     shaft: [
-      { k: "grain", c: "#3a2412", a: 0.55 },
+      { k: "grain", c: "#3a2412", a: 0.65 },
       { k: "grain", c: "#d9b98a", a: 0.35 },
       { k: "ringbands", c: GOLD, a: 0.9, s: 0.08 },
     ],
     butt: [
       { k: "grain", c: "#241407", a: 0.6 },
-      { k: "lattice", c: GOLD, a: 0.4 },
+      { k: "lattice", c: GOLD, a: 0.6 },
+      { k: "inlay", c: "#e8dcc3", a: 0.8 },
+      { k: "filigree", c: GOLD, a: 0.55 },
       { k: "ringbands", c: GOLD, a: 0.95, s: 0.1 },
     ],
   },
@@ -1270,12 +1324,14 @@ export function cueSurface(
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.anisotropy = 4;
-  let emissiveMap: THREE.CanvasTexture | null = null;
-  if (hasGlow) {
-    emissiveMap = new THREE.CanvasTexture(glowCanvas);
-    emissiveMap.wrapS = THREE.RepeatWrapping;
-    emissiveMap.anisotropy = 4;
-  }
+  // v3.6 (auditoria item por item): emissiveMap SEMPRE existe
+  // (preto onde nada brilha). Sem ele, o material aplicava a cor de
+  // brilho na superfície inteira — base do Dourado/Prata lia roxa
+  // chapada, Madeira Nobre lia amarela, nada a ver com a foto.
+  void hasGlow;
+  const emissiveMap = new THREE.CanvasTexture(glowCanvas);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.anisotropy = 4;
   const finish: CueFinish = {
     metalness: 0.18,
     roughness: 0.34,

@@ -191,3 +191,35 @@ ITEM_IMAGES["cue-noel"] = tacoNoelCard;
 ITEM_IMAGES["cue-vassoura"] = tacoVassouraCard;
 CUE_CUT_IMAGES["cue-noel"] = tacoNoelCut;
 CUE_CUT_IMAGES["cue-vassoura"] = tacoVassouraCut;
+
+// v3.6 (dono: "só melhore os tacos muito simples sem efeito" +
+// auditoria item por item): arte real de card para todo taco/skin
+// que não tinha — Clássico, Profissional Preto, Madeira Nobre,
+// Elite GG, Lendário GG, Aurora, Eclipse, Prisma, Foguete
+// Espacial, Katana, Gelo Eterno e Rena do Noel. Mesmo padrão das
+// artes aprovadas: taco inteiro em diagonal, base embaixo à
+// esquerda, ponta no alto à direita, 960×640.
+import cueClassicCard from "../assets/cue-classic.webp";
+import cueProBlackCard from "../assets/cue-pro-black.webp";
+import cueMadeiraNobreCard from "../assets/cue-madeira-nobre.webp";
+import cueEliteCard from "../assets/cue-elite.webp";
+import cueLegendCard from "../assets/cue-legend.webp";
+import cueAuroraCard from "../assets/cue-aurora.webp";
+import cueEclipseCard from "../assets/cue-eclipse.webp";
+import cuePrismaCard from "../assets/cue-prisma.webp";
+import cueFogueteEspacialCard from "../assets/cue-foguete-espacial.webp";
+import cueKatanaCard from "../assets/cue-katana.webp";
+import skinGeloEternoCard from "../assets/skin-gelo-eterno.webp";
+import skinRenaNoelCard from "../assets/skin-rena-noel.webp";
+ITEM_IMAGES["cue-classic"] = cueClassicCard;
+ITEM_IMAGES["cue-pro-black"] = cueProBlackCard;
+ITEM_IMAGES["cue-madeira-nobre"] = cueMadeiraNobreCard;
+ITEM_IMAGES["cue-elite"] = cueEliteCard;
+ITEM_IMAGES["cue-legend"] = cueLegendCard;
+ITEM_IMAGES["cue-aurora"] = cueAuroraCard;
+ITEM_IMAGES["cue-eclipse"] = cueEclipseCard;
+ITEM_IMAGES["cue-prisma"] = cuePrismaCard;
+ITEM_IMAGES["cue-foguete-espacial"] = cueFogueteEspacialCard;
+ITEM_IMAGES["cue-katana"] = cueKatanaCard;
+ITEM_IMAGES["skin-gelo-eterno"] = skinGeloEternoCard;
+ITEM_IMAGES["skin-rena-noel"] = skinRenaNoelCard;

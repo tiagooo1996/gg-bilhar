@@ -326,10 +326,10 @@ export const RARITY_LABELS: Record<Rarity, string> = {
 
 export const SHOP_ITEMS: ShopItem[] = [
   // tacos
-  { id: "cue-classic", name: "Taco Clássico de Madeira", category: "tacos", rarity: "comum", price: 0, blurb: "O taco de todo dia: madeira clara, pegada firme.", cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" }, cueDesign: "wood",
+  { id: "cue-classic", name: "Taco Clássico de Madeira", category: "tacos", rarity: "comum", price: 0, blurb: "O taco de todo dia: madeira clara, pegada firme.", cueColors: { shaft: "#c89b62", wrap: "#5b3a1e", tip: "#3b82f6" }, cueGlow: "#f5c542", cueDesign: "wood",
     stats: { precisao: 70, forca: 70, efeito: 60, controle: 70 },
     ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 1, cooldownSec: 12, color: "#e9d5ff" } },
-  { id: "cue-pro-black", name: "Taco Profissional Preto", category: "tacos", rarity: "raro", price: 1200, blurb: "Acabamento fosco preto com detalhes em aço.", cueColors: { shaft: "#23242a", wrap: "#0c0c10", tip: "#e5e7eb" }, cueDesign: "carbon-pro",
+  { id: "cue-pro-black", name: "Taco Profissional Preto", category: "tacos", rarity: "raro", price: 1200, blurb: "Acabamento fosco preto com detalhes em aço.", cueColors: { shaft: "#23242a", wrap: "#0c0c10", tip: "#e5e7eb" }, cueGlow: "#38bdf8", cueDesign: "carbon-pro",
     stats: { precisao: 78, forca: 76, efeito: 66, controle: 80 },
     ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 2, cooldownSec: 12, color: "#e9d5ff" } },
   { id: "cue-neon", name: "Taco Roxo Neon", category: "tacos", rarity: "epico", price: 4000, blurb: "Negro metálico com circuitos de neon roxo vivos.", cueColors: { shaft: "#160b2a", wrap: "#0a0614", tip: "#e9d5ff" }, cueGlow: "#a855f7", cueDesign: "neon-circuit",
@@ -598,7 +598,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "fx-coroa-dourada", name: "Rastro Coroa Dourada", category: "efeitos", rarity: "lendario", price: 700, currency: "gems", blurb: "Coroas douradas marcam o caminho da bola branca.", fxColor: "#f5c542" },
   // Degraus que faltavam: primeiro upgrade de taco, primeiro
   // conjunto de bolas raro e um efeito raro no padrão da casa.
-  { id: "cue-madeira-nobre", name: "Taco Madeira Nobre", category: "tacos", rarity: "raro", price: 900, blurb: "Madeira nobre escura com filete dourado: o primeiro upgrade.", cueColors: { shaft: "#6b4423", wrap: "#3a2412", tip: "#f5c542" }, cueDesign: "madeira-nobre-art",
+  { id: "cue-madeira-nobre", name: "Taco Madeira Nobre", category: "tacos", rarity: "raro", price: 900, blurb: "Madeira nobre escura com filete dourado: o primeiro upgrade.", cueColors: { shaft: "#6b4423", wrap: "#3a2412", tip: "#f5c542" }, cueGlow: "#f5c542", cueDesign: "madeira-nobre-art",
     stats: { precisao: 74, forca: 72, efeito: 64, controle: 76 },
     ability: { kind: "mira-firme", name: "Mira Firme", desc: "Próxima tacada com a linha de mira estendida além da primeira bola.", uses: 2, cooldownSec: 12, color: "#e9d5ff" } },
   { id: "balls-cristal-azul", name: "Bolas Cristal Azul", category: "bolas", rarity: "raro", price: 1400, blurb: "Azul cristal com números bem legíveis em todas as bolas.", ballColors: { 1: "#7dd3fc", 2: "#38bdf8", 3: "#0ea5e9", 4: "#2563eb", 5: "#67e8f9", 6: "#0284c7", 7: "#1d4ed8", 8: "#0c1a2e", 9: "#7dd3fc", 10: "#38bdf8", 11: "#0ea5e9", 12: "#2563eb", 13: "#67e8f9", 14: "#0284c7", 15: "#1d4ed8" } },
