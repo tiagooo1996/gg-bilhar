@@ -110,6 +110,6 @@ describe("v3.3 tacos padronizados e sem achatamento", () => {
     expect(i18n).toContain('"Imortal da Mesa": "Immortal of the Table"');
   });
   test("rodapé v3.3", () => {
-    expect(app).toContain("GG Bilhar v3.8</p>");
+    expect(app).toContain("GG Bilhar v3.9</p>");
   });
 });

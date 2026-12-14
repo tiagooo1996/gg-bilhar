@@ -51,7 +51,7 @@ describe("v2.85 nível fora da foto", () => {
 
 describe("v2.85 rodapé", () => {
   test("versão exibida é v2.85", () => {
-    expect(app).toContain("GG Bilhar v3.8</p>");
+    expect(app).toContain("GG Bilhar v3.9</p>");
     expect(app).not.toContain("GG Bilhar v2.85</p>");
   });
 });

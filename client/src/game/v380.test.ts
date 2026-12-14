@@ -1,4 +1,4 @@
-// GG Bilhar v3.8 — dono aprovou a Vassoura da v3.7 ("Aí sim, a
+// GG Bilhar v3.9 — dono aprovou a Vassoura da v3.7 ("Aí sim, a
 // vassoura ficou bom") e pediu: "agora do mesmo jeito vai arrumar os
 // tacos novos dos fragmentos". Os 9 tacos de fragmentos ganham
 // modelo 3D próprio (peça a peça, no material de cada um), sem o
@@ -26,7 +26,7 @@ const BUILDERS: Array<[string, string]> = [
 
 describe("v3.8 fragmentos: modelo 3D próprio, igual à Vassoura", () => {
   test("rodapé v3.8", () => {
-    expect(app).toContain("GG Bilhar v3.8</p>");
+    expect(app).toContain("GG Bilhar v3.9</p>");
   });
   test("cada fragmento tem builder próprio e desvia do genérico", () => {
     for (const [id, fn] of BUILDERS) {

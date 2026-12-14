@@ -363,10 +363,11 @@ function makeCtx(flameTexture: THREE.Texture | undefined, preview: boolean, glow
   // Mesmo raio da Vassoura aprovada: base ≈ espessura de taco comum
   // na partida, presença igual à dos vizinhos na vitrine.
   const R = preview ? 3.0 : 1.3;
-  const E = preview ? 1.5 : 1.28; // escala do emblema (identidade legível)
+  const E = preview ? 1.68 : 1.42; // v3.9: emblema mais presente (dono: "caprichadinha um pouco mais")
   const phys = (color: string, extra: THREE.MeshPhysicalMaterialParameters = {}) => {
     const m = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(color), roughness: 0.34, clearcoat: 0.65, clearcoatRoughness: 0.3,
+      color: new THREE.Color(color), roughness: 0.27, clearcoat: 0.95, clearcoatRoughness: 0.16,
+      specularIntensity: 1.25, envMapIntensity: 1.15,
       emissive: new THREE.Color(glowColor), emissiveIntensity: 0.04, ...extra,
     });
     mats.push({ mat: m, base: m.emissiveIntensity });
@@ -421,9 +422,9 @@ function makeCtx(flameTexture: THREE.Texture | undefined, preview: boolean, glow
     if (!flameTexture) return;
     const mat = new THREE.SpriteMaterial({
       map: flameTexture, color: new THREE.Color(color), transparent: true,
-      opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending,
+      opacity: 0.24, depthWrite: false, blending: THREE.AdditiveBlending,
     });
-    mat.userData.baseOpacity = 0.18;
+    mat.userData.baseOpacity = 0.24;
     const s = new THREE.Sprite(mat);
     s.position.set(0.025, 0.045, z);
     s.scale.set(size * 0.62, size, 1);
@@ -442,6 +443,8 @@ function makeCtx(flameTexture: THREE.Texture | undefined, preview: boolean, glow
     const shaftLen = Math.abs(shaftEnd) - 0.066;
     seg(0.0138, 0.021, shaftLen, -0.066 - shaftLen / 2, o.shaftMat);
     seg(0.0215, 0.0215, 0.032, shaftEnd - 0.016, joint);
+    ring(0.0218, 0.0022, shaftEnd - 0.004, joint);
+    ring(0.0218, 0.0022, shaftEnd - 0.028, joint);
     const buttStart = shaftEnd - 0.032;
     const buttLen = Math.abs(-1.72 - buttStart);
     seg(0.021, buttR, buttLen, buttStart - buttLen / 2, o.buttMat);
@@ -517,9 +520,11 @@ function buildBambuCue(flame?: THREE.Texture, preview = false): FragmentCue {
   // folhas de bambu contidas na base
   const leafMat = c.phys("#3f9e4d", { roughness: 0.55, side: THREE.DoubleSide, emissive: new THREE.Color(0x22c55e), emissiveIntensity: 0.22 });
   const leafMat2 = c.phys("#57b368", { roughness: 0.55, side: THREE.DoubleSide, emissive: new THREE.Color(0x22c55e), emissiveIntensity: 0.18 });
-  leaf(c, { x: -0.016, z: -1.66, len: 0.24, wid: 0.016, mat: leafMat, tilt: 0.42 });
-  leaf(c, { x: 0.016, z: -1.66, len: 0.24, wid: 0.016, mat: leafMat2, tilt: -0.42 });
-  leaf(c, { x: 0, y: 0.02, z: -1.7, len: 0.2, wid: 0.013, mat: leafMat, tilt: 0.08, lift: 0.25 });
+  leaf(c, { x: -0.02, z: -1.62, len: 0.32, wid: 0.022, mat: leafMat, tilt: 0.5 });
+  leaf(c, { x: 0.02, z: -1.62, len: 0.32, wid: 0.022, mat: leafMat2, tilt: -0.5 });
+  leaf(c, { x: -0.008, y: 0.024, z: -1.66, len: 0.27, wid: 0.018, mat: leafMat2, tilt: 0.18, lift: 0.3 });
+  leaf(c, { x: 0.01, y: 0.026, z: -1.7, len: 0.24, wid: 0.016, mat: leafMat, tilt: -0.12, lift: 0.42 });
+  c.seg(0.0255, 0.026, 0.05, -1.6, c.phys("#2f7d3a", { roughness: 0.5, emissive: new THREE.Color(0x22c55e), emissiveIntensity: 0.18 }));
   c.glow("#a3e635", -1.6, 0.045);
   return { group: c.group, mats: c.mats, flames: c.flames };
 }
@@ -534,7 +539,8 @@ function buildRetroCue(flame?: THREE.Texture, preview = false): FragmentCue {
   const brass = c.phys("#a87f35", { metalness: 1, roughness: 0.38, emissive: new THREE.Color(0x6b4e10), emissiveIntensity: 0.2 });
   c.body({ tip: "#e8dcc3", shaftMat: shaft, buttMat: buttWood, jointMat: brass, ferruleMat: ivory, capMat: c.phys("#2e1c0e", { roughness: 0.6 }) });
   // anéis de marfim da arte (três, bem marcados) + filetes de latão
-  for (const z of [-1.2, -1.27, -1.34]) c.seg(0.0245, 0.025, 0.032, z, ivory);
+  for (const z of [-1.2, -1.275, -1.35]) c.seg(0.0255, 0.026, 0.04, z, ivory);
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; c.ball(0.005, Math.cos(a) * 0.026, Math.sin(a) * 0.026, -1.55, brass); }
   c.ring(0.024, 0.0028, -1.165, brass);
   c.ring(0.0255, 0.0028, -1.375, brass);
   // empunhadura clássica: sulcos torneados na madeira
@@ -580,14 +586,14 @@ function buildTsunamiCue(flame?: THREE.Texture, preview = false): FragmentCue {
   // espuma por cima), como na arte — não um anel solto.
   const sea = c.phys("#0ea5e9", { roughness: 0.18, emissive: new THREE.Color(0x0284c7), emissiveIntensity: 0.55 });
   const foam = c.phys("#f0f9ff", { roughness: 0.5, emissive: new THREE.Color(0xbae6fd), emissiveIntensity: 0.4 });
-  c.helix(-0.72, -1.58, 0.026, 2.15, 0.0135, sea, 0.6);
-  c.helix(-0.72, -1.58, 0.034, 2.15, 0.0062, foam, 0.6);
+  c.helix(-0.7, -1.6, 0.027, 2.3, 0.015, sea, 0.6);
+  c.helix(-0.7, -1.6, 0.036, 2.3, 0.0068, foam, 0.6);
   // crista quebrando perto da base: leque de espuma + gotas
   const rnd = seeded(555);
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2 + 0.4;
     const r = 0.04 + rnd() * 0.012;
-    c.ball(0.011 + rnd() * 0.007, Math.cos(a) * r, Math.sin(a) * r, -1.6 - rnd() * 0.07, foam);
+    c.ball(0.010 + rnd() * 0.006, Math.cos(a) * r, Math.sin(a) * r, -1.6 - rnd() * 0.07, foam);
   }
   for (let i = 0; i < 7; i++) {
     const a = rnd() * Math.PI * 2;
@@ -637,7 +643,7 @@ function buildVulcaoCue(flame?: THREE.Texture, preview = false): FragmentCue {
   }, 2, 2);
   const rock = c.phys("#d8c4ae", {
     map: rockTex, roughness: 0.88, clearcoat: 0.08,
-    emissive: new THREE.Color(0xff6a00), emissiveMap: lavaTex, emissiveIntensity: 1.15,
+    emissive: new THREE.Color(0xff6a00), emissiveMap: lavaTex, emissiveIntensity: 1.55,
   });
   c.body({ tip: "#ff6a00", shaftMat: rock, buttMat: rock, jointMat: GOLD(c), buttR: 0.028 });
   c.ring(0.024, 0.004, -1.18, GOLD(c));
@@ -645,9 +651,9 @@ function buildVulcaoCue(flame?: THREE.Texture, preview = false): FragmentCue {
   // cristais roxos brotando da base, contidos
   const crys = c.phys("#a855f7", { roughness: 0.16, emissive: new THREE.Color(0x9333ea), emissiveIntensity: 0.85 });
   const crys2 = c.phys("#c084fc", { roughness: 0.16, emissive: new THREE.Color(0xa855f7), emissiveIntensity: 0.8 });
-  crystal(c, 0.016, 0.15, -0.03, 0.026, -1.78, crys, 0.4);
-  crystal(c, 0.013, 0.12, 0.032, 0.02, -1.8, crys2, -0.45);
-  crystal(c, 0.011, 0.1, 0, 0.04, -1.76, crys, 0.05);
+  crystal(c, 0.02, 0.19, -0.034, 0.03, -1.8, crys, 0.4);
+  crystal(c, 0.016, 0.15, 0.036, 0.024, -1.82, crys2, -0.45);
+  crystal(c, 0.014, 0.13, 0, 0.046, -1.78, crys, 0.05);
   crystal(c, 0.009, 0.08, -0.042, -0.012, -1.74, crys2, 0.7);
   c.glow("#ff6a00", -1.5, 0.065);
   c.glow("#ff9500", -1.78, 0.05);
@@ -672,7 +678,7 @@ function buildFenixCue(flame?: THREE.Texture, preview = false): FragmentCue {
       g.stroke();
     }
   }, 3, 2);
-  const shaft = c.phys("#ffd9b0", { map: fireTex, roughness: 0.3, emissive: new THREE.Color(0xea580c), emissiveIntensity: 0.28 });
+  const shaft = c.phys("#ffffff", { map: fireTex, roughness: 0.26, emissive: new THREE.Color(0xffffff), emissiveMap: fireTex, emissiveIntensity: 0.38 });
   const gold = GOLD(c, "#d9a441");
   c.body({ tip: "#ffb020", shaftMat: shaft, buttMat: shaft, jointMat: gold });
   c.ring(0.024, 0.0038, -1.16, gold);
@@ -681,16 +687,19 @@ function buildFenixCue(flame?: THREE.Texture, preview = false): FragmentCue {
   const featherRed = c.phys("#c2410c", { roughness: 0.45, side: THREE.DoubleSide, emissive: new THREE.Color(0xea580c), emissiveIntensity: 0.5 });
   const fan: Array<[number, number, number, number]> = [
     // x, z, comprimento, inclinação
-    [-0.03, -1.34, 0.3, 0.5], [-0.016, -1.3, 0.34, 0.26], [0, -1.28, 0.36, 0],
-    [0.016, -1.3, 0.34, -0.26], [0.03, -1.34, 0.3, -0.5],
-    [-0.024, -1.52, 0.24, 0.62], [0.024, -1.52, 0.24, -0.62],
+    [-0.036, -1.3, 0.4, 0.58], [-0.019, -1.26, 0.45, 0.3], [0, -1.24, 0.48, 0],
+    [0.019, -1.26, 0.45, -0.3], [0.036, -1.3, 0.4, -0.58],
+    [-0.03, -1.48, 0.32, 0.72], [0.03, -1.48, 0.32, -0.72],
+    [-0.012, -1.44, 0.36, 0.14], [0.012, -1.44, 0.36, -0.14],
   ];
   fan.forEach(([x, z, len, tilt], i) =>
-    leaf(c, { x, y: 0.016, z, len, wid: 0.024, mat: i % 2 === 0 ? featherGold : featherRed, tilt }));
+    leaf(c, { x, y: 0.018, z, len, wid: 0.034, mat: i % 2 === 0 ? featherGold : featherRed, tilt }));
   // cabeça da fênix na base: crânio dourado, bico curvo, crista, olho azul
-  const head = c.ball(0.04, 0, 0.014, -1.72, gold);
-  head.scale.set(0.88, 0.92, 1.25);
-  const beak = c.coneBack(0.017, 0.11, -1.84, c.phys("#f5c542", { metalness: 0.8, roughness: 0.3, emissive: new THREE.Color(0xb45309), emissiveIntensity: 0.4 }), 0.026, 0.002);
+  const head = c.ball(0.034, 0, 0.016, -1.72, gold);
+  head.scale.set(0.82, 0.9, 1.45);
+  const cheek = c.ball(0.02, 0, 0.004, -1.76, featherRed);
+  cheek.scale.set(1.05, 0.85, 1.3);
+  const beak = c.coneBack(0.019, 0.14, -1.86, c.phys("#f5c542", { metalness: 0.85, roughness: 0.26, emissive: new THREE.Color(0xb45309), emissiveIntensity: 0.5 }), 0.028, 0.002);
   beak.rotation.z = 0.85; // bico de perfil, como na arte
   const brow = c.ball(0.02, 0.018, 0.034, -1.73, gold);
   brow.scale.set(1.15, 0.55, 1.3);
@@ -735,17 +744,17 @@ function buildTempestadeCue(flame?: THREE.Texture, preview = false): FragmentCue
     const steps: Array<[number, number]> = [[0, 0], [0.02, 0.09], [0.002, 0.1], [0.026, 0.2], [0.006, 0.21], [0.02, 0.3]];
     for (const [dx, dz] of steps)
       pts.push(new THREE.Vector3((x0 + dx * flip * scale) * c.R, y0 * c.R, z0 - dz * scale));
-    c.tube(pts, 0.0052 * scale, boltMat);
+    c.tube(pts, 0.0048 * scale, boltMat);
   };
   bolt(-0.012, 0.026, -1.22, 1.25, 1);
   bolt(0.026, 0.008, -1.3, 0.95, -1);
   bolt(-0.026, 0.006, -1.42, 0.8, 1);
   // nuvens de tempestade abraçando a base + cristal roxo
-  const cloud = c.phys("#3b3355", { roughness: 0.95, clearcoat: 0, emissive: new THREE.Color(0x4c1d95), emissiveIntensity: 0.3 });
+  const cloud = c.phys("#5a4f82", { roughness: 0.95, clearcoat: 0, emissive: new THREE.Color(0x4c1d95), emissiveIntensity: 0.3 });
   const rnd = seeded(3434);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + rnd() * 0.4;
-    const puff = c.ball(0.02 + rnd() * 0.011, Math.cos(a) * 0.034, Math.sin(a) * 0.034, -1.7 - rnd() * 0.06, cloud);
+    const puff = c.ball(0.018 + rnd() * 0.009, Math.cos(a) * 0.034, Math.sin(a) * 0.034, -1.7 - rnd() * 0.06, cloud);
     puff.scale.set(1.15, 0.8, 1.3);
   }
   const crys = c.phys("#a855f7", { roughness: 0.16, emissive: new THREE.Color(0x9333ea), emissiveIntensity: 0.95 });
@@ -782,8 +791,8 @@ function buildSamuraiCue(flame?: THREE.Texture, preview = false): FragmentCue {
   const gold = GOLD(c, "#d9a441");
   c.body({ tip: "#38bdf8", shaftMat: shaft, buttMat: butt, jointMat: gold, shaftEnd: -1.18 });
   // tsuba: guarda dourada larga de katana, com aro e relevo
-  c.seg(0.066, 0.066, 0.018, -1.42, gold);
-  c.ring(0.066, 0.005, -1.42, gold);
+  c.seg(0.074, 0.074, 0.02, -1.42, gold);
+  c.ring(0.074, 0.006, -1.42, gold);
   c.seg(0.03, 0.03, 0.024, -1.42, c.phys("#8a5a10", { metalness: 1, roughness: 0.35 }));
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
@@ -791,8 +800,8 @@ function buildSamuraiCue(flame?: THREE.Texture, preview = false): FragmentCue {
   }
   // cordão vermelho trançado abaixo da guarda + laço com borlas
   const cord = c.phys("#dc2626", { roughness: 0.62, emissive: new THREE.Color(0x991b1b), emissiveIntensity: 0.3 });
-  c.helix(-1.46, -1.66, 0.0275, 3.2, 0.0042, cord, 0);
-  c.helix(-1.46, -1.66, 0.0275, -3.2, 0.0042, cord, 1.2);
+  c.helix(-1.46, -1.66, 0.028, 3.2, 0.0054, cord, 0);
+  c.helix(-1.46, -1.66, 0.028, -3.2, 0.0054, cord, 1.2);
   for (const sx of [-1, 1]) {
     const loop = new THREE.Mesh(new THREE.TorusGeometry(0.02 * c.R, 0.0045 * c.R, 8, 24), cord);
     loop.position.set(sx * 0.034 * c.R, 0.012 * c.R, -1.52);
@@ -844,22 +853,22 @@ function buildDragaoCue(flame?: THREE.Texture, preview = false): FragmentCue {
   }, 6, 2);
   const dragonMat = c.phys("#fff0c4", { map: scaleTex, metalness: 0.55, roughness: 0.34, emissive: new THREE.Color(0x8a5a10), emissiveIntensity: 0.32 });
   const turns = 2.6, z0 = -0.68, z1 = -1.6, around = 0.027;
-  c.helix(z0, z1, around, turns, 0.0145, dragonMat, 0.9);
+  c.helix(z0, z1, around, turns, 0.0175, dragonMat, 0.9);
   // espinhos dorsais ao longo do corpo enrolado
   for (let i = 0; i < 16; i++) {
     const t = i / 15;
     const a = 0.9 + t * turns * Math.PI * 2;
     const rr = (around + 0.01) * c.R;
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.0055 * c.R, 0.026, 8), gold);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.007 * c.R, 0.034, 8), gold);
     spike.position.set(Math.cos(a) * rr, Math.sin(a) * rr, z0 + (z1 - z0) * t);
     spike.rotation.z = a - Math.PI / 2;
     spike.castShadow = true;
     c.group.add(spike);
   }
   // cabeça do dragão na base: focinho, chifres, bigodes, olhos azuis
-  const head = c.ball(0.039, 0, 0.016, -1.71, dragonMat);
+  const head = c.ball(0.044, 0, 0.018, -1.71, gold);
   head.scale.set(0.9, 0.88, 1.3);
-  const snout = c.seg(0.02, 0.013, 0.07, -1.82, dragonMat, 0, 0.008);
+  const snout = c.seg(0.02, 0.013, 0.07, -1.82, gold, 0, 0.008);
   snout.scale.set(1.15, 1, 0.8);
   c.ball(0.011, 0, 0.02, -1.85, gold); // focinho/pérola no nariz
   for (const sx of [-1, 1]) {
@@ -913,20 +922,117 @@ function buildReiGgCue(flame?: THREE.Texture, preview = false): FragmentCue {
     crystal(c, 0.009, 0.035, Math.cos(a) * 0.026, Math.sin(a) * 0.026, -1.46, gem);
   }
   // A COROA na base: faixa dourada, pontas com esferas, gemas roxas
-  c.seg(0.047, 0.051, 0.08, -1.72, gold);
-  c.ring(0.049, 0.005, -1.685, gold);
-  c.ring(0.051, 0.005, -1.755, gold);
+  c.seg(0.054, 0.058, 0.09, -1.69, gold);
+  c.ring(0.056, 0.006, -1.655, gold);
+  c.ring(0.058, 0.006, -1.73, gold);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const x = Math.cos(a) * 0.044, y = Math.sin(a) * 0.044;
-    const point = c.coneBack(0.011, 0.085, -1.8, gold, x, y);
+    const x = Math.cos(a) * 0.05, y = Math.sin(a) * 0.05;
+    const point = c.coneBack(0.013, 0.1, -1.79, gold, x, y);
     point.rotation.z = a - Math.PI / 2;
-    c.ball(0.009, Math.cos(a) * 0.052, Math.sin(a) * 0.052, -1.845, gold);
-    crystal(c, 0.0085, 0.032, Math.cos(a + 0.52) * 0.043, Math.sin(a + 0.52) * 0.043, -1.72, gem);
+    c.ball(0.011, Math.cos(a) * 0.059, Math.sin(a) * 0.059, -1.84, gold);
+    crystal(c, 0.0105, 0.04, Math.cos(a + 0.52) * 0.05, Math.sin(a + 0.52) * 0.05, -1.69, gem);
   }
-  crystal(c, 0.016, 0.06, 0, 0, -1.86, gem); // gema central do troféu
+  crystal(c, 0.019, 0.075, 0, 0, -1.85, gem); // gema central do troféu
   c.glow("#f5c542", -1.62, 0.07);
   c.glow("#a855f7", -1.8, 0.05);
+  return { group: c.group, mats: c.mats, flames: c.flames };
+}
+
+// --- Noel (épico, Natal): modelo 3D próprio v3.9 ------------------
+// Dono testou a v3.8: "o de Natal tem que arrumar, tá achatado" —
+// era o último no caminho genérico (plano da arte sobre núcleo).
+// Agora igual à Vassoura/fragmentos: taco de verdade com volume —
+// haste de maple, laca vermelha brilhante com azevinho dourado,
+// faixa verde-pinheiro, gorro de veludo dobrado com pele branca e
+// pompom felpudo na base, sino dourado.
+function buildNoelCue(flame?: THREE.Texture, preview = false): FragmentCue {
+  const c = makeCtx(flame, preview, "#f5c542");
+  const maple = woodTextureOf("noel-maple", "#c9a86a", "#ecd9ae", "rgba(130,92,40,1)", "rgba(255,250,230,1)", 2525, 2);
+  const shaft = c.phys("#fff6e0", { map: maple, roughness: 0.3, emissiveIntensity: 0.03 });
+  const lacquerTex = cachedTex("noel-laca", (g, w, h) => {
+    const rnd = seeded(1225);
+    const grad = g.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, "#7f1d1d"); grad.addColorStop(0.5, "#b91c1c"); grad.addColorStop(1, "#7f1d1d");
+    g.fillStyle = grad; g.fillRect(0, 0, w, h);
+    g.strokeStyle = "rgba(245,197,66,0.85)"; g.lineWidth = 2;
+    for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo((i * w) / 4 + 6, 0); g.lineTo((i * w) / 4 + 6, h); g.stroke(); }
+    for (let i = 0; i < 14; i++) { // azevinho: folhas verdes + frutinhas
+      const x = rnd() * w, y = rnd() * h;
+      g.fillStyle = "rgba(22,101,52,0.95)";
+      for (const a of [0.5, 2.4, 4.2]) {
+        g.beginPath(); g.ellipse(x + Math.cos(a) * 7, y + Math.sin(a) * 7, 8, 3.6, a, 0, Math.PI * 2); g.fill();
+      }
+      g.fillStyle = "#ef4444";
+      for (let b = 0; b < 3; b++) { g.beginPath(); g.arc(x + (rnd() - 0.5) * 8, y + (rnd() - 0.5) * 8, 3.2, 0, Math.PI * 2); g.fill(); }
+      g.strokeStyle = "rgba(245,197,66,0.7)"; g.lineWidth = 1.2;
+      g.beginPath(); g.arc(x, y, 12, 0, Math.PI * 2); g.stroke();
+    }
+    for (let i = 0; i < 36; i++) { // flocos de neve
+      const x = rnd() * w, y = rnd() * h, r = 2.5 + rnd() * 3.5;
+      g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 1.3;
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI;
+        g.beginPath(); g.moveTo(x - Math.cos(a) * r, y - Math.sin(a) * r);
+        g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.stroke();
+      }
+    }
+  }, 3, 2);
+  const butt = c.phys("#ffd9d9", { map: lacquerTex, roughness: 0.2, emissive: new THREE.Color(0x991b1b), emissiveIntensity: 0.22 });
+  const gold = GOLD(c, "#e3b34e");
+  const pine = c.phys("#166534", { roughness: 0.42, emissive: new THREE.Color(0x15803d), emissiveIntensity: 0.3 });
+  c.body({ tip: "#f5c542", shaftMat: shaft, buttMat: butt, jointMat: gold, capMat: gold, shaftEnd: -0.94 });
+  // faixa verde-pinheiro com filetes dourados (identidade da arte)
+  c.seg(0.0245, 0.0255, 0.11, -1.06, pine);
+  c.ring(0.025, 0.0035, -1.005, gold);
+  c.ring(0.026, 0.0035, -1.115, gold);
+  c.ring(0.0265, 0.0035, -1.42, gold);
+  // azevinho 3D contido dos dois lados da base: folhas + frutinhas
+  const holly = c.phys("#1d7a44", { roughness: 0.45, side: THREE.DoubleSide, emissive: new THREE.Color(0x16a34a), emissiveIntensity: 0.35 });
+  const berry = c.phys("#dc2626", { roughness: 0.18, emissive: new THREE.Color(0xb91c1c), emissiveIntensity: 0.55 });
+  for (const sx of [-1, 1]) {
+    leaf(c, { x: sx * 0.026, y: 0.014, z: -1.46, len: 0.17, wid: 0.02, mat: holly, tilt: sx * 0.85 });
+    leaf(c, { x: sx * 0.02, y: 0.024, z: -1.5, len: 0.14, wid: 0.017, mat: holly, tilt: sx * 0.45, lift: 0.3 });
+    c.ball(0.009, sx * 0.032, 0.02, -1.52, berry);
+    c.ball(0.0075, sx * 0.026, 0.032, -1.56, berry);
+    c.ball(0.007, sx * 0.038, 0.008, -1.57, berry);
+  }
+  // GORRO com volume: faixa de pele felpuda + veludo dobrado + pompom
+  const velvet = c.phys("#c81e1e", {
+    roughness: 0.82, clearcoat: 0.12, sheen: 1, sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(0xff8a8a), emissive: new THREE.Color(0x991b1b), emissiveIntensity: 0.3,
+  });
+  const fur = c.phys("#ffffff", {
+    roughness: 0.95, clearcoat: 0, sheen: 1, sheenRoughness: 0.8,
+    sheenColor: new THREE.Color(0xffffff), emissive: new THREE.Color(0xf8fafc), emissiveIntensity: 0.18,
+  });
+  c.seg(0.038, 0.041, 0.07, -1.66, fur); // faixa de pele
+  const rnd = seeded(7777);
+  for (let i = 0; i < 26; i++) { // felpa da faixa (volume, não cilindro liso)
+    const a = (i / 26) * Math.PI * 2;
+    c.ball(0.010 + rnd() * 0.004, Math.cos(a) * 0.038, Math.sin(a) * 0.038, -1.66 + (rnd() - 0.5) * 0.05, fur);
+  }
+  // corpo do gorro: esferas decrescentes numa curva dobrada p/ cima
+  const hatPts: Array<[number, number, number]> = [
+    [0, 0, -1.715], [0, 0.01, -1.78], [0, 0.027, -1.835], [0, 0.048, -1.88], [0, 0.07, -1.905],
+  ];
+  hatPts.forEach(([x, y, z], i) => {
+    const r = 0.04 - i * 0.006;
+    const m = c.ball(r / c.E, x / c.E, y / c.E, z, velvet);
+    m.scale.set(1, 1, 1.25);
+  });
+  // pompom felpudo na ponta dobrada
+  c.ball(0.02, 0, 0.052, -1.92, fur);
+  for (let i = 0; i < 14; i++) {
+    const a = rnd() * Math.PI * 2, b = rnd() * Math.PI - Math.PI / 2;
+    c.ball(0.0085 + rnd() * 0.004, Math.cos(a) * Math.cos(b) * 0.019, 0.052 + Math.sin(b) * 0.019, -1.92 + Math.sin(a) * Math.cos(b) * 0.019, fur);
+  }
+  // sino dourado pendurado na faixa
+  const bell = c.ball(0.016, 0, -0.043, -1.68, gold);
+  bell.scale.set(1, 1.1, 1);
+  c.ring(0.016, 0.0028, -1.68, c.phys("#7c4a03", { metalness: 1, roughness: 0.4 }));
+  c.glow("#f5c542", -1.6, 0.06);
+  c.glow("#fca5a5", -1.9, 0.05);
   return { group: c.group, mats: c.mats, flames: c.flames };
 }
 
@@ -940,6 +1046,7 @@ const FRAGMENT_BUILDERS: Record<string, (flame?: THREE.Texture, preview?: boolea
   "cue-frag-samurai": buildSamuraiCue,
   "cue-frag-dragao-celestial": buildDragaoCue,
   "cue-frag-rei-gg": buildReiGgCue,
+  "cue-noel": buildNoelCue, // v3.9: Noel com volume, sem plano achatado
 };
 
 /** Constrói o taco de fragmentos no quadro local (ponta na origem,
