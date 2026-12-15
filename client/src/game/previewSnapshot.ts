@@ -50,7 +50,9 @@ export function previewSnapshotCount(): number {
 // ---- semáforo de renderização -------------------------------------
 // No máximo N prévias montando/fotografando ao mesmo tempo: rolar
 // rápido não cria uma enxurrada de contextos WebGL de uma vez.
-export const MAX_CONCURRENT_PREVIEW_RENDERS = 8;
+// v4.7: 4 contextos bastam para os tacos visíveis (2 colunas) e
+// pesam metade no WebView durante a rolagem.
+export const MAX_CONCURRENT_PREVIEW_RENDERS = 4;
 
 let activeRenders = 0;
 const waiters: Array<() => void> = [];

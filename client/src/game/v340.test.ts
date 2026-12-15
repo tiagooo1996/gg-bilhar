@@ -79,11 +79,11 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(preview).toContain("cueFit.blackanime ? 0 : SHOP_CUE_ANGLE_RAD");
     expect(preview).not.toContain("aspect >= 1.35 ? 1.08");
   });
-  test("mesma altura de prévia (170px) em todas as abas", () => {
+  test("mesma altura de prévia (185px) em todas as abas", () => {
     const shop = app.slice(app.indexOf("const preview = (item: ShopItem)"), app.indexOf("return (\n    <div className=\"mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10\">\n      <ScreenHeader title={tr(\"Loja\")}"));
     expect(shop).not.toContain("flex h-[140px]");
     expect(shop).not.toContain("flex h-[190px]");
-    expect(shop).toContain("h-[170px]");
+    expect(shop).toContain("h-[185px]");
   });
   test("selo FRAGMENTOS não cobre o rank", () => {
     expect(app).toContain("absolute right-2 bottom-2 flex items-center gap-1 rounded-md border border-[rgba(168,85,247,0.75)]");
@@ -92,6 +92,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v4.6</p>");
+    expect(app).toContain("GG Bilhar v4.7</p>");
   });
 });

@@ -17,13 +17,13 @@ const actions = readFileSync(
 
 describe("v3.1 prints do Tiago", () => {
   test("rodapé v3.2", () => {
-    expect(app).toContain("GG Bilhar v4.6</p>");
+    expect(app).toContain("GG Bilhar v4.7</p>");
     expect(app).not.toContain("GG Bilhar v3.0</p>");
   });
 
   test("loja: nome inteiro, selo de raridade embaixo (sem Mold/ura)", () => {
     expect(app).toContain(
-      '<p className="text-sm leading-snug font-black">{itemName(item)}</p>',
+      '<p className="text-[14px] leading-tight font-black">{itemName(item)}</p>',
     );
     // o defeito: nome com break-words ao lado do selo shrink-0
     expect(app).not.toContain(

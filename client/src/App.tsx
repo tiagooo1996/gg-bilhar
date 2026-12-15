@@ -1285,6 +1285,10 @@ function toEngineLiveState(session: LiveSessionView): LiveEngineState {
  * when the item has it). Compact mode fits the shop cards; the full mode
  * adds the numeric values for the detail panel and the pause screen. */
 export function StatBars({ stats, compact = false }: { stats: CueStats; compact?: boolean }) {
+  // v4.7 (pedido do Tiago): stats pequenos e sutis, padronizados em
+  // TODOS os lugares (loja, detalhe, fragmentos, perfil, coleção) —
+  // fonte menor, barra fina, menos peso visual que taco/nome/preço.
+  // Tamanhos em px: não incham com a fonte maior do Android dele.
   const rows: Array<{ label: string; value: number; color: string }> = [
     { label: tr("Precisão"), value: stats.precisao, color: "#38bdf8" },
     { label: tr("Força"), value: stats.forca, color: "#ef4444" },
@@ -1293,19 +1297,16 @@ export function StatBars({ stats, compact = false }: { stats: CueStats; compact?
     ...(stats.sorte !== undefined ? [{ label: tr("Sorte"), value: stats.sorte, color: "#f5c542" }] : []),
   ];
   return (
-    <div className={compact ? "space-y-1" : "space-y-1.5"} role="list" aria-label={tr("Atributos do taco")}>
+    <div className={compact ? "space-y-[3px]" : "space-y-1"} role="list" aria-label={tr("Atributos do taco")} data-statbars={compact ? "compact" : "padrao"}>
       {rows.map((r) => (
-        <div key={r.label} className="flex items-center gap-2" role="listitem">
-          {/* v3.0 (auditoria M11): sem coluna fixa nem nowrap — o rótulo
-              ocupa a largura natural da palavra (fonte maior do Android
-              incluída) e quem encolhe é a barra, nunca o texto. */}
-          <span className="shrink-0 text-[11px] leading-tight font-black text-[var(--dim)] uppercase">
+        <div key={r.label} className="flex items-center gap-1.5" role="listitem">
+          <span className={`w-[54px] shrink-0 leading-none font-bold text-[var(--dim)] uppercase ${compact ? "text-[9px]" : "text-[10px]"}`}>
             {r.label}
           </span>
-          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/50">
-            <div className="h-full rounded-full" style={{ width: `${r.value}%`, background: r.color }} />
+          <div className={`${compact ? "h-[3px]" : "h-1"} min-w-0 flex-1 overflow-hidden rounded-full bg-black/50`}>
+            <div className="h-full rounded-full opacity-90" style={{ width: `${r.value}%`, background: r.color }} />
           </div>
-          {!compact && <span className="w-7 shrink-0 text-right text-[11px] font-black tabular-nums">{r.value}</span>}
+          <span className={`w-5 shrink-0 text-right leading-none font-bold text-[var(--dim)] tabular-nums ${compact ? "text-[9px]" : "text-[10px]"}`}>{r.value}</span>
         </div>
       ))}
     </div>
@@ -5203,7 +5204,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.6</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.7</p>
         </Modal>
       )}
     </div>
@@ -6958,8 +6959,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // o avatar/efeito não tinha fundo) e o selo só aparecia nas skins.
     if (item.category === "tacos")
       return (
-        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <ItemPreviewLazy item={item} height={170} />
+        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={185} />
         </div>
       );
     // avatars render at the SAME badge size as every other avatar —
@@ -6967,7 +6968,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // (owner: "a foto da esfera tá muito grande no inventário")
     if (item.category === "avatares" && item.avatarKey) {
       return (
-        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <AvatarBadge avatarKey={item.avatarKey} size={96} />
         </div>
       );
@@ -6976,8 +6977,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // Preta Premium tinha imagem estática e era a única que não girava
     if (item.category === "mesas")
       return (
-        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <ItemPreviewLazy item={item} height={170} />
+        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={185} />
         </div>
       );
     const img = ITEM_IMAGES[item.id];
@@ -6997,8 +6998,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       );
     if (item.category === "peles" && !img)
       return (
-        <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <ItemPreviewLazy item={item} height={170} spin={false} />
+        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <ItemPreviewLazy item={item} height={185} spin={false} />
         </div>
       );
     if (img) {
@@ -7008,7 +7009,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
         // pontas). Skins têm a mesma altura das skins sem arte (170px) e a
         // borda da arte estática esmaece no fundo do card — sem emenda preta.
         <div
-          className="flex h-[170px] w-full items-center justify-center"
+          className="flex h-[185px] w-full items-center justify-center"
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         >
           <img
@@ -7026,8 +7027,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // conteúdo inteiro (6*27+28 = 190px) — com 140px as bolas 11–15
       // invadiam o nome do item (bug reportado pelo dono)
       return (
-        <div className="flex h-[170px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <BallSetDots item={item} height={170} />
+        <div className="flex h-[185px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <BallSetDots item={item} height={185} />
         </div>
       );
     }
@@ -7036,13 +7037,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // forma do efeito (chama, floco, neve, raio, estrela, diamante);
       // "Sem Efeito" mostra o caminho vazio com selo de desligado
       return (
-        <div className="flex h-[170px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-          <FxTrailPreview item={item} height={170} />
+        <div className="flex h-[185px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+          <FxTrailPreview item={item} height={185} />
         </div>
       );
     }
     return (
-      <div className="flex h-[170px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+      <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
         <AvatarBadge avatarKey={profile.avatar} size={96} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
@@ -7224,7 +7225,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       {selected && selected.category === "efeitos" && (
         <div className="gg-panel gg-pop mt-3 overflow-hidden">
           <div style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-            <FxTrailPreview item={selected} height={170} />
+            <FxTrailPreview item={selected} height={185} />
           </div>
           <p className="p-3 text-center text-sm font-black">{itemName(selected)}</p>
         </div>
@@ -7441,7 +7442,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
           </p>
         </div>
       )}
-      <div className={`mt-3 grid grid-cols-2 items-stretch gap-2.5 ${tab === "frases" ? "hidden" : ""}`}>
+      <div className={`mt-3 grid grid-cols-2 items-stretch gap-2 ${tab === "frases" ? "hidden" : ""}`}>
         {items.map((item) => {
           const has = owned.has(item.id);
           const isEquipped = isEquippedFor(item);
@@ -7483,36 +7484,36 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                   </span>
                 )}
               </button>
-              <div className="flex flex-1 flex-col p-2.5 pt-1">
+              <div className="flex flex-1 flex-col p-2 pt-1">
                 {/* v3.1 (prints do Tiago): o selo LENDÁRIO ao lado
                     espremia o nome e ele quebrava no meio da palavra
                     ("Mold/ura", "Diam/ond", "Kata/na"). Nome na largura
                     toda, quebrando só entre palavras; selo embaixo. */}
-                <p className="text-sm leading-snug font-black">{itemName(item)}</p>
+                <p className="text-[14px] leading-tight font-black">{itemName(item)}</p>
                 <span
-                  className="mt-1 inline-flex w-fit shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap uppercase"
+                  className="mt-0.5 inline-flex w-fit shrink-0 rounded px-1 py-px text-[9px] font-black whitespace-nowrap uppercase"
                   style={{ color: RARITY_COLORS[item.rarity], border: `1px solid ${RARITY_COLORS[item.rarity]}` }}
                 >
                   {tr(RARITY_LABELS[item.rarity])}
                 </span>
-                <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">{itemBlurb(item)}</p>
+                <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug font-medium text-[var(--dim)]">{itemBlurb(item)}</p>
                 {tempById.has(item.id) && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-black text-[var(--gold)]">
                     <Trophy size={11} aria-hidden /> {tr("Prêmio temporário do Ranking Global — expira em {n} {unit}", { n: tempDaysLeft(item.id), unit: tempDaysLeft(item.id) === 1 ? tr("dia") : tr("dias") })}
                   </p>
                 )}
                 {item.stats && (
-                  <div className="mt-2">
+                  <div className="mt-1.5">
                     <StatBars stats={item.stats} compact />
                   </div>
                 )}
                 {item.ability && (
-                  <p className="mt-1.5 flex items-center gap-1 text-[11px] font-black" style={{ color: item.ability.color }}>
+                  <p className="mt-1 flex items-center gap-1 text-[10px] leading-tight font-black" style={{ color: item.ability.color }}>
                     <Zap size={12} fill="currentColor" aria-hidden />
                     {abilityName(item.ability)} • {item.ability.uses}×/{tr("partida")}
                   </p>
                 )}
-                <div className="mt-auto pt-2.5">
+                <div className="mt-auto pt-1.5">
                   {isEquipped ? (
                     <span className="flex items-center gap-1.5 text-sm font-black text-green-400">
                       <Check size={16} /> {tr("Equipado")}
@@ -7529,7 +7530,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                       return (
                         <div>
                           <FragmentProgressBar amount={amount} required={required} label={tr("Progresso de fragmentos de {name}", { name: itemName(item) })} />
-                          <button type="button" className="gg-btn-gold mt-2 flex min-h-11 w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goFragments}>
+                          <button type="button" className="gg-btn-gold mt-1.5 flex w-full items-center justify-center gap-1 px-2 py-1.5 text-[13px] whitespace-nowrap" onClick={goFragments}>
                             <Puzzle size={15} aria-hidden /> {frag?.canForge ? tr("Forjar") : tr("Ver fragmentos")}
                           </button>
                         </div>

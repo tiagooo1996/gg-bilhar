@@ -78,6 +78,6 @@ describe("v3.6 tacos simples com arte e efeito", () => {
     expect(cueArt).toContain("v3.6: Elite GG");
   });
   test("rodapé v3.6", () => {
-    expect(app).toContain("GG Bilhar v4.6</p>");
+    expect(app).toContain("GG Bilhar v4.7</p>");
   });
 });

@@ -1402,7 +1402,13 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   const snapshotRef = useRef<string | undefined>(undefined);
   const slotReleaseRef = useRef<(() => void) | null>(null);
   const [hasSlot, setHasSlot] = useState(false);
+  const [scrolling, setScrolling] = useState(isShopScrolling());
   const spinning = spin && item.category === "tacos";
+  // v4.7 (lag ao rolar): montar canvas WebGL + fotografar no meio da
+  // rolagem engasgava a página. O 3D vivo só monta com a rolagem
+  // parada; rolando, o cartão mostra a foto fiel (ou a arte) e rola
+  // leve pelo compositor.
+  useEffect(() => subscribeShopScrolling(setScrolling), []);
 
   // foto em cache (mesmo item/formato) entra de imediato
   useEffect(() => {
@@ -1456,7 +1462,9 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
 
   // 3D vivo só quando: perto da tela E (taco girando OU ainda sem
   // foto). Com foto pronta, cartão estático não segura contexto.
-  const wantLive = near && (spinning || !snapshot);
+  // já montado continua montado (giro pausado); montagem NOVA espera
+  // a rolagem parar — sem desmontar/remontar a cada arrasto.
+  const wantLive = near && (spinning || !snapshot) && (!scrolling || hasSlot);
   useEffect(() => {
     if (!wantLive) {
       slotReleaseRef.current?.();
