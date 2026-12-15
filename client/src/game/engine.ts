@@ -439,16 +439,18 @@ function makeBallTexture(
     g.fillStyle = "#f8f7f2";
     g.fillRect(0, 0, 512, 256);
   } else {
-    const color = vividCss(colors[n] ?? "#888");
+    const color = vividCss(colors[n] ?? "#888", 0.4);
     const striped = n >= 9;
-    g.fillStyle = striped ? "#f8f7f2" : color;
+    g.fillStyle = striped ? "#ffffff" : color;
     g.fillRect(0, 0, 512, 256);
     if (striped) {
       g.fillStyle = color;
-      // Faixa no meio e calotas brancas nas pontas (v2.71) — pente
-      // fino B-A4: faixa um pouco mais larga para aparecer em volta
-      // do disco do número, que encolheu.
-      g.fillRect(0, 84, 512, 88); // v5.3: faixa estreita — listrada não parece lisa
+      // v5.6 (print do dono: "arrume a textura, não dá pra ver"):
+      // faixa LARGA (20–80% da altura), igual ao cap e às casinhas
+      // CSS. A faixa estreita da v5.3 deixava a listrada quase
+      // branca/lavada vista de cima — identidade é a cor mandando,
+      // calota branca só nas pontinhas.
+      g.fillRect(0, 51, 512, 154);
     }
     // v5.5 (print do dono: "parece que tem 2 na mesma bola"): a
     // esfera NÃO leva número impresso. Ela tinha dois discos (frente
@@ -478,63 +480,66 @@ function makeBallCapTexture(
   c.width = 256;
   c.height = 256;
   const g = c.getContext("2d")!;
-  const color = vividCss(colors[n] ?? "#888");
+  const color = vividCss(colors[n] ?? "#888", 0.4);
   const striped = n >= 9;
   const circle = (r: number) => {
     g.beginPath();
     g.arc(128, 128, r, 0, Math.PI * 2);
   };
-  // v2.71: a vista de cima é quase só este cap, por isso ele precisa
-  // separar os grupos de relance: lisa = disco totalmente colorido;
-  // listrada = base branca com faixa colorida só no meio. Vale também
-  // para o neon — halo/rastro dão o brilho sem pintar a bola inteira.
-  // Nas Douradas, a base branca + faixa preta separa das lisas douradas.
-  circle(122);
-  g.fillStyle = striped ? "#f8f7f2" : color;
+  // v5.6 (print do dono: "arrume a textura dessas bolas, não dá pra
+  // ver"): leitura de jogo profissional de cima — lisa = cor cheia
+  // viva na bola inteira; listrada = faixa larga e viva (20–80%)
+  // com calotas brancas só nas pontinhas, nunca lavada/quase branca.
+  // O desenho antigo (faixa 33–67% + disco branco grande + aro claro
+  // grosso) apagava 14/15/10/13/11/12 no feltro vermelho.
+  circle(124);
+  g.fillStyle = striped ? "#ffffff" : color;
   g.fill();
   if (striped) {
     g.save();
-    circle(122);
+    circle(124);
     g.clip();
     g.fillStyle = color;
-    // faixa larga o bastante para aparecer dos dois lados do disco
-    g.fillRect(0, 84, 256, 88); // v5.3: branco grande nas calotas, faixa no meio
+    g.fillRect(0, 51, 256, 154);
     g.restore();
-  } else {
-    // anel externo na cor pura só nas lisas; nas listradas ele
-    // fecharia o desenho e voltaria a parecer uma bola cheia.
-    circle(115);
-    g.lineWidth = 13;
-    g.strokeStyle = color;
-    g.stroke();
   }
-  circle(120);
-  g.lineWidth = 7;
-  g.strokeStyle = "rgba(255,255,255,0.92)"; // v5.3: aro claro separa a bola do feltro (vermelha no vermelho)
-  g.stroke();
-  circle(122);
-  g.lineWidth = 3;
-  g.strokeStyle = "rgba(8,10,18,0.8)";
-  g.stroke();
-  // Pente fino B-A4: o disco de 61% dominava a bola — lisa virava
-  // "branca com anel" e listrada perdia a faixa, Neon ficava pálido
-  // e Douradas viravam moeda. Disco agora ~51% do diâmetro, mas a
-  // FONTE continua quase do tamanho que o dono pediu em 12/12
-  // (124→118 um dígito, 102→94 dois dígitos, condensada no disco):
-  // o número não volta a ficar pequeno/apagado, quem encolhe é o
-  // branco em volta dele. Sobra anel colorido grosso nas lisas e
-  // branco+faixa larga nas listradas — grupo se lê de relance.
-  circle(60);
-  g.fillStyle = disc;
+  // brilho de esfera contido: luz no alto sem lavar a cor
+  const sheen = g.createRadialGradient(96, 84, 8, 128, 128, 128);
+  sheen.addColorStop(0, "rgba(255,255,255,0.20)");
+  sheen.addColorStop(0.45, "rgba(255,255,255,0.04)");
+  sheen.addColorStop(0.82, "rgba(0,0,0,0.05)");
+  sheen.addColorStop(1, "rgba(0,0,0,0.22)");
+  circle(124);
+  g.fillStyle = sheen;
   g.fill();
-  g.lineWidth = 6;
-  g.strokeStyle = "rgba(10,10,16,0.65)";
+  // borda definida em qualquer feltro: fio claro por fora + aro
+  // escuro por dentro (bola preta no feltro preto, vermelha no
+  // vermelho — sempre separadas do fundo)
+  circle(122);
+  g.lineWidth = 4;
+  g.strokeStyle = "rgba(255,255,255,0.55)";
   g.stroke();
-  g.fillStyle = "#0a0a10";
-  g.font = `900 ${n >= 10 ? 98 : 124}px Arial, sans-serif`; // v5.3: número maior
+  circle(118);
+  g.lineWidth = 5;
+  g.strokeStyle = "rgba(5,5,10,0.85)";
+  g.stroke();
+  // disco do número: branco puro, anel preto grosso, número preto
+  // grande e pesado (fill + stroke) — legível de relance a ~28px
+  circle(65);
+  g.fillStyle = disc === "#f8f7f2" ? "#ffffff" : disc;
+  g.fill();
+  g.lineWidth = 7;
+  g.strokeStyle = "#0a0a10";
+  g.stroke();
+  g.fillStyle = "#000000";
+  g.strokeStyle = "#000000";
+  g.lineWidth = 7;
+  g.lineJoin = "round";
+  g.font = `900 ${n >= 10 ? 122 : 148}px Arial, sans-serif`;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(String(n), 128, 133, 112);
+  g.strokeText(String(n), 128, 134, 116);
+  g.fillText(String(n), 128, 134, 116);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
@@ -2326,7 +2331,7 @@ export class PoolGame {
         metalness: 0,
         // menos reflexo do ambiente sobre a cor: o clearcoat/env forte
         // esbranquiçava as bolas na mesa azul clara (v2.70)
-        envMapIntensity: neon ? 0.45 : 0.75,
+        envMapIntensity: neon ? 0.4 : 0.38, // v5.6: menos reflexo lavando a cor
         // emissive barato: a bola "acende" na própria cor mesmo com o
         // halo/rastro desligados no nível de qualidade mais fraco
         emissive: new THREE.Color(neon && n >= 1 ? neonColor : "#000000"),
@@ -2347,6 +2352,9 @@ export class PoolGame {
             map: makeBallCapTexture(n, ballColors, ballDisc),
             transparent: true,
             depthWrite: false,
+            // v5.6: sem tone mapping no cap — a cor sai como foi
+            // desenhada, viva; o Neutral lavava as listradas
+            toneMapped: false,
           }),
         );
         cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2); // v5.3: número em pé p/ a câmera (estava deitado)

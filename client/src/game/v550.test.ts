@@ -10,7 +10,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.5 foto na moldura e número único na bola", () => {
   test("rodapé v5.5", () => {
-    expect(app).toContain("GG Bilhar v5.5</p>");
+    expect(app).toContain("GG Bilhar v5.6</p>");
   });
   test("esfera sem número impresso: um número só, o do cap", () => {
     const sphere = engine.slice(
@@ -20,7 +20,7 @@ describe("v5.5 foto na moldura e número único na bola", () => {
     expect(sphere).not.toContain("fillText");
     expect(sphere).not.toContain("[128, 384]");
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));
-    expect(cap).toContain("fillText(String(n), 128, 133, 112)");
+    expect(cap).toContain("fillText(String(n), 128, 134, 116)");
   });
   test("AvatarBadge: com moldura a foto recorta em círculo e a arte centra exata", () => {
     expect(app).toContain('const badgeRadius = framed ? "50%" : undefined;');

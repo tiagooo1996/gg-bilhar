@@ -11,7 +11,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
   test("rodapé v5.3", () => {
-    expect(app).toContain("GG Bilhar v5.5</p>");
+    expect(app).toContain("GG Bilhar v5.6</p>");
   });
   test("faixa de aviso com altura fixa e texto em até 2 linhas", () => {
     expect(app).toContain('style={{ height: 50 }}');
@@ -44,10 +44,10 @@ describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
   });
   test("bolas legíveis: número em pé, listrada branca, aro claro", () => {
     expect(engine).toContain("cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2)");
-    expect(engine).toContain("g.fillRect(0, 84, 256, 88)");
-    expect(engine).toContain("g.fillRect(0, 84, 512, 88)");
-    expect(engine).toContain("n >= 10 ? 98 : 124");
-    expect(engine).toContain('rgba(255,255,255,0.92)');
+    expect(engine).toContain("g.fillRect(0, 51, 256, 154)");
+    expect(engine).toContain("g.fillRect(0, 51, 512, 154)");
+    expect(engine).toContain("n >= 10 ? 122 : 148"); // v5.6: número maior ainda
+    expect(engine).toContain('rgba(255,255,255,0.55)'); // v5.6: fio claro fino + aro escuro
     // feltro vermelho escurecido depois da textura
     expect(engine).toContain('pattern === "vermelha-fogo" ? "rgba(46,2,10,0.42)"');
     expect(engine).toContain("emissiveIntensity: 0.32");
