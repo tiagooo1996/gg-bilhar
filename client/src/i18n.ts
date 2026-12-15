@@ -1649,6 +1649,9 @@ const ITEM_NAME_EN: Record<string, string> = {
   // v3.0 (Lote D): set GG, degraus, avatares, moldura e Carnaval
   "cue-coroa-gg": "GG Crown Cue",
   "table-gg-arena": "GG Arena Table",
+  "table-verde-ouro": "Green Gold Table",
+  "table-azul-diamante": "Blue Diamond Table",
+  "table-vermelha-fogo": "Red Fire Table",
   "balls-gg-neon-dourado": "GG Neon Gold Balls",
   "fx-coroa-dourada": "Golden Crown Trail",
   "cue-madeira-nobre": "Noble Wood Cue",
@@ -1776,6 +1779,9 @@ const ITEM_BLURB_EN: Record<string, string> = {
   // v3.0 (Lote D)
   "cue-coroa-gg": "Black, gold and violet with the GG crown: the cue of whoever rules the table.",
   "table-gg-arena": "Black felt with the golden GG logo and purple neon rails.",
+  "table-verde-ouro": "Classic green felt with a discreet GG logo, wood rails and a green and gold trim.",
+  "table-azul-diamante": "Diamond blue felt with a discreet GG logo, dark rails and a blue and gold trim.",
+  "table-vermelha-fogo": "Fire red felt with a discreet GG logo, dark rails and a red and gold trim.",
   "balls-gg-neon-dourado": "Black, gold and purple neon: the official house set.",
   "fx-coroa-dourada": "Golden crowns mark the cue ball's path.",
   "cue-madeira-nobre": "Dark noble wood with a gold fillet: the first upgrade.",

@@ -276,3 +276,11 @@ CUE_CUT_IMAGES["cue-raio-cosmico"] = tacoRaioCosmicoCut;
 CUE_CUT_IMAGES["cue-galaxia-estelar"] = tacoGalaxiaEstelarCut;
 CUE_CUT_IMAGES["cue-serpente-dourada"] = tacoSerpenteDouradaCut;
 CUE_CUT_IMAGES["cue-dragao-de-gelo"] = tacoDragaoDeGeloCut;
+
+// v4.2: 3 mesas verticais do dono — arte completa dele no card.
+import mesaVerdeOuroCard from "../assets/mesa-verde-ouro-card.webp";
+import mesaAzulDiamanteCard from "../assets/mesa-azul-diamante-card.webp";
+import mesaVermelhaFogoCard from "../assets/mesa-vermelha-fogo-card.webp";
+ITEM_IMAGES["table-verde-ouro"] = mesaVerdeOuroCard;
+ITEM_IMAGES["table-azul-diamante"] = mesaAzulDiamanteCard;
+ITEM_IMAGES["table-vermelha-fogo"] = mesaVermelhaFogoCard;

@@ -45,6 +45,13 @@ export const GLB_CUES: Record<string, { url: string; file: string; glow: string;
 };
 
 const cache = new Map<string, Promise<THREE.Group | null>>();
+const resolved = new Map<string, THREE.Group>();
+
+/** v4.2: pré-carrega os 14 GLB quando a loja abre, para nenhum
+ * cartão trocar de modelo na frente do jogador ao rolar. */
+export function preloadGlbCues(): void {
+  for (const def of Object.values(GLB_CUES)) void loadGlb(def.url);
+}
 
 function loadGlb(url: string): Promise<THREE.Group | null> {
   let p = cache.get(url);
@@ -65,6 +72,7 @@ function loadGlb(url: string): Promise<THREE.Group | null> {
             }
           }
         });
+        resolved.set(url, g.scene);
         return g.scene;
       })
       .catch(() => null);
@@ -104,7 +112,7 @@ export function buildGlbCue(cueId: string, preview: boolean, fallback: FragmentC
   const ferruleMat = new THREE.MeshStandardMaterial({ color: 0xf5f2e8, roughness: 0.35 });
   mats.push({ mat: mainMat, base: mainMat.emissiveIntensity }, { mat: ringMat, base: ringMat.emissiveIntensity });
 
-  void loadGlb(def.url).then((master) => {
+  const applyGlb = (master: THREE.Group | null) => {
     if (!master) return; // fallback v4.0 permanece
     const root = master.clone(true);
     // quadro do pacote: ponta z=0, base z=1,45 (vassoura 1,77 com
@@ -139,7 +147,11 @@ export function buildGlbCue(cueId: string, preview: boolean, fallback: FragmentC
     });
     modelHolder.clear();
     modelHolder.add(inner);
-  });
+  };
+  // v4.2: GLB já em cache entra SÍNCRONO, sem flash do fallback
+  const ready = resolved.get(def.url);
+  if (ready) applyGlb(ready);
+  else void loadGlb(def.url).then(applyGlb);
 
   return { group, mats, flames, update: vfx?.update };
 }

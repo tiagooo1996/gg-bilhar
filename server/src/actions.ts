@@ -199,6 +199,10 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   // do catálogo do cliente; editáveis no Admin como os demais.
   "cue-coroa-gg": { price: 6500, slot: "cue", currency: "gems" },
   "table-gg-arena": { price: 1200, slot: "table", currency: "gems" },
+  // v4.2: 3 mesas verticais do pacote do dono — espelho do catálogo.
+  "table-verde-ouro": { price: 6000, slot: "table" },
+  "table-azul-diamante": { price: 900, slot: "table", currency: "gems" },
+  "table-vermelha-fogo": { price: 6500, slot: "table" },
   "balls-gg-neon-dourado": { price: 900, slot: "balls", currency: "gems" },
   "fx-coroa-dourada": { price: 700, slot: "effect", currency: "gems" },
   "cue-madeira-nobre": { price: 900, slot: "cue" },
@@ -2385,7 +2389,7 @@ const shopItemSchema = z.object({
   // guirlanda na moldura e feltro natalino da Mesa Natalina
   christmas: z.boolean().optional(),
   carnival: z.boolean().optional(),
-  feltPattern: z.enum(["natal", "gg"]).optional(),
+  feltPattern: z.enum(["natal", "gg", "verde-ouro", "azul-diamante", "vermelha-fogo"]).optional(),
   modelKey: z.enum(["saiyanicon", "gemframe"]).optional(),
   // arte desenhada da moldura (pente fino B-A5): sem isto, salvar a
   // moldura no Admin apagava o anel de diamantes/medalha/neon dela

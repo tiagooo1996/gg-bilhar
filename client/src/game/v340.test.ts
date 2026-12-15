@@ -34,8 +34,11 @@ describe("v3.4 loja sem fantasma na rolagem", () => {
     // grade volta ao 3D lazy com histerese da v3.4.
     const lazy = preview.slice(preview.indexOf("export function ItemPreviewLazy"));
     expect(lazy).toContain("IntersectionObserver");
-    expect(lazy).toContain('rootMargin: "80px"');
-    expect(lazy).toContain('rootMargin: "520px"');
+    // v4.2: monta 480px antes (GLB pronto ao aparecer) e nunca
+    // desmonta durante a rolagem ("os tacos ficam mudando")
+    expect(lazy).toContain("PREVIEW_MOUNT_MARGIN_PX");
+    expect(lazy).toContain("PREVIEW_UNMOUNT_MARGIN_PX");
+    expect(lazy).toContain("farAway && !isShopScrolling()");
   });
   test("reserva é a arte do item, nunca barra borrada", () => {
     expect(preview).toContain("PreviewPlaceholder");
@@ -51,7 +54,7 @@ describe("v3.4 tacos sem achatar", () => {
     for (let t = 0; t < CUE_SPIN_PERIOD_MS; t += 50) {
       expect(Math.abs(cueSpinAngleFlat(t))).toBeLessThanOrEqual(FLAT_ART_SPIN_AMPLITUDE_RAD + 1e-9);
     }
-    expect(preview).toContain("cueSpinAngleFlat(t)");
+    expect(preview).toContain("flatPhase.advance(dt)"); // v4.2: fase acumulada, sem salto pós-rolagem
     expect(fragmentCue).not.toContain("crossPivot");
     expect(blackAnime).not.toContain("crossPivot");
   });
@@ -89,6 +92,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v4.1</p>");
+    expect(app).toContain("GG Bilhar v4.3</p>");
   });
 });

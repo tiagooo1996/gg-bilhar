@@ -9,19 +9,23 @@ import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { buildFragmentCue } from "./fragmentCue";
 import { buildCueVfx } from "./cueVfx";
-import { cueSpinAngle, cueSpinAngleFlat } from "./cueSpin";
+import { CUE_SPIN_PERIOD_MS, FLAT_ART_SPIN_AMPLITUDE_RAD } from "./cueSpin";
+import { preloadGlbCues } from "./glbCue";
 import {
+  createSpinPhase,
   disposePreviewResources,
   FLAT_ART_CUE_FIT,
   isShopScrolling,
   markSharedResources,
   PREVIEW_MAX_PIXEL_RATIO,
+  PREVIEW_MOUNT_MARGIN_PX,
+  PREVIEW_UNMOUNT_MARGIN_PX,
   previewShouldAnimate,
   SHOP_CUE_ANGLE_RAD,
   subscribeShopScrolling,
 } from "./previewLifecycle";
 import { ITEM_IMAGES } from "./itemImages";
-import { makeFeltTexture, makeFlameTexture, makeWoodTexture } from "./engine";
+import { makeFeltTexture, makeFlameTexture, makeWoodTexture, TABLE_ACCENT } from "./engine";
 import { tr } from "../i18n";
 
 /** Simplified butt-end silhouette for every cue skin, in the match cue's
@@ -1110,7 +1114,10 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         roughness: 0.95,
       });
       const chromeMat = new THREE.MeshStandardMaterial({ color: 0x7d848c, roughness: 0.5, metalness: 0.55 });
-      const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.28, metalness: 1 });
+      const accent = TABLE_ACCENT[feltPatternOf(item) as keyof typeof TABLE_ACCENT];
+      const goldMat = accent
+        ? new THREE.MeshStandardMaterial({ color: new THREE.Color(accent), emissive: new THREE.Color(accent), emissiveIntensity: 0.85, roughness: 0.3 })
+        : new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.28, metalness: 1 });
       const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.09, 1.36), feltMat);
       const railT = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.13, 0.14), railMat);
       railT.position.set(0, 0.02, -0.75);
@@ -1220,7 +1227,14 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         hasFlames: previewFlames.length > 0,
         scrolling: isShopScrolling(),
       });
+    // v4.2: fase acumulada (sem salto de ângulo ao pausar na
+    // rolagem/retomar — era o taco "mudando" ao parar de rolar)
+    const spinPhase = createSpinPhase(CUE_SPIN_PERIOD_MS);
+    const flatPhase = createSpinPhase(CUE_SPIN_PERIOD_MS, FLAT_ART_SPIN_AMPLITUDE_RAD);
+    let lastFrameT: number | null = null;
     const frame = (t: number) => {
+      const dt = lastFrameT === null ? 0 : t - lastFrameT;
+      lastFrameT = t;
       // Só taco da aba Tacos gira (regra do dono) — e gira no EIXO
       // dele, mantendo a diagonal e ponta+base no quadro (B-V1).
       // Skin, mesa e modelo de moldura ficam parados em três quartos
@@ -1228,7 +1242,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const effectiveSpin = spin && item.category === "tacos";
       if (cueSpinGroup) {
         if (effectiveSpin) {
-          const angle = cueSpinAxis ? cueSpinAngleFlat(t) : cueSpinAngle(t);
+          const angle = cueSpinAxis ? flatPhase.advance(dt) : spinPhase.advance(dt);
           if (cueSpinAxis) {
             cueSpinGroup.quaternion.setFromAxisAngle(cueSpinAxis, angle);
           } else {
@@ -1362,8 +1376,10 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   const [mounted, setMounted] = useState(false);
   const mountedRef = useRef(false);
   useEffect(() => {
+    preloadGlbCues(); // v4.2: GLB prontos antes de rolar até eles
     const el = ref.current;
     if (!el) return;
+    let farAway = false;
     const set = (v: boolean) => {
       if (mountedRef.current !== v) {
         mountedRef.current = v;
@@ -1372,21 +1388,30 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
     };
     const near = new IntersectionObserver(
       (entries) => {
-        for (const e of entries) if (e.isIntersecting) set(true);
+        for (const e of entries) if (e.isIntersecting) { farAway = false; set(true); }
       },
-      { rootMargin: "80px" },
+      { rootMargin: `${PREVIEW_MOUNT_MARGIN_PX}px` },
     );
     const far = new IntersectionObserver(
       (entries) => {
-        for (const e of entries) if (!e.isIntersecting) set(false);
+        for (const e of entries) {
+          farAway = !e.isIntersecting;
+          // v4.2: nunca desmonta no meio da rolagem — era a troca
+          // arte↔3D que o dono viu ("os tacos ficam mudando")
+          if (farAway && !isShopScrolling()) set(false);
+        }
       },
-      { rootMargin: "520px" },
+      { rootMargin: `${PREVIEW_UNMOUNT_MARGIN_PX}px` },
     );
     near.observe(el);
     far.observe(el);
+    const unsub = subscribeShopScrolling((scrolling) => {
+      if (!scrolling && farAway) set(false);
+    });
     return () => {
       near.disconnect();
       far.disconnect();
+      unsub();
     };
   }, []);
   const img = ITEM_IMAGES[item.id];

@@ -300,7 +300,7 @@ export interface ShopItem {
   // durante o evento de tema "carnaval" do Admin → Evento (o
   // servidor recusa a compra fora da janela, como o Natal).
   carnival?: boolean;
-  feltPattern?: "natal" | "gg";
+  feltPattern?: "natal" | "gg" | "verde-ouro" | "azul-diamante" | "vermelha-fogo";
   // Pente fino B-A5: arte própria da moldura (anel de gemas, medalha,
   // neon...) desenhada em ShopArt.tsx — a UI usa no card/detalhe/
   // perfil; frameCss continua sendo a cor da borda simples (placa).
@@ -593,6 +593,12 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "cue-coroa-gg", name: "Taco Coroa GG", category: "tacos", rarity: "lendario", price: 6500, currency: "gems", blurb: "Preto, ouro e violeta com a coroa GG: o taco de quem manda na mesa.", cueColors: { shaft: "#171021", wrap: "#2e1065", tip: "#f5c542" }, cueGlow: "#a855f7", cueDesign: "coroa-gg-art",
     stats: { precisao: 96, forca: 96, efeito: 92, controle: 94 },
     ability: { kind: "tacada-ouro", name: "Coroação GG", desc: "+40% de força na próxima tacada, com a coroa GG brilhando.", uses: 2, cooldownSec: 20, powerMult: 1.4, color: "#f5c542" } },
+  // v4.2: 3 mesas verticais do pacote do dono (arte 2D + textura de
+  // feltro dele; tabelas de madeira/ouro e filete neon na cor de
+  // cada uma no motor — física e caçapas intactas).
+  { id: "table-verde-ouro", name: "Mesa Verde Ouro", category: "mesas", rarity: "epico", price: 6000, blurb: "Feltro verde clássico com logo GG discreto, tabelas de madeira e filete verde com ouro.", felt: "#0c753d", rail: "#69351c", feltPattern: "verde-ouro" },
+  { id: "table-azul-diamante", name: "Mesa Azul Diamante", category: "mesas", rarity: "lendario", price: 900, currency: "gems", blurb: "Feltro azul diamante com logo GG discreto, tabelas escuras e filete azul com ouro.", felt: "#0f4191", rail: "#1d2948", feltPattern: "azul-diamante" },
+  { id: "table-vermelha-fogo", name: "Mesa Vermelha Fogo", category: "mesas", rarity: "epico", price: 6500, blurb: "Feltro vermelho fogo com logo GG discreto, tabelas escuras e filete vermelho com ouro.", felt: "#81151c", rail: "#311819", feltPattern: "vermelha-fogo" },
   { id: "table-gg-arena", name: "Mesa GG Arena", category: "mesas", rarity: "lendario", price: 1200, currency: "gems", blurb: "Feltro preto com o logo GG dourado e trilhos de neon roxo.", felt: "#0d0a18", rail: "#7c3aed", feltPattern: "gg" },
   { id: "balls-gg-neon-dourado", name: "Bolas GG Neon Dourado", category: "bolas", rarity: "lendario", price: 900, currency: "gems", blurb: "Preto, ouro e neon roxo: o conjunto oficial da casa.", ballGlow: true, ballDisc: "#ffedb3", ballColors: { 1: "#f5c542", 2: "#111114", 3: "#f5c542", 4: "#111114", 5: "#f5c542", 6: "#111114", 7: "#f5c542", 8: "#0a0a0f", 9: "#a855f7", 10: "#a855f7", 11: "#a855f7", 12: "#a855f7", 13: "#a855f7", 14: "#a855f7", 15: "#a855f7" } },
   { id: "fx-coroa-dourada", name: "Rastro Coroa Dourada", category: "efeitos", rarity: "lendario", price: 700, currency: "gems", blurb: "Coroas douradas marcam o caminho da bola branca.", fxColor: "#f5c542" },
@@ -993,7 +999,7 @@ export function ballSetGlow(itemId: string | undefined | null): boolean {
  * facetas/faíscas (pente fino B-V6) sem alargar o enum feltPattern
  * do catálogo/servidor/Admin — quem monta a partida/preview lê
  * daqui: feltPattern: feltPatternOf(itemDaMesa). */
-export function feltPatternOf(item: ShopItem): "natal" | "diamante" | "gg" | undefined {
+export function feltPatternOf(item: ShopItem): "natal" | "diamante" | "gg" | "verde-ouro" | "azul-diamante" | "vermelha-fogo" | undefined {
   if (item.id === "table-diamond") return "diamante";
   return item.feltPattern;
 }

@@ -18,6 +18,11 @@ import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { buildFragmentCue } from "./fragmentCue";
 import { buildCueVfx } from "./cueVfx";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
+// v4.2: feltros das 3 mesas verticais do dono (textura dele,
+// recortada/rotacionada para o canvas paisagem do motor)
+import feltVerdeOuroUrl from "../assets/mesa-verde-ouro-feltro.webp";
+import feltAzulDiamanteUrl from "../assets/mesa-azul-diamante-feltro.webp";
+import feltVermelhaFogoUrl from "../assets/mesa-vermelha-fogo-feltro.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
 import { monotonicPotted } from "./liveView";
@@ -72,7 +77,7 @@ export interface MatchConfig {
   feltColor: string;
   railColor: string;
   // Mesa Natalina (Versão 2.72): guirlanda + neve pintados no feltro
-  feltPattern?: "natal" | "diamante" | "gg";
+  feltPattern?: "natal" | "diamante" | "gg" | "verde-ouro" | "azul-diamante" | "vermelha-fogo";
   // conjunto de bolas equipado (categoria "bolas", lote 2026-12-08):
   // mapa de cores 1–15 + cor do disco do número; sem ele, o clássico
   // (BALL_COLORS / disco branco) — partidas antigas não mudam nada
@@ -853,7 +858,35 @@ function ensureFeltLogo(): void {
   feltLogoImg = img;
 }
 
-export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | "gg"): THREE.CanvasTexture {
+export type FeltPattern = "natal" | "diamante" | "gg" | "verde-ouro" | "azul-diamante" | "vermelha-fogo";
+/** Cor do filete neon das mesas v4.2 do dono. */
+export const TABLE_ACCENT: Partial<Record<FeltPattern, string>> = {
+  "verde-ouro": "#22ff66",
+  "azul-diamante": "#22aaff",
+  "vermelha-fogo": "#ff2233",
+};
+const FELT_ASSET: Partial<Record<FeltPattern, string>> = {
+  "verde-ouro": feltVerdeOuroUrl,
+  "azul-diamante": feltAzulDiamanteUrl,
+  "vermelha-fogo": feltVermelhaFogoUrl,
+};
+const feltAssetImgs = new Map<string, HTMLImageElement>();
+const feltAssetWaiters = new Map<string, Set<() => void>>();
+function ensureFeltAsset(url: string): HTMLImageElement | null {
+  let img = feltAssetImgs.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    img.onload = () => {
+      for (const f of [...(feltAssetWaiters.get(url) ?? [])]) f();
+      feltAssetWaiters.delete(url);
+    };
+    feltAssetImgs.set(url, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function makeFeltTexture(color: string, pattern?: FeltPattern): THREE.CanvasTexture {
   ensureFeltLogo();
   const c = document.createElement("canvas");
   // v2.68 (fluidez): feltro em 1024×512 (era 2048×1024 = ~10 MB de GPU
@@ -895,6 +928,25 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | 
   // washes out pale, while the reference cloth is a deep royal blue
   g.fillStyle = "rgba(5,9,38,0.10)"; // v2.84: véu de 0,40 lavava o feltro (pálido no print do dono)
   g.fillRect(0, 0, 1024, 512);
+  const feltAssetUrl = pattern ? FELT_ASSET[pattern] : undefined;
+  if (feltAssetUrl) {
+    // v4.3: feltro realista do pacote GLB do dono (textura lisa, sem
+    // logo embutido — o brasão discreto é desenhado abaixo) + filete
+    // na cor da mesa na borda da área de jogo, mais fino e quieto.
+    const img = ensureFeltAsset(feltAssetUrl);
+    if (img) g.drawImage(img, 0, 0, 1024, 512);
+    const accent = TABLE_ACCENT[pattern!]!;
+    g.save();
+    g.strokeStyle = accent;
+    g.globalAlpha = 0.55;
+    g.lineWidth = 3.5;
+    g.shadowColor = accent;
+    g.shadowBlur = 7;
+    g.beginPath();
+    g.roundRect(58, 58, 908, 396, 22);
+    g.stroke();
+    g.restore();
+  }
     if (pattern === "natal") {
       // Mesa Natalina (Versão 2.72): guirlanda com luzinhas em volta
       // da área de jogo, neve salpicada e um anel de guirlanda em
@@ -1025,11 +1077,13 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | 
     g.arc(sx, 256, 5, 0, Math.PI * 2);
     g.fill();
   }
-  // centre logo printed on the cloth: the owner's ORIGINAL GG BILHAR
+  // centre logo printed on the cloth (v4.3: também nas mesas do pacote
+  // GLB, menor e mais transparente — o feltro dele não traz logo): the owner's ORIGINAL GG BILHAR
   // artwork (see the loader above), over a soft radiant glow like the
   // reference cloth where the golden mark shines out of the blue felt.
   // Until the artwork loads, a hand-drawn crest (gold gradient, crossed
   // cues, crown, GG, BILHAR, 8 ball) stands in as the fallback.
+  {
   g.save();
   g.translate(512, 256);
   // the bed's long axis runs up the portrait screen, so the crest is
@@ -1039,7 +1093,7 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | 
   // (continua em todas, como o dono pediu, mas sem competir com as
   // bolas no centro): ~45% da largura útil, brilho mais fraco.
   g.rotate(Math.PI / 2);
-  g.scale(0.24, 0.40); // v2.85: logo menor (era 0,30/0,50) — presente em toda mesa, sem competir no centro
+  if (feltAssetUrl) g.scale(0.19, 0.32); else g.scale(0.24, 0.40); // v4.3: logo ainda menor nas mesas do pacote GLB; v2.85 nas demais
   // radiant glow behind the crest, like the reference cloth where the
   // golden GG BILHAR mark shines out of the blue felt — without it the
   // crest printed as flat pale yellow under the hall lights
@@ -1058,7 +1112,7 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | 
     g.shadowColor = "rgba(0,0,0,0.30)";
     g.shadowBlur = 5;
     g.shadowOffsetY = 2;
-    g.globalAlpha = 0.5; // v2.85: alfa menor (era 0,72)
+    g.globalAlpha = feltAssetUrl ? 0.34 : 0.5; // v4.3: alfa discreto no feltro do dono; v2.85 nas demais
     g.drawImage(feltLogoImg, -220, -150, 440, 264);
     g.globalAlpha = 1;
     g.shadowColor = "transparent";
@@ -1138,11 +1192,18 @@ export function makeFeltTexture(color: string, pattern?: "natal" | "diamante" | 
   g.fillText("8", 116, 16);
   }
   g.restore();
+  }
   };
   draw();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  const assetUrl = pattern ? FELT_ASSET[pattern] : undefined;
+  if (assetUrl && !ensureFeltAsset(assetUrl)) {
+    const waiters = feltAssetWaiters.get(assetUrl) ?? new Set();
+    waiters.add(() => { draw(); tex.needsUpdate = true; });
+    feltAssetWaiters.set(assetUrl, waiters);
+  }
   if (!feltLogoLoaded) {
     // the artwork has not arrived yet: repaint this same canvas with
     // the original logo the moment it loads, so the table the player
@@ -1938,7 +1999,10 @@ export class PoolGame {
       roughness: 0.95,
     });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0x171c22, roughness: 0.42, metalness: 0.82, envMapIntensity: 0.28 }); // v2.84: metal escuro embutido, sem placa cinzenta clara
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.28, metalness: 1 });
+    const accent = this.cfg.feltPattern ? TABLE_ACCENT[this.cfg.feltPattern] : undefined;
+    const goldMat = accent
+      ? new THREE.MeshStandardMaterial({ color: new THREE.Color(accent), emissive: new THREE.Color(accent), emissiveIntensity: 0.85, roughness: 0.3, metalness: 0.2 })
+      : new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.28, metalness: 1 });
     const leatherMat = new THREE.MeshStandardMaterial({ color: 0x17110c, roughness: 0.85 });
 
     const mkRail = (w: number, d: number, x: number, z: number, side: boolean) => {

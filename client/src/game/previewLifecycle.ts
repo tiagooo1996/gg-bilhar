@@ -35,6 +35,34 @@ export const FLAT_ART_CUE_FIT = { sizeX: 2.85, sizeY: 4.15 } as const;
  * a nitidez no cartão pequeno com ~44% menos pixels por prévia. */
 export const PREVIEW_MAX_PIXEL_RATIO = 1.5;
 
+/** v4.2 (bug "os tacos ficam mudando" ao rolar): a prévia monta
+ * 480px ANTES de entrar na tela (era 80px) para o GLB/textura já
+ * estarem prontos quando o cartão aparece — sem troca
+ * fallback→modelo na frente do jogador. Desmonta só a 520px de
+ * distância E nunca durante a rolagem (desmontar/remontar no meio
+ * do scroll trocava arte 2D ↔ 3D e reiniciava o giro). */
+export const PREVIEW_MOUNT_MARGIN_PX = 480;
+export const PREVIEW_UNMOUNT_MARGIN_PX = 520;
+
+/** Fase do giro de vitrine acumulada só enquanto anima: pausar na
+ * rolagem e retomar NÃO salta o ângulo (antes o ângulo vinha do
+ * relógio absoluto do RAF — ao parar de rolar, o taco "mudava" de
+ * posição de repente). dt limitado para um frame longo não girar
+ * meio volta de uma vez. */
+export function createSpinPhase(periodMs: number, amplitudeRad?: number) {
+  let phaseMs = 0;
+  return {
+    advance(dtMs: number): number {
+      phaseMs += Math.min(Math.max(dtMs, 0), 50);
+      const turns = phaseMs / periodMs;
+      return amplitudeRad === undefined
+        ? -turns * Math.PI * 2
+        : -Math.sin(turns * Math.PI * 2) * amplitudeRad;
+    },
+    get phaseMs() { return phaseMs; },
+  };
+}
+
 // ---- pausa do giro durante a rolagem (anti-fantasma) -------------
 // Enquanto a página rola, nenhuma prévia repinta: o quadro parado
 // rola junto com o cartão (compositor) e o giro retoma ~160ms depois
