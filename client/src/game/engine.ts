@@ -114,6 +114,8 @@ export interface MatchConfig {
   opponentAvatarKey?: string;
   opponentPhotoUrl?: string;
   opponentLevel?: number;
+  // v5.2: divisão da Liga do adversário para a placa da partida
+  opponentLeagueDivision?: number;
   // Card de perfil (Versão 2.55): id do adversário online, para o
   // histórico guardar de quem foi a partida.
   opponentProfileId?: number;

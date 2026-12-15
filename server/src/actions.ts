@@ -8400,6 +8400,7 @@ export const Actions = {
           wins: z.number(),
           matches: z.number(),
           badgeRole: badgeRoleSchema,
+          leagueDivision: z.number(),
         }),
       ),
     }),
@@ -8421,6 +8422,7 @@ export const Actions = {
           wins: r.wins,
           matches: r.matches,
           badgeRole: await badgeRoleOf(ctx, r),
+          leagueDivision: leagueDivisionOf(r.leaguePoints ?? 0, await getLeagueConfig(ctx)),
         });
       }
       return { players };

@@ -73,6 +73,6 @@ describe("v2.86 casinhas × mesa no estado do print (1–1)", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v5.1</p>");
+    expect(app).toContain("GG Bilhar v5.2</p>");
   });
 });

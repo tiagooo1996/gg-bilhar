@@ -100,7 +100,7 @@ describe("v3.2 telas, aviso, loja e Admin", () => {
     expect(app).toContain("prize.fragment");
     expect(app).toContain("fragmentAward");
     expect(app).toContain("Forjar");
-    expect(app).toContain("GG Bilhar v5.1</p>");
+    expect(app).toContain("GG Bilhar v5.2</p>");
   });
 
   test("loja mostra progresso/forjar e exclui fragmentOnly do comprar", () => {

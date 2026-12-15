@@ -9,7 +9,7 @@ const app = readFileSync(join(import.meta.dir, "..", "App.tsx"), "utf8");
 
 describe("v2.85 avisos sem sobreposição", () => {
   test("faixa do aviso tem altura mínima reservada (mesa não pula; v3.0 cresce com fonte maior)", () => {
-    expect(app).toContain('className="flex shrink-0 px-2 pt-1" style={{ minHeight: 52 }}');
+    expect(app).toContain('className="flex shrink-0 px-2 pt-1" style={{ minHeight: 46 }}');
   });
   test("aviso novo monta limpo com key pelo texto", () => {
     expect(app).toContain("key={`${chatPhrase ?? \"\"}|${hud.message}|${hud.subMessage}|${hud.turn}`}");
@@ -43,7 +43,7 @@ describe("v2.85 nível fora da foto", () => {
   });
   test("pílula dourada no fluxo, abaixo do nome", () => {
     const nameIdx = app.indexOf("<PlayerName name={name}");
-    const pillIdx = app.indexOf('className="flex h-[18px] shrink-0 items-center');
+    const pillIdx = app.indexOf('className="gg-match-pill-level flex h-[16px]'); // v5.2 selo de nível
     expect(nameIdx).toBeGreaterThan(-1);
     expect(pillIdx).toBeGreaterThan(nameIdx);
   });
@@ -51,7 +51,7 @@ describe("v2.85 nível fora da foto", () => {
 
 describe("v2.85 rodapé", () => {
   test("versão exibida é v2.85", () => {
-    expect(app).toContain("GG Bilhar v5.1</p>");
+    expect(app).toContain("GG Bilhar v5.2</p>");
     expect(app).not.toContain("GG Bilhar v2.85</p>");
   });
 });

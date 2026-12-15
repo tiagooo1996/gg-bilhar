@@ -8,7 +8,7 @@ const theme = readFileSync(new URL("../theme.css", import.meta.url), "utf8");
 
 describe("v4.5 UI Kit", () => {
   test("rodapé v4.5", () => {
-    expect(app).toContain("GG Bilhar v5.1</p>");
+    expect(app).toContain("GG Bilhar v5.2</p>");
   });
 
   test("paleta e acabamento do kit aplicados em CSS", () => {
@@ -19,7 +19,7 @@ describe("v4.5 UI Kit", () => {
     expect(theme).toContain(".gg-kit-score");
     expect(theme).toContain(".gg-kit-turn");
     expect(app).toContain("gg-bottom-nav");
-    expect(app).toContain("gg-kit-score");
+    expect(app).toContain("gg-match-medallion"); // v5.2: medalha central no lugar do placar do kit
   });
 
   test("glows do kit otimizados existem e são leves", () => {
