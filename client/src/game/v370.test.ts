@@ -15,10 +15,10 @@ const catalog = read("./catalog.ts");
 
 describe("v3.7 Vassoura: modelo 3D próprio, sem lápis gigante", () => {
   test("rodapé v3.7", () => {
-    expect(app).toContain("GG Bilhar v3.9</p>");
+    expect(app).toContain("GG Bilhar v4.1</p>");
   });
   test("vassoura desvia do caminho genérico (sem plano de arte)", () => {
-    expect(fragmentCue).toContain('if (cueId === "cue-vassoura") return buildBroomCue(flameTexture, opts?.preview);');
+    expect(fragmentCue).toContain('cueId === "cue-vassoura"'); // v4.1: GLB do dono, broom vira fallback
     expect(fragmentCue).toContain("function buildBroomCue");
   });
   test("feixe de palha abre da amarração para a extremidade (lathe + cerdas)", () => {

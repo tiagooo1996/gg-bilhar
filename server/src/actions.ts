@@ -218,6 +218,19 @@ const ITEM_PRICES: Record<string, PriceDef> = {
   "cue-frag-samurai": { price: 0, slot: "cue", fragmentOnly: true },
   "cue-frag-dragao-celestial": { price: 0, slot: "cue", fragmentOnly: true },
   "cue-frag-rei-gg": { price: 0, slot: "cue", fragmentOnly: true },
+  // v4.0: 12 tacos personalizados do dono — espelho do catálogo.
+  "cue-rei-de-ouro": { price: 6000, slot: "cue", currency: "gems" },
+  "cue-dragao-de-fogo": { price: 5200, slot: "cue", currency: "gems" },
+  "cue-lobo-de-gelo": { price: 2100, slot: "cue", currency: "gems" },
+  "cue-pantera-roxa": { price: 2200, slot: "cue", currency: "gems" },
+  "cue-alien-venom": { price: 2300, slot: "cue", currency: "gems" },
+  "cue-bola-8-royal": { price: 4500, slot: "cue" },
+  "cue-sakura-dourada": { price: 4800, slot: "cue" },
+  "cue-escorpiao-rubro": { price: 2400, slot: "cue", currency: "gems" },
+  "cue-raio-cosmico": { price: 2500, slot: "cue", currency: "gems" },
+  "cue-galaxia-estelar": { price: 5000, slot: "cue", currency: "gems" },
+  "cue-serpente-dourada": { price: 5400, slot: "cue", currency: "gems" },
+  "cue-dragao-de-gelo": { price: 5600, slot: "cue", currency: "gems" },
 };
 
 /** Itens compráveis do Evento de Natal: fora da janela do evento a

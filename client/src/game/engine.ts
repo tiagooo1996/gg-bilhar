@@ -16,6 +16,7 @@ import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { buildFragmentCue } from "./fragmentCue";
+import { buildCueVfx } from "./cueVfx";
 import logoArtUrl from "../assets/logo-gg-bilhar.webp";
 // Versão 2.63: avisos da mesa (placas, faltas, vez) no idioma do jogador.
 import { tr } from "../i18n";
@@ -32,7 +33,7 @@ import {
   shotSpeedForPower,
 } from "./matchRules";
 import { tableCameraFraming } from "./tableFraming";
-import { aimAngleAfterDrag } from "./aimDrag";
+import { AimDragFilter, aimAngleAfterDrag } from "./aimDrag";
 
 /** Per-model dressing for the owner's real-GLB cues (buildModelCue):
  * the scale that brings each model to the procedural cue's length, the
@@ -1465,6 +1466,7 @@ export class PoolGame {
   private aimCore!: THREE.Mesh;
   private extendRibbon!: THREE.Mesh;
   private cueMats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }> = [];
+  private cueVfxUpdates: Array<(tMs: number) => void> = []; // v4.1 VFX do dono
   private targetRibbon!: THREE.Mesh;
   private deflectRibbon!: THREE.Mesh;
   private ghostRing!: THREE.Mesh;
@@ -1603,6 +1605,7 @@ export class PoolGame {
   // (o adversário trocou de taco / a partida acabou no meio do load)
   private opponentCueMats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }> = [];
   private opponentFlameSprites: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
+  private opponentCueVfxUpdates: Array<(tMs: number) => void> = [];
   private opponentCueBuildToken = 0;
   // v2.79 (lag): alvo da mira do adversário + posição exibida — o
   // taco fantasma desliza até o alvo a cada quadro em vez de pular a
@@ -1624,6 +1627,8 @@ export class PoolGame {
    * resolveShot. */
   private lastShotParams: LiveShotParams | null = null;
   private aimAngle = 0; // 0 rad points +x, toward the rack on the break
+  // v4.0: estabilizador do arraste de mira (sem tremida/salto)
+  private aimDragFilter = new AimDragFilter();
   // v2.77: repouso em 0 — antes nascia em 0,55 e nunca zerava, a
   // tacada seguinte já começava puxada (erro achado pelo dono).
   private power = POWER_PULL_REST;
@@ -2317,6 +2322,7 @@ export class PoolGame {
       this.cueMats,
       this.flameSprites,
       () => !this.disposed,
+      this.cueVfxUpdates,
     );
     const tilt = new THREE.Group();
     tilt.rotation.x = 0.13; // butt raised, like a real stroke over the rail
@@ -2340,13 +2346,25 @@ export class PoolGame {
     mats: Array<{ mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; base: number }>,
     flames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }>,
     isCurrent: () => boolean,
+    vfxUpdates: Array<(tMs: number) => void> = [],
   ) {
+    // v4.1: VFX individual/mesclado dos pacotes do dono em todo
+    // taco/skin (fragmentos/GLB já trazem o deles de buildFragmentCue)
+    const attachVfx = () => {
+      if (!style.cueItemId) return;
+      const vfx = buildCueVfx(style.cueItemId);
+      if (!vfx) return;
+      target.add(vfx.group);
+      flames.push(...vfx.flames);
+      vfxUpdates.push(vfx.update);
+    };
     // Model cues (Versão 2.29/2.30): the owner's own 3D models — the
     // Venom's skull baseball bat and the Passe Dragon's Gohan staff —
     // ARE the cue, replacing the procedural build entirely (see
     // buildModelCueInto). O Black Anime (v2.75) é a textura do dono.
     if (style.cueShape === "blackanime") {
       this.buildBlackAnimeInto(target, mats, flames);
+      attachVfx();
       return;
     }
     if (style.cueShape === "fragmento" && style.cueItemId) {
@@ -2355,11 +2373,13 @@ export class PoolGame {
         target.add(built.group);
         mats.push(...built.mats);
         flames.push(...built.flames);
+        if (built.update) vfxUpdates.push(built.update);
         return;
       }
     }
     if (style.cueShape === "skullbat" || style.cueShape === "gohanstaff") {
       this.buildModelCueInto(target, style.cueShape, mats, flames, isCurrent);
+      attachVfx();
       return;
     }
     const { shaft, wrap, tip } = style.cueColors;
@@ -2502,6 +2522,7 @@ export class PoolGame {
       target.add(prong(-0.085, 0.19), prong(0, 0.27), prong(0.085, 0.19));
       this.buildCueFlamesInto(target, flames);
     }
+    attachVfx();
     if (style.cueShape === "glove") {
       // Luva de Boxe: a real boxing glove mounted on the butt end — a fat
       // rounded red fist with a white cuff and laces, big enough to read
@@ -4704,6 +4725,25 @@ export class PoolGame {
     if (this.phase !== "aim" || !this.isHumanTurn()) return;
     this.aimAngle += delta;
   }
+  /** Começo do arraste de mira (pointerdown): ancora o filtro na
+   * posição do dedo — tocar na tela não gira a mira. */
+  beginAimDrag(x: number, y: number, t: number) {
+    this.aimDragFilter.begin(x, y, t);
+  }
+  /** Movimento do dedo: delta suavizado pelo filtro (v4.0) já
+   * escalado pela sensibilidade. Online/IA/local usam o mesmo
+   * caminho (a mira é local; o online só transmite o ângulo). */
+  aimDragMove(x: number, y: number, t: number, sensFactor: number) {
+    if (this.phase !== "aim" || !this.isHumanTurn()) return;
+    const d = this.aimDragFilter.move(x, y, t);
+    if (d.dx !== 0 || d.dy !== 0) {
+      this.aimAngle = aimAngleAfterDrag(this.aimAngle, d.dx * sensFactor, d.dy * sensFactor, this.viewRotated);
+    }
+  }
+  /** Fim do arraste: a mira trava onde parou, sem salto final. */
+  endAimDrag() {
+    this.aimDragFilter.end();
+  }
   setAimFromDrag(dxPixels: number, dyPixels: number) {
     if (this.phase !== "aim" || !this.isHumanTurn()) return;
     // O taco pivota em torno da PONTA, encostada na bola branca
@@ -5956,6 +5996,7 @@ export class PoolGame {
       style.cueGlow ?? "",
       style.cueShape ?? "",
       style.cueDesign ?? "",
+      style.cueItemId ?? "",
     ].join("|");
     if (key === this.opponentCueStyleKey && this.opponentCueMesh.children.length > 0) return;
     this.opponentCueStyleKey = key;
@@ -5964,12 +6005,14 @@ export class PoolGame {
     this.opponentCueMesh.clear();
     this.opponentCueMats = [];
     this.opponentFlameSprites = [];
+    this.opponentCueVfxUpdates = [];
     this.buildCueVisual(
       this.opponentCueMesh,
       style,
       this.opponentCueMats,
       this.opponentFlameSprites,
       () => !this.disposed && token === this.opponentCueBuildToken,
+      this.opponentCueVfxUpdates,
     );
   }
 
@@ -7124,6 +7167,8 @@ export class PoolGame {
     // (vez do adversário) — antes o return abaixo congelava o fogo dele
     this.flickerFlames(this.flameSprites, now);
     this.flickerFlames(this.opponentFlameSprites, now);
+    for (const u of this.cueVfxUpdates) u(now);
+    for (const u of this.opponentCueVfxUpdates) u(now);
     const showGuides = this.phase === "aim" && cue.active;
     this.aimRibbon.visible = false;
     this.aimCore.visible = false;

@@ -526,7 +526,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Versão 2.72: itens temáticos compráveis só durante o evento
   // (12/12 a 26/12/2026); a skin da rena é a recompensa exclusiva
   // das missões de Natal e nunca está à venda.
-  { id: "cue-noel", name: "Taco Noel", category: "tacos", rarity: "epico", price: 6500, christmas: true, blurb: "Vermelho Noel e verde pinheiro com flocos de neve e detalhes em ouro.", cueColors: { shaft: "#dc2626", wrap: "#166534", tip: "#f5c542" }, cueGlow: "#f5c542", cueShape: "fragmento", cueDesign: "christmas-art",
+  { id: "cue-noel", name: "Taco Noel", category: "tacos", rarity: "epico", price: 6500, christmas: true, blurb: "Espiral festiva com flocos, árvore de Natal, laço vermelho e sino dourado.", cueColors: { shaft: "#dc2626", wrap: "#166534", tip: "#38bdf8" }, cueGlow: "#f5c542", cueShape: "fragmento", cueDesign: "christmas-art",
     stats: { precisao: 90, forca: 84, efeito: 88, controle: 90 },
     ability: { kind: "mira-neon", name: "Nevasca da Mira", desc: "Mostra a trajetória completa da tacada por 8 segundos, sob a neve.", uses: 2, cooldownSec: 18, durationSec: 8, color: "#7dd3fc" } },
   { id: "table-natal", name: "Mesa Natalina", category: "mesas", rarity: "epico", price: 5500, christmas: true, blurb: "Feltro verde pinheiro com guirlanda, luzinhas e neve em volta do logo GG.", felt: "#0b5d34", rail: "#7f1d1d", feltPattern: "natal" },
@@ -542,7 +542,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Espacial é DIFERENTE da skin "Foguete" que já existia (amarela,
   // categoria peles): este é branco/vermelho/azul, categoria tacos,
   // com janelinha, aletas e chama — nome, arte e modelo próprios.
-  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Uma vassoura de verdade: cabo de madeira e cerdas de palha amarradas na base.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#f5c542" }, cueGlow: "#fbbf24", cueShape: "fragmento", cueDesign: "broom-art",
+  { id: "cue-vassoura", name: "Taco Vassoura", category: "tacos", rarity: "epico", price: 5500, blurb: "Cabo torcido, espiral roxa, cerdas de palha amarradas na base, laço e abóbora.", cueColors: { shaft: "#b07a3f", wrap: "#7c4a21", tip: "#e9d5ff" }, cueGlow: "#a855f7", cueShape: "fragmento", cueDesign: "broom-art",
     stats: { precisao: 84, forca: 88, efeito: 95, controle: 82 },
     ability: { kind: "efeito-perfeito", name: "Varredura Mágica", desc: "Efeito máximo na próxima tacada, sem desvio lateral — varre a mesa inteira.", uses: 2, cooldownSec: 15, color: "#fbbf24" } },
   { id: "cue-foguete-espacial", name: "Taco Foguete Espacial", category: "tacos", rarity: "lendario", price: 1500, currency: "gems", blurb: "Foguete branco e vermelho com janelinha, aletas azuis e chama viva na cauda.", cueColors: { shaft: "#f8fafc", wrap: "#1d4ed8", tip: "#38bdf8" }, cueGlow: "#38bdf8", cueShape: "rocketship", cueDesign: "rocketship-art",
@@ -616,6 +616,47 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "skin-carnaval", name: "Carnaval GG", category: "peles", rarity: "epico", price: 6500, rank: "A", carnival: true, blurb: "Confete, brilho e samba: a skin oficial do Carnaval GG.", cueColors: { shaft: "#2e1065", wrap: "#17082e", tip: "#f5c542" }, cueGlow: "#e879f9", cueDesign: "carnaval-art",
     stats: { precisao: 88, forca: 86, efeito: 94, controle: 87 },
     ability: { kind: "chama-tripla", name: "Explosão de Confete", desc: "Próxima tacada com efeito triplo e rastro de confete colorido.", uses: 2, cooldownSec: 15, spinMult: 3, color: "#e879f9" } },
+  // ------------------------------------------------ v4.0 -------------
+  // 12 tacos personalizados do dono (pacote Assets Completos):
+  // arte dele no card, modelo 3D próprio com emblema contido
+  // (fragmentCue.ts), raridade do pacote. Lendários abaixo do
+  // teto do Taco Coroa GG (6.500 diamantes).
+  { id: "cue-rei-de-ouro", name: "Taco Rei de Ouro", category: "tacos", rarity: "lendario", price: 6000, currency: "gems", blurb: "Preto e ouro com o leão coroado e espiral dourada no cabo.", cueColors: { shaft: "#17130a", wrap: "#0d0b06", tip: "#f5c542" }, cueGlow: "#f5aa1e", cueShape: "fragmento",
+    stats: { precisao: 94, forca: 95, efeito: 88, controle: 93 },
+    ability: { kind: "tacada-ouro", name: "Rugido do Rei", desc: "+40% de força na próxima tacada, com o rugido do leão de ouro.", uses: 2, cooldownSec: 20, powerMult: 1.4, color: "#f5aa1e" } },
+  { id: "cue-dragao-de-fogo", name: "Taco Dragão de Fogo", category: "tacos", rarity: "lendario", price: 5200, currency: "gems", blurb: "O dragão vermelho enrolado no cabo, entre chamas vivas.", cueColors: { shaft: "#2a0a06", wrap: "#170604", tip: "#ff3b30" }, cueGlow: "#ef4444", cueShape: "fragmento",
+    stats: { precisao: 88, forca: 97, efeito: 90, controle: 84 },
+    ability: { kind: "furia-dragao", name: "Fúria do Dragão de Fogo", desc: "Próxima tacada com força máxima e explosão de chamas do dragão.", uses: 1, cooldownSec: 25, powerMult: 1.5, color: "#ef4444" } },
+  { id: "cue-lobo-de-gelo", name: "Taco Lobo de Gelo", category: "tacos", rarity: "epico", price: 2100, currency: "gems", blurb: "Azul elétrico com o lobo de gelo e raios congelados no cabo.", cueColors: { shaft: "#0b2c52", wrap: "#071a33", tip: "#7dd3fc" }, cueGlow: "#38bdf8", cueShape: "fragmento",
+    stats: { precisao: 93, forca: 82, efeito: 88, controle: 92 },
+    ability: { kind: "efeito-perfeito", name: "Presa de Gelo", desc: "Efeito máximo na próxima tacada, sem desvio lateral — a presa acerta onde mirar.", uses: 2, cooldownSec: 15, color: "#38bdf8" } },
+  { id: "cue-pantera-roxa", name: "Taco Pantera Roxa", category: "tacos", rarity: "epico", price: 2200, currency: "gems", blurb: "Preto profundo com espiral roxa e a pantera de olhos brilhantes.", cueColors: { shaft: "#1c0b2e", wrap: "#0d0618", tip: "#e879f9" }, cueGlow: "#c026ff", cueShape: "fragmento",
+    stats: { precisao: 92, forca: 86, efeito: 90, controle: 91 },
+    ability: { kind: "corte-luz", name: "Passo da Pantera", desc: "Mostra a linha de desvio da bola branca por 9 segundos, em silêncio como a pantera.", uses: 2, cooldownSec: 18, durationSec: 9, color: "#c026ff" } },
+  { id: "cue-alien-venom", name: "Taco Alien Venom", category: "tacos", rarity: "epico", price: 2300, currency: "gems", blurb: "Verde tóxico com o alienígena e espirais venenosas no cabo.", cueColors: { shaft: "#0a1f0a", wrap: "#051205", tip: "#4ade80" }, cueGlow: "#39ff14", cueShape: "fragmento",
+    stats: { precisao: 87, forca: 88, efeito: 97, controle: 85 },
+    ability: { kind: "efeito-perfeito", name: "Toxina Alienígena", desc: "Efeito máximo na próxima tacada, sem desvio lateral — o veneno alienígena obedece à mira.", uses: 2, cooldownSec: 15, color: "#39ff14" } },
+  { id: "cue-bola-8-royal", name: "Taco Bola 8 Royal", category: "tacos", rarity: "raro", price: 4500, blurb: "Mármore preto e branco com a bola 8 coroada no cabo.", cueColors: { shaft: "#e5e7eb", wrap: "#111114", tip: "#38bdf8" }, cueGlow: "#e2e8f0", cueShape: "fragmento",
+    stats: { precisao: 89, forca: 84, efeito: 82, controle: 90 },
+    ability: { kind: "mira-neon", name: "Mira Royal", desc: "Mostra a trajetória completa da tacada por 7 segundos, como realeza da mesa.", uses: 2, cooldownSec: 18, durationSec: 7, color: "#e2e8f0" } },
+  { id: "cue-sakura-dourada", name: "Taco Sakura Dourada", category: "tacos", rarity: "raro", price: 4800, blurb: "Rosa vivo com flores de cerejeira e galhos dourados no cabo.", cueColors: { shaft: "#f9a8d4", wrap: "#831843", tip: "#f472b6" }, cueGlow: "#f472b6", cueShape: "fragmento",
+    stats: { precisao: 90, forca: 80, efeito: 89, controle: 91 },
+    ability: { kind: "mira-firme", name: "Pétala Certeira", desc: "Próxima tacada com a linha de mira estendida além da primeira bola, leve como pétala.", uses: 2, cooldownSec: 12, color: "#f472b6" } },
+  { id: "cue-escorpiao-rubro", name: "Taco Escorpião Rubro", category: "tacos", rarity: "epico", price: 2400, currency: "gems", blurb: "Preto e vermelho com o escorpião rubro pronto para picar.", cueColors: { shaft: "#2a0606", wrap: "#170303", tip: "#ff3b30" }, cueGlow: "#dc2626", cueShape: "fragmento",
+    stats: { precisao: 86, forca: 92, efeito: 94, controle: 83 },
+    ability: { kind: "chama-tripla", name: "Picada Rubra", desc: "Próxima tacada com efeito triplo e rastro vermelho da picada.", uses: 2, cooldownSec: 15, spinMult: 3, color: "#dc2626" } },
+  { id: "cue-raio-cosmico", name: "Taco Raio Cósmico", category: "tacos", rarity: "epico", price: 2500, currency: "gems", blurb: "Azul profundo cortado por raios cósmicos brilhantes.", cueColors: { shaft: "#0a1e4a", wrap: "#050f2a", tip: "#60a5fa" }, cueGlow: "#3b82f6", cueShape: "fragmento",
+    stats: { precisao: 91, forca: 93, efeito: 85, controle: 87 },
+    ability: { kind: "tacada-ouro", name: "Descarga Cósmica", desc: "+40% de força na próxima tacada, com descarga de raios cósmicos.", uses: 1, cooldownSec: 20, powerMult: 1.4, color: "#3b82f6" } },
+  { id: "cue-galaxia-estelar", name: "Taco Galáxia Estelar", category: "tacos", rarity: "lendario", price: 5000, currency: "gems", blurb: "Roxo profundo com um planeta brilhante e poeira de estrelas.", cueColors: { shaft: "#2e1065", wrap: "#17082e", tip: "#e879f9" }, cueGlow: "#c026ff", cueShape: "fragmento",
+    stats: { precisao: 95, forca: 89, efeito: 92, controle: 94 },
+    ability: { kind: "mira-neon", name: "Órbita Perfeita", desc: "Mostra a trajetória completa da tacada por 10 segundos, em órbita perfeita.", uses: 2, cooldownSec: 18, durationSec: 10, color: "#c026ff" } },
+  { id: "cue-serpente-dourada", name: "Taco Serpente Dourada", category: "tacos", rarity: "lendario", price: 5400, currency: "gems", blurb: "A serpente de ouro enrolada no cabo preto, escama por escama.", cueColors: { shaft: "#17130a", wrap: "#0d0b06", tip: "#f5c542" }, cueGlow: "#f5c542", cueShape: "fragmento",
+    stats: { precisao: 92, forca: 91, efeito: 96, controle: 90 },
+    ability: { kind: "chama-tripla", name: "Bote Dourado", desc: "Próxima tacada com efeito triplo e rastro dourado da serpente.", uses: 2, cooldownSec: 16, spinMult: 3, color: "#f5c542" } },
+  { id: "cue-dragao-de-gelo", name: "Taco Dragão de Gelo", category: "tacos", rarity: "lendario", price: 5600, currency: "gems", blurb: "Cristal azul com o dragão de gelo e facetas congeladas.", cueColors: { shaft: "#7dd3fc", wrap: "#0b3d66", tip: "#e0f2fe" }, cueGlow: "#7dd3fc", cueShape: "fragmento",
+    stats: { precisao: 94, forca: 90, efeito: 93, controle: 95 },
+    ability: { kind: "efeito-perfeito", name: "Sopro Congelante", desc: "Efeito máximo na próxima tacada, sem desvio lateral — sopro de gelo direto ao alvo.", uses: 2, cooldownSec: 15, color: "#7dd3fc" } },
 ];
 
 // ------------------------------------------------------------- recarga -----

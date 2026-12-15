@@ -26,15 +26,15 @@ const BUILDERS: Array<[string, string]> = [
 
 describe("v3.8 fragmentos: modelo 3D próprio, igual à Vassoura", () => {
   test("rodapé v3.8", () => {
-    expect(app).toContain("GG Bilhar v3.9</p>");
+    expect(app).toContain("GG Bilhar v4.1</p>");
   });
   test("cada fragmento tem builder próprio e desvia do genérico", () => {
     for (const [id, fn] of BUILDERS) {
       expect(fragmentCue).toContain(`function ${fn}`);
       expect(fragmentCue).toContain(`"${id}": ${fn}`);
     }
-    expect(fragmentCue).toContain("const builder = FRAGMENT_BUILDERS[cueId];");
-    expect(fragmentCue).toContain("if (builder) return builder(flameTexture, opts?.preview);");
+    expect(fragmentCue).toContain("FRAGMENT_BUILDERS[cueId]");
+    expect(fragmentCue).toContain("builder(flameTexture, opts?.preview)");
   });
   test("identidade construída peça a peça", () => {
     // bambu com nós e folhas; retrô com marfim; tsunami com onda enrolada

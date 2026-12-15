@@ -26,9 +26,9 @@ const NEW_IDS = [
 ];
 
 describe("v3.0 Lote D — catálogo", () => {
-  test("108 itens (99 da v3.0 + 9 fragmentos v3.2), ids únicos, 11 novos presentes", () => {
-    expect(SHOP_ITEMS.length).toBe(108);
-    expect(new Set(SHOP_ITEMS.map((i) => i.id)).size).toBe(108);
+  test("120 itens (108 até a v3.9 + 12 personalizados v4.0), ids únicos, 11 novos presentes", () => {
+    expect(SHOP_ITEMS.length).toBe(120);
+    expect(new Set(SHOP_ITEMS.map((i) => i.id)).size).toBe(120);
     for (const id of NEW_IDS) expect(SHOP_ITEMS.some((i) => i.id === id)).toBe(true);
   });
 

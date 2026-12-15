@@ -13,15 +13,15 @@ const fragmentCue = read("./fragmentCue.ts");
 const catalog = read("./catalog.ts");
 
 describe("v3.9 capricho nos fragmentos + Noel com volume", () => {
-  test("rodapé v3.9", () => {
-    expect(app).toContain("GG Bilhar v3.9</p>");
+  test("rodapé v4.0", () => {
+    expect(app).toContain("GG Bilhar v4.1</p>");
   });
   test("Noel tem builder próprio e desvia do plano achatado", () => {
     expect(fragmentCue).toContain("function buildNoelCue");
     expect(fragmentCue).toContain('"cue-noel": buildNoelCue');
-    expect(fragmentCue).toContain("GORRO com volume");
-    expect(fragmentCue).toContain("faixa verde-pinheiro");
-    expect(fragmentCue).toContain("azevinho 3D");
+    // v4.0: design novo do dono substituiu o gorro (espiral/árvore/laço)
+    expect(fragmentCue).toContain("ÁRVORE de Natal");
+    expect(fragmentCue).toContain("LAÇO vermelho grande");
   });
   test("acabamento premium nos fragmentos", () => {
     expect(fragmentCue).toContain("clearcoat: 0.95");

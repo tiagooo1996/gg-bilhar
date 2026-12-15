@@ -376,17 +376,16 @@ function photoRequirementText(item: ShopItem, onlineWins: number): string | null
   return null;
 }
 
-// Sensibilidade da mira (v2.65, velocidade recalibrada na v2.82):
-// 3 níveis salvos no aparelho, usados pela mira na partida (arraste)
-// e no menu da partida. Com a taxa nova de 0,016 rad/px (aimDrag.ts):
-// "baixa" 0,45 ≈ 41° num arraste de 100px (precisão), "normal" 0,7
-// ≈ 64°/100px (padrão ágil sem ficar nervoso — antes eram ~44° e o
-// dono relatou que demorava pra virar), "alta" 1,0 ≈ 92°/100px.
+// Sensibilidade da mira (v2.65; escala recalibrada na v4.0 a pedido
+// do dono — vídeo do Roberto oscilando em volta da bola 8):
+// "baixa" bem baixa mesmo ≈ 0,07°/px (100px ≈ 7°, ajuste fino),
+// "normal" ≈ 0,34°/px (100px ≈ 34°), "alta" ≈ 0,76°/px
+// (100px ≈ 76°). Fatores e medição em aimDrag.ts.
 export type AimSensitivity = "baixa" | "normal" | "alta";
 export const AIM_SENSITIVITY_FACTORS: Record<AimSensitivity, number> = {
-  baixa: 0.45,
-  normal: 0.7,
-  alta: 1,
+  baixa: 0.1,
+  normal: 0.5,
+  alta: 1.1,
 };
 export const AIM_SENSITIVITY_KEY = "gg-aim-sens";
 export function readAimSensitivity(): AimSensitivity {
@@ -3379,6 +3378,8 @@ function GameScreen({
             // the shot controls live in the side column beside the table
             if (e.target !== canvasRef.current) return;
             dragRef.current = { lastX: e.clientX, lastY: e.clientY };
+            // v4.0: ancora o estabilizador da mira no toque (sem salto)
+            engineRef.current?.beginAimDrag(e.clientX, e.clientY, e.timeStamp);
             if (hud?.placing && myTurn) placeFromEvent(e);
           }}
           onPointerMove={(e) => {
@@ -3392,13 +3393,12 @@ function GameScreen({
             if (!eng) return;
             // Arrastar só mira: o taco pivota na ponta junto à branca,
             // com a mesa fixa vertical, e o CORPO do taco acompanha o
-            // dedo (aimDrag.ts — antes virava ao contrário e devagar,
-            // relato do dono na v2.82). Sensibilidade em
-            // Configurações → Controle: Baixa 0,45 (precisão),
-            // Normal 0,7 (padrão, ~64° num arraste de 100px),
-            // Alta 1,0. Os eventos coalescidos do dedo são aplicados
-            // um a um para nenhum pedaço do arraste se perder entre
-            // frames — a mira acompanha sem atraso perceptível.
+            // dedo (aimDrag.ts). v4.0: o movimento passa pelo
+            // estabilizador (AimDragFilter) — sem tremida/oscilação,
+            // sem salto ao tocar/soltar — e a escala nova é Baixa
+            // ≈0,07°/px (bem baixa, ajuste fino), Normal ≈0,34°/px,
+            // Alta ≈0,76°/px. Eventos coalescidos entram um a um com
+            // o timestamp de cada um; o filtro é independente da taxa.
             const sens = AIM_SENSITIVITY_FACTORS[aimSens];
             const native = e.nativeEvent as PointerEvent & {
               getCoalescedEvents?: () => PointerEvent[];
@@ -3406,18 +3406,18 @@ function GameScreen({
             const points = native.getCoalescedEvents?.() ?? [];
             const moves = points.length > 0 ? points : [e];
             for (const m of moves) {
-              const dx = m.clientX - dragRef.current.lastX;
-              const dy = m.clientY - dragRef.current.lastY;
               dragRef.current.lastX = m.clientX;
               dragRef.current.lastY = m.clientY;
-              if (dx !== 0 || dy !== 0) eng.setAimFromDrag(dx * sens, dy * sens);
+              eng.aimDragMove(m.clientX, m.clientY, m.timeStamp, sens);
             }
           }}
           onPointerUp={() => {
             dragRef.current = null;
+            engineRef.current?.endAimDrag();
           }}
           onPointerCancel={() => {
             dragRef.current = null;
+            engineRef.current?.endAimDrag();
           }}
         >
           <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" aria-label={tr("Mesa de sinuca 3D do GG Bilhar")} />
@@ -5203,7 +5203,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v3.9</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.1</p>
         </Modal>
       )}
     </div>

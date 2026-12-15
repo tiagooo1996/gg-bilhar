@@ -1668,17 +1668,30 @@ const ITEM_NAME_EN: Record<string, string> = {
   "cue-frag-samurai": "Samurai Cue",
   "cue-frag-dragao-celestial": "Celestial Dragon Cue",
   "cue-frag-rei-gg": "GG King Cue",
+  // v4.0: 12 tacos personalizados
+  "cue-rei-de-ouro": "Golden King Cue",
+  "cue-dragao-de-fogo": "Fire Dragon Cue",
+  "cue-lobo-de-gelo": "Ice Wolf Cue",
+  "cue-pantera-roxa": "Purple Panther Cue",
+  "cue-alien-venom": "Alien Venom Cue",
+  "cue-bola-8-royal": "Royal 8-Ball Cue",
+  "cue-sakura-dourada": "Golden Sakura Cue",
+  "cue-escorpiao-rubro": "Ruby Scorpion Cue",
+  "cue-raio-cosmico": "Cosmic Lightning Cue",
+  "cue-galaxia-estelar": "Stellar Galaxy Cue",
+  "cue-serpente-dourada": "Golden Serpent Cue",
+  "cue-dragao-de-gelo": "Ice Dragon Cue",
 };
 
 const ITEM_BLURB_EN: Record<string, string> = {
   // Evento de Natal GG (Versão 2.72)
-  "cue-noel": "Santa red and pine green with snowflakes and gold details.",
+  "cue-noel": "Red, green and gold spiral with snowflakes, a Christmas tree, a red bow and a gold bell.",
   "table-natal": "Pine-green felt with a garland, little lights and snow around the GG logo.",
   "balls-natal": "Red, green, gold and ice blue: full solids and white stripes with a band.",
   "frame-natal": "Green garland with red and gold baubles around the avatar.",
   "fx-neve": "The cue ball leaves a sparkling snow trail.",
   "skin-rena-noel": "Reindeer antlers, a glowing red nose and a gold bell at the end of the butt.",
-  "cue-vassoura": "A real broom: wooden handle and straw bristles tied at the end.",
+  "cue-vassoura": "Twisted wooden handle with a purple spiral, golden straw bundle, purple bow and a pumpkin.",
   "cue-foguete-espacial": "White and red rocket with a little window, blue fins and a live flame at the tail.",
   "cue-katana": "Shining steel blade with a golden guard and a red-wrapped handle.",
   "cue-black-anime": "Black cue with red runes, a bat wing pointing up and golden clovers.",
@@ -1782,6 +1795,19 @@ const ITEM_BLURB_EN: Record<string, string> = {
   "cue-frag-samurai": "Golden katana guard, red cord and cherry blossoms.",
   "cue-frag-dragao-celestial": "A golden dragon wrapped around the butt, among blue clouds.",
   "cue-frag-rei-gg": "Black, purple and gold with purple gems: the king's cue.",
+  // v4.0: 12 tacos personalizados
+  "cue-rei-de-ouro": "Black and gold with the crowned lion and a golden spiral on the butt.",
+  "cue-dragao-de-fogo": "The red dragon wrapped around the butt, among living flames.",
+  "cue-lobo-de-gelo": "Electric blue with the ice wolf and frozen lightning on the butt.",
+  "cue-pantera-roxa": "Deep black with a purple spiral and the bright-eyed panther.",
+  "cue-alien-venom": "Toxic green with the alien and venomous spirals on the butt.",
+  "cue-bola-8-royal": "Black and white marble with the crowned 8 ball on the butt.",
+  "cue-sakura-dourada": "Bright pink with cherry blossoms and golden branches on the butt.",
+  "cue-escorpiao-rubro": "Black and red with the ruby scorpion ready to sting.",
+  "cue-raio-cosmico": "Deep blue cut by bright cosmic lightning.",
+  "cue-galaxia-estelar": "Deep purple with a glowing planet and stardust.",
+  "cue-serpente-dourada": "The golden serpent wrapped around the black butt, scale by scale.",
+  "cue-dragao-de-gelo": "Blue crystal with the ice dragon and frozen facets.",
 };
 
 const ABILITY_NAME_EN: Record<string, string> = {
@@ -1837,6 +1863,19 @@ const ABILITY_NAME_EN: Record<string, string> = {
   "Corte Samurai": "Samurai Cut",
   "Voo Celestial": "Celestial Flight",
   "Decreto Real": "Royal Decree",
+  // v4.0: habilidades dos 12 personalizados
+  "Rugido do Rei": "King's Roar",
+  "Fúria do Dragão de Fogo": "Fire Dragon Fury",
+  "Presa de Gelo": "Ice Fang",
+  "Passo da Pantera": "Panther Step",
+  "Toxina Alienígena": "Alien Toxin",
+  "Mira Royal": "Royal Aim",
+  "Pétala Certeira": "Sure Petal",
+  "Picada Rubra": "Ruby Sting",
+  "Descarga Cósmica": "Cosmic Discharge",
+  "Órbita Perfeita": "Perfect Orbit",
+  "Bote Dourado": "Golden Strike",
+  "Sopro Congelante": "Freezing Breath",
 };
 
 const ABILITY_DESC_EN: Record<string, string> = {
@@ -1893,6 +1932,19 @@ const ABILITY_DESC_EN: Record<string, string> = {
   "Precisão máxima: trajetória completa da tacada por alguns segundos.": "Maximum precision: full shot trajectory for a few seconds.",
   "Mira perfeita com força extra na próxima tacada.": "Perfect aim with extra power on the next shot.",
   "Tudo no máximo: força, efeito e mira perfeita na próxima tacada.": "Everything maxed: power, spin and perfect aim on the next shot.",
+  // v4.0: descrições dos 12 personalizados
+  "+40% de força na próxima tacada, com o rugido do leão de ouro.": "+40% power on the next shot, with the golden lion's roar.",
+  "Próxima tacada com força máxima e explosão de chamas do dragão.": "Next shot with maximum power and a burst of dragon flames.",
+  "Efeito máximo na próxima tacada, sem desvio lateral — a presa acerta onde mirar.": "Maximum spin on the next shot, with no sideways drift — the fang hits where you aim.",
+  "Mostra a linha de desvio da bola branca por 9 segundos, em silêncio como a pantera.": "Shows the cue ball deflection line for 9 seconds, silent as the panther.",
+  "Efeito máximo na próxima tacada, sem desvio lateral — o veneno alienígena obedece à mira.": "Maximum spin on the next shot, with no sideways drift — the alien venom obeys your aim.",
+  "Mostra a trajetória completa da tacada por 7 segundos, como realeza da mesa.": "Shows the full shot trajectory for 7 seconds, like table royalty.",
+  "Próxima tacada com a linha de mira estendida além da primeira bola, leve como pétala.": "Next shot with the aim line extended beyond the first ball, light as a petal.",
+  "Próxima tacada com efeito triplo e rastro vermelho da picada.": "Next shot with triple spin and the sting's red trail.",
+  "+40% de força na próxima tacada, com descarga de raios cósmicos.": "+40% power on the next shot, with a discharge of cosmic lightning.",
+  "Mostra a trajetória completa da tacada por 10 segundos, em órbita perfeita.": "Shows the full shot trajectory for 10 seconds, in perfect orbit.",
+  "Próxima tacada com efeito triplo e rastro dourado da serpente.": "Next shot with triple spin and the serpent's golden trail.",
+  "Efeito máximo na próxima tacada, sem desvio lateral — sopro de gelo direto ao alvo.": "Maximum spin on the next shot, with no sideways drift — an ice breath straight to the target.",
 };
 
 /** Nome do item na tela do jogador (EN por id, fallback PT original). */

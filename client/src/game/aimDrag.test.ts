@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AIM_DRAG_RAD_PER_PX, aimAngleAfterDrag } from "./aimDrag";
+import { AIM_DRAG_RAD_PER_PX, AIM_SENSITIVITY_FACTORS, AimDragFilter, aimAngleAfterDrag, aimDegPerPx } from "./aimDrag";
 
 // Direção da mira na tela (x direita, y baixo) para um aimAngle.
 function screenDir(angle: number, viewRotated: boolean) {
@@ -44,7 +44,7 @@ describe("aimAngleAfterDrag — corpo do taco segue o dedo, pivô na ponta", () 
       // tangente do arraste positivo) e girou de verdade
       const moved = (after.x - body.x) * dx + (after.y - body.y) * dy;
       expect(moved).toBeGreaterThan(0);
-      expect(Math.abs(angle - start)).toBeGreaterThan(0.5);
+      expect(Math.abs(angle - start)).toBeGreaterThan(0.4);
     }
   });
 
@@ -63,18 +63,65 @@ describe("aimAngleAfterDrag — corpo do taco segue o dedo, pivô na ponta", () 
     expect(aimAngleAfterDrag(0, 0, 80, true)).toBeCloseTo(0, 10);
   });
 
-  test("velocidade: Normal (0,7) gira ~64° num arraste de 100px", () => {
-    const angle = aimAngleAfterDrag(0, 100 * 0.7, 0, true);
-    const deg = Math.abs(angle) * (180 / Math.PI);
-    expect(deg).toBeGreaterThan(60);
-    expect(deg).toBeLessThan(68);
-    // Baixa (0,45) ~41° e Alta (1,0) ~92° no mesmo arraste
-    const baixa = Math.abs(aimAngleAfterDrag(0, 100 * 0.45, 0, true)) * (180 / Math.PI);
-    const alta = Math.abs(aimAngleAfterDrag(0, 100, 0, true)) * (180 / Math.PI);
-    expect(baixa).toBeGreaterThan(38);
-    expect(baixa).toBeLessThan(45);
-    expect(alta).toBeGreaterThan(88);
-    expect(alta).toBeLessThan(96);
-    expect(AIM_DRAG_RAD_PER_PX).toBe(0.016);
+  test("velocidade v4.0: Baixa bem baixa, Normal e Alta com diferença real", () => {
+    // graus por pixel medidos em cada nível
+    expect(aimDegPerPx("baixa")).toBeGreaterThan(0.05);
+    expect(aimDegPerPx("baixa")).toBeLessThan(0.09);
+    expect(aimDegPerPx("normal")).toBeGreaterThan(0.3);
+    expect(aimDegPerPx("normal")).toBeLessThan(0.38);
+    expect(aimDegPerPx("alta")).toBeGreaterThan(0.7);
+    expect(aimDegPerPx("alta")).toBeLessThan(0.82);
+    // arraste de 100px: Baixa ~7° (ajuste fino), Normal ~34°, Alta ~76°
+    const deg100 = (f: number) =>
+      Math.abs(aimAngleAfterDrag(0, 100 * f, 0, true)) * (180 / Math.PI);
+    expect(deg100(AIM_SENSITIVITY_FACTORS.baixa)).toBeLessThan(9);
+    expect(deg100(AIM_SENSITIVITY_FACTORS.normal)).toBeGreaterThan(30);
+    expect(deg100(AIM_SENSITIVITY_FACTORS.normal)).toBeLessThan(38);
+    expect(deg100(AIM_SENSITIVITY_FACTORS.alta)).toBeGreaterThan(70);
+    // diferença real: Normal gira ~5x a Baixa, Alta ~2,2x a Normal
+    expect(AIM_SENSITIVITY_FACTORS.normal / AIM_SENSITIVITY_FACTORS.baixa).toBeGreaterThan(4);
+    expect(AIM_SENSITIVITY_FACTORS.alta / AIM_SENSITIVITY_FACTORS.normal).toBeGreaterThan(2);
+    expect(AIM_DRAG_RAD_PER_PX).toBe(0.012);
+  });
+
+  test("filtro: tremida do dedo parado quase não gira a mira", () => {
+    const f = new AimDragFilter();
+    f.begin(200, 400, 0);
+    let total = 0;
+    // dedo "parado" tremendo ±2px a 60Hz por 1 segundo
+    for (let i = 1; i <= 60; i++) {
+      const x = 200 + (i % 2 === 0 ? 2 : -2);
+      const d = f.move(x, 400 + (i % 3 === 0 ? 1 : -1), i * 16.7);
+      total += Math.abs(d.dx);
+    }
+    // sem filtro seriam ~240px de vai-e-vem; com filtro, poucos px
+    expect(total).toBeLessThan(14);
+  });
+
+  test("filtro: arraste firme acompanha e soltar não dá salto", () => {
+    const f = new AimDragFilter();
+    f.begin(100, 400, 0);
+    let total = 0;
+    for (let i = 1; i <= 30; i++) {
+      total += f.move(100 + i * 4, 400, i * 16.7).dx; // 120px em 0,5s
+    }
+    expect(total).toBeGreaterThan(95);
+    expect(total).toBeLessThanOrEqual(120);
+    f.end();
+    // depois de soltar, nenhum delta residual é aplicado
+    expect(f.isActive).toBe(false);
+  });
+
+  test("filtro: salto de um evento só é limitado (anti-glitch)", () => {
+    const f = new AimDragFilter();
+    f.begin(100, 400, 0);
+    const d = f.move(500, 400, 16.7); // glitch de 400px num evento
+    expect(Math.hypot(d.dx, d.dy)).toBeLessThanOrEqual(AimDragFilter.MAX_STEP_PX);
+  });
+
+  test("filtro: tocar na tela não gira (begin ancora, move parado = 0)", () => {
+    const f = new AimDragFilter();
+    f.begin(180, 500, 1000);
+    expect(f.move(180, 500, 1016)).toEqual({ dx: 0, dy: 0 });
   });
 });

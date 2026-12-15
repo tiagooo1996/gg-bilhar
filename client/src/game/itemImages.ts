@@ -223,3 +223,56 @@ ITEM_IMAGES["cue-foguete-espacial"] = cueFogueteEspacialCard;
 ITEM_IMAGES["cue-katana"] = cueKatanaCard;
 ITEM_IMAGES["skin-gelo-eterno"] = skinGeloEternoCard;
 ITEM_IMAGES["skin-rena-noel"] = skinRenaNoelCard;
+
+// v4.0: 12 tacos personalizados do dono — card 960×640 composto da
+// arte dele (fundo tratado, diagonal padrão da loja) e recorte
+// transparente. Noel/Vassoura acima já apontam para os arquivos
+// refeitos com o design novo dele (mesmos nomes de arquivo).
+import tacoReiDeOuroCard from "../assets/taco-rei-de-ouro-card.webp";
+import tacoDragaoDeFogoCard from "../assets/taco-dragao-de-fogo-card.webp";
+import tacoLoboDeGeloCard from "../assets/taco-lobo-de-gelo-card.webp";
+import tacoPanteraRoxaCard from "../assets/taco-pantera-roxa-card.webp";
+import tacoAlienVenomCard from "../assets/taco-alien-venom-card.webp";
+import tacoBola8RoyalCard from "../assets/taco-bola-8-royal-card.webp";
+import tacoSakuraDouradaCard from "../assets/taco-sakura-dourada-card.webp";
+import tacoEscorpiaoRubroCard from "../assets/taco-escorpiao-rubro-card.webp";
+import tacoRaioCosmicoCard from "../assets/taco-raio-cosmico-card.webp";
+import tacoGalaxiaEstelarCard from "../assets/taco-galaxia-estelar-card.webp";
+import tacoSerpenteDouradaCard from "../assets/taco-serpente-dourada-card.webp";
+import tacoDragaoDeGeloCard from "../assets/taco-dragao-de-gelo-card.webp";
+import tacoReiDeOuroCut from "../assets/taco-rei-de-ouro-cut.webp";
+import tacoDragaoDeFogoCut from "../assets/taco-dragao-de-fogo-cut.webp";
+import tacoLoboDeGeloCut from "../assets/taco-lobo-de-gelo-cut.webp";
+import tacoPanteraRoxaCut from "../assets/taco-pantera-roxa-cut.webp";
+import tacoAlienVenomCut from "../assets/taco-alien-venom-cut.webp";
+import tacoBola8RoyalCut from "../assets/taco-bola-8-royal-cut.webp";
+import tacoSakuraDouradaCut from "../assets/taco-sakura-dourada-cut.webp";
+import tacoEscorpiaoRubroCut from "../assets/taco-escorpiao-rubro-cut.webp";
+import tacoRaioCosmicoCut from "../assets/taco-raio-cosmico-cut.webp";
+import tacoGalaxiaEstelarCut from "../assets/taco-galaxia-estelar-cut.webp";
+import tacoSerpenteDouradaCut from "../assets/taco-serpente-dourada-cut.webp";
+import tacoDragaoDeGeloCut from "../assets/taco-dragao-de-gelo-cut.webp";
+ITEM_IMAGES["cue-rei-de-ouro"] = tacoReiDeOuroCard;
+ITEM_IMAGES["cue-dragao-de-fogo"] = tacoDragaoDeFogoCard;
+ITEM_IMAGES["cue-lobo-de-gelo"] = tacoLoboDeGeloCard;
+ITEM_IMAGES["cue-pantera-roxa"] = tacoPanteraRoxaCard;
+ITEM_IMAGES["cue-alien-venom"] = tacoAlienVenomCard;
+ITEM_IMAGES["cue-bola-8-royal"] = tacoBola8RoyalCard;
+ITEM_IMAGES["cue-sakura-dourada"] = tacoSakuraDouradaCard;
+ITEM_IMAGES["cue-escorpiao-rubro"] = tacoEscorpiaoRubroCard;
+ITEM_IMAGES["cue-raio-cosmico"] = tacoRaioCosmicoCard;
+ITEM_IMAGES["cue-galaxia-estelar"] = tacoGalaxiaEstelarCard;
+ITEM_IMAGES["cue-serpente-dourada"] = tacoSerpenteDouradaCard;
+ITEM_IMAGES["cue-dragao-de-gelo"] = tacoDragaoDeGeloCard;
+CUE_CUT_IMAGES["cue-rei-de-ouro"] = tacoReiDeOuroCut;
+CUE_CUT_IMAGES["cue-dragao-de-fogo"] = tacoDragaoDeFogoCut;
+CUE_CUT_IMAGES["cue-lobo-de-gelo"] = tacoLoboDeGeloCut;
+CUE_CUT_IMAGES["cue-pantera-roxa"] = tacoPanteraRoxaCut;
+CUE_CUT_IMAGES["cue-alien-venom"] = tacoAlienVenomCut;
+CUE_CUT_IMAGES["cue-bola-8-royal"] = tacoBola8RoyalCut;
+CUE_CUT_IMAGES["cue-sakura-dourada"] = tacoSakuraDouradaCut;
+CUE_CUT_IMAGES["cue-escorpiao-rubro"] = tacoEscorpiaoRubroCut;
+CUE_CUT_IMAGES["cue-raio-cosmico"] = tacoRaioCosmicoCut;
+CUE_CUT_IMAGES["cue-galaxia-estelar"] = tacoGalaxiaEstelarCut;
+CUE_CUT_IMAGES["cue-serpente-dourada"] = tacoSerpenteDouradaCut;
+CUE_CUT_IMAGES["cue-dragao-de-gelo"] = tacoDragaoDeGeloCut;

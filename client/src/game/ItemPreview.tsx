@@ -8,6 +8,7 @@ import { cueSurface, effectiveCueDesign } from "./cueArt";
 import { loadModel } from "./models";
 import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { buildFragmentCue } from "./fragmentCue";
+import { buildCueVfx } from "./cueVfx";
 import { cueSpinAngle, cueSpinAngleFlat } from "./cueSpin";
 import {
   disposePreviewResources,
@@ -719,6 +720,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     // (pedido do dono: "girando pela ponta pra girar certo").
     let cueSpinAxis: THREE.Vector3 | null = null;
     const previewFlames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
+    const previewVfxUpdates: Array<(tMs: number) => void> = []; // v4.1
     if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
       const { shaft, wrap, tip } = item.cueColors;
       const cueColors = item.cueColors;
@@ -852,6 +854,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
           holder.add(built.group);
           spinGroup.add(holder);
           previewFlames.push(...built.flames);
+          if (built.update) previewVfxUpdates.push(built.update);
         } else {
           spinGroup.add(buildProceduralCue());
         }
@@ -880,6 +883,8 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         holder.add(built.group);
         spinGroup.add(holder);
         previewFlames.push(...built.flames);
+        const baVfx = buildCueVfx(item.id, true);
+        if (baVfx) { built.group.add(baVfx.group); previewFlames.push(...baVfx.flames); previewVfxUpdates.push(baVfx.update); }
         const warm = new THREE.PointLight(0xff5a00, 1.6, 5, 1.8);
         warm.position.set(0, 0.6, 1.4);
         group.add(warm);
@@ -933,6 +938,21 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         });
       } else {
         spinGroup.add(buildProceduralCue());
+      }
+      // v4.1: VFX do dono nos demais tacos/skins da loja (quadro
+      // vertical do procedural: -Z local vira para baixo)
+      if (item.cueShape !== "fragmento" && item.cueShape !== "blackanime") {
+        const vfx = buildCueVfx(item.id, true);
+        if (vfx) {
+          const holder = new THREE.Group();
+          holder.add(vfx.group);
+          holder.rotation.x = -Math.PI / 2;
+          holder.scale.setScalar(2.36);
+          holder.position.y = 1.83;
+          spinGroup.add(holder);
+          previewFlames.push(...vfx.flames);
+          previewVfxUpdates.push(vfx.update);
+        }
       }
       // Pente fino B-V1: taco MAIOR e em diagonal ocupando o card
       // largo, ponta+base dentro do quadro. O enquadramento vem da
@@ -1220,6 +1240,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
           cueSpinGroup.rotation.set(0, 0.55, 0);
         }
       }
+      for (const u of previewVfxUpdates) u(t);
       for (const f of previewFlames) {
         const w1 = Math.sin(t / 90 * f.speed + f.phase);
         const w2 = Math.sin(t / 53 * f.speed + f.phase * 1.7);
