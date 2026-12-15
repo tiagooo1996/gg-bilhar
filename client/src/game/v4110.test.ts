@@ -8,7 +8,7 @@ const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 
 describe("v4.11 tacos bugados + fantasma residual", () => {
   test("rodapé v4.11", () => {
-    expect(app).toContain("GG Bilhar v4.11</p>");
+    expect(app).toContain("GG Bilhar v5.0</p>");
   });
 
   test("rolando, WebGL vivo escondido sempre (não só com quadro congelado)", () => {

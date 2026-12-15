@@ -11,6 +11,9 @@ import {
   Calendar,
   Check,
   ChevronLeft,
+  ChevronRight,
+  LayoutDashboard,
+  Search,
   Clapperboard,
   Coins,
   Crown,
@@ -3358,7 +3361,7 @@ function RouletteTab({ toast, callerId }: { toast: (m: string) => void; callerId
       {rows.map((p, i) => {
         const share = totalChance > 0 ? Math.round((p.chance / totalChance) * 1000) / 10 : 0;
         return (
-          <div key={p.id} className="gg-panel p-3">
+          <div key={p.id} className="gg-panel gg-kpi p-3">
             <div className="flex items-center gap-2">
               <span className="h-6 w-6 shrink-0 rounded-full border border-white/30" style={{ background: p.color }} aria-hidden />
               <p className="min-w-0 flex-1 truncate text-sm font-black">
@@ -3694,7 +3697,7 @@ function AntiXitTab({ callerId, isOwner }: { callerId: number; isOwner: boolean 
       )}
       <ul className="space-y-2">
         {events.map((e) => (
-          <li key={e.id} className="gg-panel p-3">
+          <li key={e.id} className="gg-panel gg-kpi p-3">
             <p className="flex flex-wrap items-center gap-x-2 text-sm font-black">
               <Shield size={14} className="text-red-400" aria-hidden />
               {ANTIXIT_KIND_LABELS[e.kind] ?? e.kind}
@@ -3724,7 +3727,7 @@ function BancoTab({ callerId }: { callerId: number }) {
   const s: SupabaseStatus | undefined = statusQ.data;
 
   const statusCard = (label: string, value: string, ok: boolean | null, hint?: string) => (
-    <div className="gg-panel p-3">
+    <div className="gg-panel gg-kpi p-3">
       <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">{label}</p>
       <p className={`mt-1 flex items-center gap-1.5 text-sm font-black ${ok === null ? "" : ok ? "text-green-300" : "text-amber-300"}`}>
         <span className={`h-2 w-2 shrink-0 rounded-full ${ok === null ? "bg-[var(--dim)]" : ok ? "bg-green-400" : "bg-amber-400"}`} aria-hidden />
@@ -3752,7 +3755,7 @@ function BancoTab({ callerId }: { callerId: number }) {
 
       {statusQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">Conferindo o projeto Supabase…</p>}
       {statusQ.isError && (
-        <div className="gg-panel p-3">
+        <div className="gg-panel gg-kpi p-3">
           <p className="text-sm font-black text-red-300">Não foi possível conferir o status agora.</p>
           <p className="mt-1 text-xs leading-relaxed font-semibold text-[var(--dim)]">
             {statusQ.error instanceof Error ? statusQ.error.message : "Erro desconhecido."} Toque em "Testar
@@ -4745,9 +4748,13 @@ export function AdminScreen({
   toast: (m: string) => void;
   currentProfileId: number;
 }) {
+  // v5.0: Admin repaginado — abre na Visão geral (áreas organizadas
+  // + busca de seções); todas as funções existentes preservadas.
   const [tab, setTab] = useState<
-    "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "fragmentos" | "avisos" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
-  >("jogadores");
+    "inicio" | "jogadores" | "cargos" | "itens" | "recarga" | "premium" | "frases" | "fragmentos" | "avisos" | "passe" | "liga" | "evento" | "economia" | "torneios" | "roleta" | "seguranca" | "banco"
+  >("inicio");
+  const [sectionQuery, setSectionQuery] = useState("");
+  const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // PIN de segurança (Versão 2.47): pedido toda vez que o painel abre.
   // O PIN vive só na memória e é limpo ao sair do painel.
@@ -4806,7 +4813,7 @@ export function AdminScreen({
   // Cargo de admin (v2.77): dono entra com PIN; staff entra direto
   // pelo cargo + sessão, no painel limitado de moderação.
   const isOwner = accessQ.data?.isOwner === true;
-  const panelOpen = isAdmin && (unlocked || !isOwner);
+  const panelOpen = isAdmin && (unlocked || !isOwner) && !mustChangePin;
   const PAGE_SIZE = 20;
   // Busca + paginação de Jogadores (pente fino D-01): manda query/offset/limit
   // para a API nova do servidor. Defensivo: se o servidor ainda responder no
@@ -4866,6 +4873,7 @@ export function AdminScreen({
   // Descrição curta de cada seção — o dono sabe o que cada aba faz sem
   // precisar abrir.
   const TAB_INFO: Record<typeof tab, { title: string; desc: string }> = {
+    inicio: { title: "Visão geral", desc: "Todas as áreas do painel organizadas — toque numa área ou busque pelo nome." },
     jogadores: { title: "Jogadores", desc: isOwner ? "Moedas, diamantes, nível, estatísticas, inventário, reset e exclusão de cada jogador." : "Lista de jogadores para moderação: toque num jogador para banir ou desbanir." },
     cargos: { title: "Cargos / Equipe", desc: "Dar e tirar o cargo de admin (painel limitado de moderação) e o salário mensal em diamantes da equipe." },
     itens: { title: "Loja e Itens", desc: "Crie, edite e remova itens do catálogo da loja — valem na hora no jogo." },
@@ -4883,6 +4891,63 @@ export function AdminScreen({
     seguranca: { title: "Segurança / AntiXit", desc: "Alertas de trapaça do GG AntiXit e troca do PIN do painel." },
     banco: { title: "Banco de dados", desc: "Status da conexão e saúde do banco de dados do jogo." },
   };
+
+  // v5.0: áreas do painel agrupadas por assunto; staff só vê as
+  // áreas de moderação que o cargo libera (permissões preservadas).
+  const ADMIN_AREAS: Array<{ title: string; tabs: Array<{ id: string; icon: React.ReactNode }> }> = [
+    {
+      title: "Jogadores e equipe",
+      tabs: [
+        { id: "jogadores", icon: <Users size={20} aria-hidden /> },
+        ...(isOwner ? [{ id: "cargos" as typeof tab, icon: <Shield size={20} aria-hidden /> }] : []),
+      ],
+    },
+    {
+      title: "Loja e dinheiro",
+      tabs: isOwner
+        ? [
+            { id: "itens", icon: <Package size={20} aria-hidden /> },
+            { id: "recarga", icon: <Banknote size={20} aria-hidden /> },
+            { id: "premium", icon: <Crown size={20} aria-hidden /> },
+            { id: "frases", icon: <MessageCircle size={20} aria-hidden /> },
+            { id: "economia", icon: <Coins size={20} aria-hidden /> },
+          ]
+        : [],
+    },
+    {
+      title: "Jogo e eventos",
+      tabs: [
+        ...(isOwner
+          ? [
+              { id: "passe" as typeof tab, icon: <Crown size={20} aria-hidden /> },
+              { id: "liga" as typeof tab, icon: <Trophy size={20} aria-hidden /> },
+              { id: "evento" as typeof tab, icon: <Gift size={20} aria-hidden /> },
+              { id: "fragmentos" as typeof tab, icon: <Puzzle size={20} aria-hidden /> },
+              { id: "roleta" as typeof tab, icon: <Gift size={20} aria-hidden /> },
+              { id: "avisos" as typeof tab, icon: <Megaphone size={20} aria-hidden /> },
+            ]
+          : []),
+        { id: "torneios", icon: <Trophy size={20} aria-hidden /> },
+      ],
+    },
+    {
+      title: "Sistema",
+      tabs: [
+        { id: "seguranca", icon: <Shield size={20} aria-hidden /> },
+        ...(isOwner ? [{ id: "banco" as typeof tab, icon: <Database size={20} aria-hidden /> }] : []),
+      ],
+    },
+  ].filter((a) => a.tabs.length > 0);
+  const sectionNorm = sectionQuery.trim().toLowerCase();
+  const visibleAreas = ADMIN_AREAS.map((area) => ({
+    ...area,
+    tabs: area.tabs.filter(
+      (t) =>
+        !sectionNorm ||
+        TAB_INFO[t.id as typeof tab].title.toLowerCase().includes(sectionNorm) ||
+        TAB_INFO[t.id as typeof tab].desc.toLowerCase().includes(sectionNorm),
+    ),
+  })).filter((a) => a.tabs.length > 0);
 
   if (!isAdmin) {
     return (
@@ -4971,7 +5036,7 @@ export function AdminScreen({
     );
   }
 
-  if (panelOpen && isOwner && mustChangePin) {
+  if (isAdmin && unlocked && isOwner && mustChangePin) {
     return (
       <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
         <div className="flex items-center gap-3 pt-4 pt-safe">
@@ -4982,23 +5047,45 @@ export function AdminScreen({
             <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
           </h1>
         </div>
-        <PinChangeSection callerId={currentProfileId} toast={toast} forceOpen onChanged={() => setMustChangePin(false)} />
+        <PinChangeSection callerId={currentProfileId} toast={toast} forceOpen onChanged={() => { setMustChangePin(false); void queryClient.invalidateQueries(); }} />
       </div>
     );
   }
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
-      <div className="flex items-center gap-3 pt-4 pt-safe">
-        <button type="button" onClick={requestBack} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
-          <ChevronLeft size={22} />
-        </button>
-        <h1 className="flex flex-1 flex-wrap items-center gap-2 text-xl font-black tracking-wide">
-          <Shield size={21} className="text-[var(--gold)]" aria-hidden /> Painel Admin
-          <span className={`rounded px-1.5 py-0.5 text-[10px] font-black ${isOwner ? "bg-[var(--gold)] text-black" : "bg-[var(--accent)] text-white"}`}>
-            {isOwner ? "DONO" : "ADMIN — MODERAÇÃO"}
-          </span>
-        </h1>
+      <div className="gg-admin-hero mt-4 p-4 pt-safe">
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={requestBack} aria-label="Voltar ao lobby" className="gg-btn-ghost flex h-11 w-11 shrink-0 items-center justify-center">
+            <ChevronLeft size={22} />
+          </button>
+          <h1 className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xl font-black tracking-wide">
+            <Shield size={21} className="shrink-0 text-[var(--gold)]" aria-hidden /> Painel Admin
+            <span className={`rounded px-1.5 py-0.5 text-[10px] font-black whitespace-nowrap ${isOwner ? "bg-[var(--gold)] text-black" : "bg-[var(--accent)] text-white"}`}>
+              {isOwner ? "DONO" : "ADMIN — MODERAÇÃO"}
+            </span>
+          </h1>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
+          {isOwner
+            ? "Controle total do GG Bilhar: jogadores, loja, dinheiro, eventos e segurança — tudo vale na hora."
+            : "Moderação da equipe: jogadores, banimentos, torneios e registro de ações."}
+        </p>
+        <label className="relative mt-3 block">
+          <span className="sr-only">Buscar seção do painel</span>
+          <Search size={17} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--dim)]" aria-hidden />
+          <input
+            type="search"
+            value={sectionQuery}
+            onChange={(e) => {
+              setSectionQuery(e.target.value);
+              if (e.target.value.trim() && tab !== "inicio") requestTab("inicio");
+            }}
+            placeholder="Buscar seção… (ex.: roleta, preços, banir)"
+            className={`${inputCls} pl-10`}
+            autoComplete="off"
+          />
+        </label>
       </div>
       {!isOwner && (
         <p className="mt-2 text-xs leading-relaxed font-semibold text-[var(--dim)]">
@@ -5008,19 +5095,19 @@ export function AdminScreen({
       )}
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-        <div className="gg-panel p-3">
+        <div className="gg-panel gg-kpi p-3">
           <p className="text-lg font-black" title={fmt(totalPlayers)}>{fmtCompact(totalPlayers)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Jogadores</p>
         </div>
         {isOwner ? (
           <>
-            <div className="gg-panel p-3">
+            <div className="gg-panel gg-kpi p-3">
               <p className="flex items-center justify-center gap-1 text-lg font-black text-[var(--gold)]">
                 <Coins size={16} aria-hidden /> <span title={fmt(totalCoins)}>{fmtCompact(totalCoins)}</span>
               </p>
               <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Moedas no jogo</p>
             </div>
-            <div className="gg-panel p-3">
+            <div className="gg-panel gg-kpi p-3">
               <p className="flex items-center justify-center gap-1 text-lg font-black text-sky-200">
                 <Gem size={16} aria-hidden /> <span title={fmt(totalGems)}>{fmtCompact(totalGems)}</span>
               </p>
@@ -5029,11 +5116,11 @@ export function AdminScreen({
           </>
         ) : (
           <>
-            <div className="gg-panel p-3">
+            <div className="gg-panel gg-kpi p-3">
               <p className="text-lg font-black">{profiles.filter((x) => x.role === "admin").length}</p>
               <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Admins na equipe</p>
             </div>
-            <div className="gg-panel p-3">
+            <div className="gg-panel gg-kpi p-3">
               <p className="text-lg font-black text-red-300">
                 {profiles.filter((x) => x.bannedPermanent > 0 || x.bannedUntil > Date.now()).length}
               </p>
@@ -5044,17 +5131,17 @@ export function AdminScreen({
       </div>
 
       <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-        <div className="gg-panel p-3">
+        <div className="gg-panel gg-kpi p-3">
           <p className="text-lg font-black" title={fmt(totalMatches)}>{fmtCompact(totalMatches)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Partidas jogadas</p>
         </div>
-        <div className="gg-panel p-3">
+        <div className="gg-panel gg-kpi p-3">
           <p className="text-lg font-black" title={fmt(totalWins)}>{fmtCompact(totalWins)}</p>
           <p className="text-[11px] font-black tracking-wide text-[var(--dim)] uppercase">Vitórias somadas</p>
         </div>
         <button
           type="button"
-          className="gg-panel p-3"
+          className="gg-panel gg-kpi p-3"
           onClick={() => requestTab("seguranca")}
           aria-label="Ver alertas do GG AntiXit"
         >
@@ -5067,6 +5154,7 @@ export function AdminScreen({
 
       <div className="relative mt-4">
       <div className="flex gap-2 overflow-x-auto pb-1 pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Seções do Painel Admin">
+        {tabBtn("inicio", "Visão geral", <LayoutDashboard size={16} aria-hidden />)}
         {tabBtn("jogadores", "Jogadores", <Users size={16} aria-hidden />)}
         {isOwner && tabBtn("cargos", "Cargos / Equipe", <Shield size={16} aria-hidden />)}
         {isOwner && tabBtn("itens", "Loja e Itens", <Package size={16} aria-hidden />)}
@@ -5130,6 +5218,38 @@ export function AdminScreen({
         <h2 className="font-black">{TAB_INFO[tab].title}</h2>
         <p className="text-xs leading-relaxed font-semibold text-[var(--dim)]">{TAB_INFO[tab].desc}</p>
       </div>
+
+      {tab === "inicio" && (
+        <div className="mt-2">
+          {visibleAreas.length === 0 && (
+            <p className="mt-3 text-sm font-bold text-[var(--dim)]">
+              Nenhuma seção encontrada para “{sectionQuery.trim()}”. Tente “loja”, “roleta” ou “jogadores”.
+            </p>
+          )}
+          {visibleAreas.map((area) => (
+            <section key={area.title} aria-label={area.title}>
+              <p className="gg-section-label mt-5">{area.title}</p>
+              <div className="mt-2.5 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+                {area.tabs.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="gg-panel gg-admin-tile flex items-center gap-3 p-3.5"
+                    onClick={() => requestTab(t.id as typeof tab)}
+                  >
+                    <span className="gg-menu-icon shrink-0">{t.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm leading-tight font-black">{TAB_INFO[t.id as typeof tab].title}</span>
+                      <span className="mt-0.5 block text-[11px] leading-snug font-semibold text-[var(--dim)]">{TAB_INFO[t.id as typeof tab].desc}</span>
+                    </span>
+                    <ChevronRight size={19} className="shrink-0 text-[var(--gold)]" aria-hidden />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
 
       {tab === "jogadores" && (
         <div className="mt-3">

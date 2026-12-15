@@ -2153,6 +2153,13 @@ const matchmakingResponse = z.object({
       level: z.number(),
       photoUrl: z.string(),
       badgeRole: badgeRoleSchema,
+      // v5.0 (versus): taco equipado, liga e retrospecto do adversário
+      // para a tela "adversário encontrado" antes de entrar na mesa.
+      equippedCue: z.string(),
+      leagueDivision: z.number(),
+      leaguePoints: z.number(),
+      wins: z.number(),
+      matches: z.number(),
     })
     .nullable(),
 });
@@ -2314,6 +2321,11 @@ async function matchmakingState(
         level: p.level,
         photoUrl: await photoUrlFor(ctx, p),
         badgeRole: await badgeRoleOf(ctx, p),
+        equippedCue: p.equippedCue,
+        leagueDivision: leagueDivisionOf(p.leaguePoints ?? 0, await getLeagueConfig(ctx)),
+        leaguePoints: p.leaguePoints ?? 0,
+        wins: p.wins,
+        matches: p.matches,
       };
     }
   }
@@ -2352,6 +2364,12 @@ const invitePerson = z.object({
   level: z.number(),
   photoUrl: z.string(),
   badgeRole: badgeRoleSchema,
+  // v5.0 (versus): mesmos dados da tela de adversário no convite.
+  equippedCue: z.string(),
+  leagueDivision: z.number(),
+  leaguePoints: z.number(),
+  wins: z.number(),
+  matches: z.number(),
 });
 
 const inviteResponse = z.object({
@@ -2385,6 +2403,11 @@ async function publicPerson(
     level: p.level,
     photoUrl: await photoUrlFor(ctx, p),
     badgeRole: await badgeRoleOf(ctx, p),
+    equippedCue: p.equippedCue,
+    leagueDivision: leagueDivisionOf(p.leaguePoints ?? 0, await getLeagueConfig(ctx)),
+    leaguePoints: p.leaguePoints ?? 0,
+    wins: p.wins,
+    matches: p.matches,
   };
 }
 

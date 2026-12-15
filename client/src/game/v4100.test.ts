@@ -9,7 +9,7 @@ const preview = readFileSync(join(root, "game/ItemPreview.tsx"), "utf8");
 
 describe("v4.10 tacos fantasmas na rolagem da loja", () => {
   test("rodapé v4.10", () => {
-    expect(app).toContain("GG Bilhar v4.11</p>");
+    expect(app).toContain("GG Bilhar v5.0</p>");
   });
 
   test("rolando, WebGL vivo some e entra o quadro congelado exato", () => {

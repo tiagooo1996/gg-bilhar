@@ -566,3 +566,245 @@ body::after {
    altura inchada da fonte maior (2.5rem a 130% = 52px) */
 .gg-shop-card .gg-btn-gold,
 .gg-shop-card .gg-btn-primary { min-height: 38px; }
+
+/* ================================================================
+   v5.0 — GRANDE ATUALIZAÇÃO "GG NEON ARENA"
+   Salto visual profissional em tudo: fundo de arena com feixes de
+   luz, painéis de vidro com canto cortado, tipografia de jogo,
+   navegação flutuante, loja com palco de luz por raridade, versus
+   cinematográfico e Admin repaginado. Só acabamento e sistemas
+   novos reais — mecânica, física, mira, força, sensibilidade,
+   preços e regras intactos. Pintura barata: fundo em camada fixa
+   única, sombra curta nos cartões repetidos, brilho animado só
+   nos protagonistas (lições v4.7/v4.10 preservadas).
+   ================================================================ */
+:root {
+  --bg: #05030f;
+  --surface: #100826;
+  --surface2: #1a0f3d;
+  --text: #f6f2ff;
+  --dim: #c3b8e8;
+  --border: #4c2f8f;
+  --accent: #a855f7;
+  --gold: #f5c542;
+  --gold-light: #ffe9a8;
+  --cyan: #22d3ee;
+  --blue: #2563eb;
+}
+body { font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+body::after {
+  background:
+    radial-gradient(85% 34% at 50% -4%, rgba(245,197,66,0.26), transparent 55%),
+    radial-gradient(115% 46% at 50% -8%, rgba(139,53,244,0.5), transparent 62%),
+    radial-gradient(65% 36% at -16% 30%, rgba(34,211,238,0.20), transparent 60%),
+    radial-gradient(65% 36% at 116% 58%, rgba(168,85,247,0.30), transparent 60%),
+    repeating-linear-gradient(115deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 90px),
+    radial-gradient(rgba(255,255,255,0.13) 1px, transparent 1.4px),
+    linear-gradient(180deg, #150a38 0%, #08051c 40%, #03020a 100%);
+  background-size: auto, auto, auto, auto, auto, 92px 92px, auto;
+}
+h1, h2 { text-transform: uppercase; letter-spacing: 0.04em; }
+.gg-screen-title {
+  position: relative;
+  padding-bottom: 6px;
+}
+.gg-screen-title::after {
+  content: "";
+  position: absolute; left: 0; bottom: 0;
+  width: 54px; height: 3px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--gold), var(--cyan));
+  box-shadow: 0 0 10px rgba(245,197,66,0.65);
+}
+
+/* Painéis de vidro com canto cortado (assinatura v5) */
+.gg-panel, .gg-panel-solid, .gg-card-round {
+  border-radius: 20px 6px 20px 6px;
+  border: 1.5px solid rgba(245,197,66,0.5);
+  background:
+    linear-gradient(180deg, rgba(255,233,168,0.10), transparent 26%),
+    linear-gradient(155deg, rgba(124,58,237,0.44), rgba(16,8,38,0.97) 58%);
+  box-shadow:
+    inset 0 0 0 1px rgba(185,92,255,0.34),
+    inset 0 1px 0 rgba(255,240,190,0.4),
+    inset 0 -16px 30px rgba(0,0,0,0.4),
+    0 12px 30px rgba(0,0,0,0.55),
+    0 0 22px rgba(139,53,244,0.26);
+}
+.gg-panel-solid {
+  background:
+    linear-gradient(180deg, rgba(255,233,168,0.11), transparent 26%),
+    linear-gradient(155deg, #3b1c82, #120830 58%);
+}
+.gg-card-round { border-radius: 30px 10px 30px 10px; }
+
+/* Botões: corte angular + metal */
+.gg-btn-primary, .gg-btn-gold, .gg-btn-ghost {
+  border-radius: 14px 4px 14px 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.gg-btn-primary {
+  background: linear-gradient(180deg, #e9d5ff 0%, #b06ef7 30%, #7c3aed 66%, #4c1d95 100%);
+  border: 1.5px solid rgba(255,233,168,0.8);
+  box-shadow: 0 7px 20px rgba(139,53,244,0.55), inset 0 1px 0 rgba(255,255,255,0.6), inset 0 -4px 0 rgba(0,0,0,0.3), 0 0 16px rgba(34,211,238,0.18);
+}
+.gg-btn-gold {
+  background: linear-gradient(180deg, #fff7d6 0%, #ffd964 32%, #e2b447 66%, #8a5f04 100%);
+  border: 1.5px solid #fff3c4;
+  box-shadow: 0 7px 20px rgba(226,180,71,0.5), inset 0 1px 0 rgba(255,255,255,0.8), inset 0 -4px 0 rgba(90,55,0,0.34);
+}
+.gg-btn-ghost {
+  background: linear-gradient(180deg, rgba(76,47,143,0.66), rgba(16,8,38,0.95));
+  border: 1.5px solid rgba(185,92,255,0.55);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 5px 14px rgba(0,0,0,0.4);
+}
+button { -webkit-tap-highlight-color: transparent; }
+button:active { filter: brightness(1.1); }
+
+/* Navegação flutuante (dock de vidro) */
+.gg-bottom-nav {
+  left: 10px !important; right: 10px !important; bottom: 10px !important;
+  border-radius: 24px 8px 24px 8px;
+  border: 1.5px solid rgba(245,197,66,0.55) !important;
+  background: linear-gradient(180deg, rgba(38,20,84,0.92), rgba(7,3,26,0.96)) !important;
+  box-shadow: 0 16px 36px rgba(0,0,0,0.65), 0 0 26px rgba(139,53,244,0.4), inset 0 1px 0 rgba(255,240,190,0.35);
+  backdrop-filter: blur(10px);
+}
+.gg-nav-tab { border-radius: 16px 5px 16px 5px; transition: transform 0.12s ease; }
+.gg-nav-tab-active {
+  background: linear-gradient(180deg, #fff3c4, #f5c542 52%, #a87408) !important;
+  box-shadow: 0 6px 18px rgba(226,180,71,0.6), inset 0 1px 0 rgba(255,255,255,0.8), inset 0 -3px 0 rgba(90,55,0,0.32);
+  transform: translateY(-3px);
+}
+@media (prefers-reduced-motion: reduce) { .gg-nav-tab { transition: none; } .gg-nav-tab-active { transform: none; } }
+
+/* Home: herói de arena */
+.gg-hero {
+  border-radius: 28px 8px 28px 8px !important;
+  border: 2px solid rgba(245,197,66,0.9) !important;
+  box-shadow: 0 22px 46px rgba(0,0,0,0.7), 0 0 40px rgba(139,53,244,0.6), 0 0 22px rgba(245,197,66,0.4), inset 0 0 0 1px rgba(34,211,238,0.35) !important;
+}
+.gg-hero img { filter: saturate(1.4) contrast(1.1) brightness(1.05); }
+.gg-play-cta {
+  font-size: 19px; letter-spacing: 0.14em;
+  padding: 12px 34px !important;
+  border-radius: 999px;
+}
+.gg-mode-card { border-color: rgba(245,197,66,0.7); }
+.gg-menu-tile { border-radius: 18px 6px 18px 6px; }
+.gg-menu-tile .gg-menu-icon {
+  display: flex; align-items: center; justify-content: center;
+  width: 46px; height: 46px; border-radius: 999px;
+  background: radial-gradient(circle at 34% 28%, rgba(255,233,168,0.5), rgba(124,58,237,0.55) 55%, rgba(16,8,38,0.95));
+  border: 1.5px solid rgba(245,197,66,0.65);
+  box-shadow: 0 8px 18px rgba(0,0,0,0.5), 0 0 16px rgba(139,53,244,0.45), inset 0 1px 0 rgba(255,255,255,0.4);
+  color: var(--gold-light);
+}
+.gg-wallet-pill {
+  border-radius: 18px 6px 18px 6px !important;
+  background: linear-gradient(180deg, rgba(255,233,168,0.16), rgba(16,8,38,0.97) 55%) !important;
+}
+.gg-section-label {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 12px; font-weight: 900; letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--gold-light);
+}
+.gg-section-label::after {
+  content: ""; flex: 1; height: 1px;
+  background: linear-gradient(90deg, rgba(245,197,66,0.7), rgba(34,211,238,0.35), transparent);
+}
+
+/* Loja: palco de luz + moldura por raridade reforçada */
+.gg-shop-card { border-radius: 20px 6px 20px 6px; }
+.gg-preview-stage {
+  position: relative;
+  background:
+    radial-gradient(75% 62% at 50% 38%, rgba(185,92,255,0.34), transparent 68%),
+    radial-gradient(90% 30% at 50% 102%, rgba(245,197,66,0.22), transparent 70%),
+    linear-gradient(160deg, #241257, #0a0522) !important;
+  box-shadow: inset 0 -18px 26px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,240,190,0.22);
+}
+.gg-rarity-comum { border-color: rgba(180,190,205,0.85); }
+.gg-rarity-raro { border-color: #38bdf8; }
+.gg-rarity-epico { border-color: #f0abfc; }
+.gg-rarity-lendario { border-color: #ffd964; }
+.gg-shop-card::before { height: 6px; z-index: 6; }
+.gg-rarity-lendario::before { height: 7px; }
+
+/* Perfil / vitrine */
+.gg-profile-hero { border-radius: 30px 10px 30px 10px; border: 2px solid rgba(245,197,66,0.85); }
+.gg-showcase-item {
+  border-radius: 16px 5px 16px 5px;
+  border: 1.5px solid rgba(185,92,255,0.5);
+  background:
+    radial-gradient(80% 70% at 50% 30%, rgba(185,92,255,0.3), transparent 70%),
+    linear-gradient(160deg, rgba(124,58,237,0.4), rgba(16,8,38,0.97) 60%);
+  box-shadow: inset 0 1px 0 rgba(255,240,190,0.3), 0 8px 20px rgba(0,0,0,0.5);
+}
+
+/* Coleção / álbum */
+.gg-collection-cell { border-radius: 16px 5px 16px 5px; }
+.gg-collection-locked img, .gg-collection-locked canvas { filter: grayscale(1) brightness(0.45); }
+.gg-progress-track {
+  height: 12px; border-radius: 999px; overflow: hidden;
+  background: rgba(0,0,0,0.55);
+  border: 1px solid rgba(245,197,66,0.45);
+  box-shadow: inset 0 2px 6px rgba(0,0,0,0.7);
+}
+.gg-progress-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #7c3aed, #d946ef 45%, #f5c542);
+  box-shadow: 0 0 14px rgba(217,70,239,0.65);
+  transition: width 0.5s ease;
+}
+@media (prefers-reduced-motion: reduce) { .gg-progress-fill { transition: none; } }
+
+/* Versus cinematográfico (adversário antes da mesa) */
+.gg-versus {
+  background:
+    radial-gradient(90% 42% at 50% -6%, rgba(245,197,66,0.3), transparent 55%),
+    radial-gradient(70% 50% at 0% 40%, rgba(37,99,235,0.45), transparent 62%),
+    radial-gradient(70% 50% at 100% 40%, rgba(220,38,38,0.4), transparent 62%),
+    linear-gradient(180deg, #150a38, #05030f 70%);
+}
+@keyframes gg-vs-in-left { from { transform: translateX(-46px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes gg-vs-in-right { from { transform: translateX(46px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes gg-vs-pop { 0% { transform: scale(0.4) rotate(-8deg); opacity: 0; } 60% { transform: scale(1.18) rotate(2deg); opacity: 1; } 100% { transform: scale(1) rotate(-3deg); opacity: 1; } }
+.gg-vs-left { animation: gg-vs-in-left 0.45s ease-out both; }
+.gg-vs-right { animation: gg-vs-in-right 0.45s ease-out both; }
+.gg-vs-badge { animation: gg-vs-pop 0.55s ease-out 0.25s both; }
+@media (prefers-reduced-motion: reduce) {
+  .gg-vs-left, .gg-vs-right, .gg-vs-badge { animation: none; }
+}
+
+/* Partida: entorno profissional (mesa/mira intactas) */
+.gg-kit-score {
+  border-radius: 999px !important;
+  border: 2px solid #fff3c4 !important;
+  background: linear-gradient(180deg, #fff7d6, #f5c542 58%, #9a6a06) !important;
+  box-shadow: 0 0 26px rgba(245,197,66,0.6), 0 10px 22px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.85) !important;
+}
+.gg-kit-turn {
+  border-radius: 16px 5px 16px 5px !important;
+  border: 1.5px solid rgba(34,211,238,0.75) !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.55), 0 0 22px rgba(34,211,238,0.4), inset 0 1px 0 rgba(255,255,255,0.35) !important;
+}
+
+/* Admin repaginado */
+.gg-admin-hero {
+  border-radius: 24px 8px 24px 8px;
+  border: 2px solid rgba(245,197,66,0.8);
+  background:
+    radial-gradient(80% 100% at 12% 0%, rgba(245,197,66,0.24), transparent 55%),
+    radial-gradient(90% 110% at 100% 0%, rgba(139,53,244,0.55), transparent 60%),
+    linear-gradient(155deg, rgba(124,58,237,0.5), rgba(16,8,38,0.98) 60%);
+  box-shadow: inset 0 0 0 1px rgba(34,211,238,0.3), inset 0 1px 0 rgba(255,240,190,0.4), 0 16px 36px rgba(0,0,0,0.6), 0 0 30px rgba(139,53,244,0.45);
+}
+.gg-admin-tile { border-radius: 18px 6px 18px 6px; text-align: left; }
+.gg-admin-tile:active { transform: scale(0.985); }
+.gg-kpi { border-radius: 18px 6px 18px 6px; }
+input, select, textarea { border-radius: 12px 4px 12px 4px; }
+input:focus, select:focus, textarea:focus {
+  outline: 2px solid rgba(34,211,238,0.75);
+  outline-offset: 1px;
+}

@@ -37,6 +37,7 @@ Home,
 Languages,
 Loader2,
 Lock,
+Layers,
 LogIn,
 Medal,
 Megaphone,
@@ -59,6 +60,7 @@ Shield,
 ShoppingCart,
 Snowflake,
 Sparkles,
+Sparkle,
 Star,
 Swords,
 Target,
@@ -175,7 +177,7 @@ import {
 const FIELDS = actionFields<typeof Actions>();
 
 type GameState = ApiResponse<typeof api, "getState">;
-type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga" | "natal" | "fragmentos";
+type Screen = "lobby" | "shop" | "recarga" | "passe" | "profile" | "ranking" | "tournaments" | "missions" | "achievements" | "ads" | "admin" | "online" | "friends" | "roleta" | "liga" | "natal" | "fragmentos" | "colecao";
 
 // Versão 2.88: todo número exibido no jogo é compacto a partir de
 // 1000 — 1K, 1,5K, 12K, 999K, 1M, 2,5M, 1B (pedido do dono). Uma
@@ -4372,6 +4374,338 @@ function useEventCountdown(endsAt: number, serverNow: number): string {
   return tr("{m}min", { m: Math.max(1, mins) });
 }
 
+
+// ================================================================
+// v5.0 — sistemas novos reais (liberdade do dono): Coleção/Álbum,
+// Primeiros Passos, Vitrine do Dia, Vitrine do Perfil e sons de
+// interface. Tudo lê o estado real do servidor (inventário,
+// partidas, missões) — nada decorativo, economia intacta.
+// ================================================================
+let uiAudioCtx: AudioContext | null = null;
+function playUiClick() {
+  try {
+    if (localStorage.getItem("gg-muted") === "1") return;
+    uiAudioCtx ??= new AudioContext();
+    if (uiAudioCtx.state === "suspended") void uiAudioCtx.resume();
+    const t = uiAudioCtx.currentTime;
+    const osc = uiAudioCtx.createOscillator();
+    const gain = uiAudioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(880, t);
+    osc.frequency.exponentialRampToValueAtTime(520, t + 0.07);
+    gain.gain.setValueAtTime(0.06, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    osc.connect(gain).connect(uiAudioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.1);
+  } catch {
+    // som é enfeite: nunca quebra o toque
+  }
+}
+
+const COLLECTION_CATS: Array<{ id: ShopItem["category"]; label: string }> = [
+  { id: "tacos", label: "Tacos" },
+  { id: "peles", label: "Skins" },
+  { id: "mesas", label: "Mesas" },
+  { id: "molduras", label: "Molduras" },
+  { id: "efeitos", label: "Efeitos" },
+  { id: "bolas", label: "Bolas" },
+];
+
+function collectionItems() {
+  return getShopItems().filter((i) => COLLECTION_CATS.some((c) => c.id === i.category));
+}
+
+function CollectionScreen({ state, back, go }: { state: GameState; back: () => void; go: (s: Screen) => void }) {
+  const [cat, setCat] = useState<ShopItem["category"]>("tacos");
+  const owned = new Set(state.ownedItems);
+  const all = collectionItems();
+  const ownedCount = all.filter((i) => owned.has(i.id)).length;
+  const pct = all.length ? Math.round((ownedCount / all.length) * 100) : 0;
+  const items = all
+    .filter((i) => i.category === cat)
+    .sort((a, b) => Number(owned.has(b.id)) - Number(owned.has(a.id)) || a.price - b.price);
+  const catOwned = items.filter((i) => owned.has(i.id)).length;
+  return (
+    <div className="mx-auto min-h-dvh w-full max-w-3xl px-4 pb-10">
+      <ScreenHeader title={tr("Coleção")} onBack={back} />
+      <div className="gg-panel mt-3 p-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-3xl leading-none font-black">
+              <span className="gg-gold-text">{pct}%</span>
+            </p>
+            <p className="mt-1 text-xs font-black tracking-wide text-[var(--dim)] uppercase">
+              {tr("{a} de {b} itens colecionados", { a: ownedCount, b: all.length })}
+            </p>
+          </div>
+          <Layers size={40} className="text-[var(--gold)]" aria-hidden />
+        </div>
+        <div className="gg-progress-track mt-3" role="progressbar" aria-valuenow={pct} aria-label={tr("Progresso da coleção")}>
+          <div className="gg-progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="mt-3 grid grid-cols-4 gap-1.5 text-center">
+          {(Object.keys(RARITY_LABELS) as Rarity[]).map((r) => {
+            const total = all.filter((i) => i.rarity === r).length;
+            const have = all.filter((i) => i.rarity === r && owned.has(i.id)).length;
+            return (
+              <div key={r} className="rounded-xl bg-black/35 px-1 py-2">
+                <p className="text-sm font-black tabular-nums" style={{ color: RARITY_COLORS[r] }}>
+                  {have}/{total}
+                </p>
+                <p className="text-[10px] font-black tracking-wide uppercase" style={{ color: RARITY_COLORS[r] }}>
+                  {tr(RARITY_LABELS[r])}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2" role="tablist" aria-label={tr("Categorias da coleção")}>
+        {COLLECTION_CATS.map((c) => {
+          const total = all.filter((i) => i.category === c.id).length;
+          const have = all.filter((i) => i.category === c.id && owned.has(i.id)).length;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={cat === c.id}
+              className={(cat === c.id ? "gg-btn-primary" : "gg-btn-ghost") + " flex min-h-11 min-w-0 flex-col items-center justify-center px-0.5 py-2 leading-tight"}
+              onClick={() => setCat(c.id)}
+            >
+              <span className="max-w-full text-[11px] font-black whitespace-nowrap">{tr(c.label)}</span>
+              <span className="text-[10px] font-black opacity-80 tabular-nums">
+                {have}/{total}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-xs font-black tracking-wide text-[var(--dim)] uppercase">
+        {tr("{a} de {b} nesta categoria", { a: catOwned, b: items.length })}
+      </p>
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        {items.map((item) => {
+          const has = owned.has(item.id);
+          const img = ITEM_IMAGES[item.id];
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`gg-panel gg-shop-card gg-rarity-${item.rarity} gg-collection-cell relative overflow-hidden p-1.5 text-left ${has ? "" : "gg-collection-locked"}`}
+              onClick={() => go("shop")}
+              aria-label={has ? itemName(item) : tr("{name} — ainda não colecionado", { name: itemName(item) })}
+            >
+              <span className="gg-preview-stage flex h-[92px] items-center justify-center overflow-hidden rounded-xl">
+                {img ? (
+                  <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" />
+                ) : item.category === "tacos" || item.category === "mesas" ? (
+                  <ItemPreviewLazy item={item} height={92} spin={false} />
+                ) : (
+                  <Sparkle size={30} className="text-[var(--gold)]" aria-hidden />
+                )}
+              </span>
+              {!has && (
+                <span className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white">
+                  <Lock size={13} aria-hidden />
+                </span>
+              )}
+              <span className="mt-1.5 block text-[11px] leading-tight font-black break-words">{has ? itemName(item) : "???"}</span>
+              <span className="block text-[10px] font-black tracking-wide uppercase" style={{ color: RARITY_COLORS[item.rarity] }}>
+                {tr(RARITY_LABELS[item.rarity])} · Rank {rankOf(item)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <button type="button" className="gg-btn-gold mt-4 w-full px-4 py-3 text-sm" onClick={() => go("shop")}>
+        {tr("Completar a coleção na Loja")}
+      </button>
+    </div>
+  );
+}
+
+function FirstStepsCard({ state, go, onPlay }: { state: GameState; go: (s: Screen) => void; onPlay: () => void }) {
+  const { profile } = state;
+  const hideKey = `gg-first-steps-hide-${profile.id}`;
+  const [hidden, setHidden] = useState(() => localStorage.getItem(hideKey) === "1");
+  const steps = [
+    { label: tr("Jogar a primeira partida"), done: profile.matches > 0, run: onPlay },
+    { label: tr("Vencer uma partida"), done: profile.wins > 0, run: onPlay },
+    { label: tr("Coletar uma missão"), done: state.missions.some((m) => m.claimed), run: () => go("missions") },
+    { label: tr("Ter 5 itens na coleção"), done: state.ownedItems.length >= 5, run: () => go("colecao") },
+    { label: tr("Pontuar na Liga GG (online)"), done: state.league.points > 0, run: () => go("online") },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  if (hidden || doneCount >= steps.length) return null;
+  return (
+    <section className="gg-panel mt-3 p-4" aria-label={tr("Primeiros passos")}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-black tracking-wide uppercase">
+          <Sparkles size={17} className="text-[var(--gold)]" aria-hidden /> {tr("Primeiros passos")}
+        </p>
+        <span className="text-xs font-black text-[var(--gold)] tabular-nums">
+          {doneCount}/{steps.length}
+        </span>
+      </div>
+      <div className="gg-progress-track mt-2.5" role="progressbar" aria-valuenow={Math.round((doneCount / steps.length) * 100)} aria-label={tr("Progresso dos primeiros passos")}>
+        <div className="gg-progress-fill" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
+      </div>
+      <ul className="mt-2.5 space-y-1.5">
+        {steps.map((s) => (
+          <li key={s.label}>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2.5 rounded-xl bg-black/30 px-3 py-2 text-left"
+              onClick={s.run}
+              disabled={s.done}
+            >
+              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${s.done ? "bg-green-500 text-white" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                {s.done ? <Check size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+              </span>
+              <span className={`min-w-0 flex-1 text-sm font-bold ${s.done ? "text-[var(--dim)] line-through" : ""}`}>{s.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="mt-2 min-h-11 px-2 text-xs font-black text-[var(--dim)] underline underline-offset-2"
+        onClick={() => {
+          localStorage.setItem(hideKey, "1");
+          setHidden(true);
+        }}
+      >
+        {tr("Esconder primeiros passos")}
+      </button>
+    </section>
+  );
+}
+
+function dailyShowcaseItem(): ShopItem | null {
+  const pool = getShopItems().filter(
+    (i) => (i.category === "tacos" || i.category === "peles") && (i.rarity === "lendario" || i.rarity === "epico") && !i.fragmentOnly && !i.passOnly && !i.eventOnly && !i.rewardOnly,
+  );
+  if (!pool.length) return null;
+  const day = Math.floor(Date.now() / 86_400_000);
+  return pool[day % pool.length] ?? null;
+}
+
+function DailyShowcase({ state, onPick }: { state: GameState; onPick: (item: ShopItem) => void }) {
+  const item = dailyShowcaseItem();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const iv = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(iv);
+  }, []);
+  if (!item) return null;
+  const owned = state.ownedItems.includes(item.id);
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const leftMs = Math.max(0, midnight.getTime() - now);
+  const leftH = Math.floor(leftMs / 3_600_000);
+  const leftM = Math.floor((leftMs % 3_600_000) / 60_000);
+  const img = ITEM_IMAGES[item.id];
+  return (
+    <button
+      type="button"
+      className={`gg-panel gg-shop-card gg-rarity-${item.rarity} relative mt-3 block w-full overflow-hidden text-left`}
+      onClick={() => onPick(item)}
+      aria-label={tr("Vitrine do dia: {name}", { name: itemName(item) })}
+    >
+      <span className="flex items-stretch">
+        <span className="gg-preview-stage flex w-[42%] shrink-0 items-center justify-center overflow-hidden">
+          {img ? (
+            <img src={img} alt="" aria-hidden className="h-[128px] w-full object-contain" loading="lazy" />
+          ) : (
+            <ItemPreviewLazy item={item} height={128} spin={false} />
+          )}
+        </span>
+        <span className="min-w-0 flex-1 p-3.5">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md bg-[var(--gold)] px-1.5 py-0.5 text-[10px] font-black tracking-wide text-black uppercase">
+              {tr("Vitrine do dia")}
+            </span>
+            <span className="text-[11px] font-black text-[var(--dim)] tabular-nums">
+              {tr("Troca em {h}h {m}min", { h: leftH, m: leftM })}
+            </span>
+          </span>
+          <span className="mt-1.5 block text-lg leading-tight font-black break-words">{itemName(item)}</span>
+          <span className="mt-0.5 block text-[11px] font-black tracking-wide uppercase" style={{ color: RARITY_COLORS[item.rarity] }}>
+            {tr(RARITY_LABELS[item.rarity])} · Rank {rankOf(item)}
+          </span>
+          <span className="mt-2 inline-flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
+            {owned ? (
+              tr("Você já tem este item")
+            ) : (
+              <>
+                {item.currency === "gems" ? <Gem size={15} aria-hidden /> : <Coins size={15} aria-hidden />}
+                {fmt(item.price)} · {tr("Ver na loja")}
+              </>
+            )}
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function ProfileShowcase({ state, go }: { state: GameState; go: (s: Screen) => void }) {
+  const { profile } = state;
+  const all = collectionItems();
+  const ownedCount = all.filter((i) => state.ownedItems.includes(i.id)).length;
+  const pct = all.length ? Math.round((ownedCount / all.length) * 100) : 0;
+  const slots = [
+    { label: tr("Taco"), item: itemById(profile.equippedCue) },
+    { label: tr("Mesa"), item: itemById(profile.equippedTable) },
+    { label: tr("Moldura"), item: itemById(profile.equippedFrame) },
+    { label: tr("Bolas"), item: itemById(profile.equippedBalls) },
+  ];
+  return (
+    <section aria-label={tr("Vitrine do perfil")}>
+      <ProfileSectionTitle icon={<Sparkle size={16} aria-hidden />}>{tr("Vitrine")}</ProfileSectionTitle>
+      <div className="grid grid-cols-4 gap-2">
+        {slots.map(({ label, item }) => {
+          const img = ITEM_IMAGES[item.id];
+          return (
+            <button
+              key={label}
+              type="button"
+              className="gg-showcase-item overflow-hidden p-1.5 text-center"
+              onClick={() => go("shop")}
+              aria-label={`${label}: ${itemName(item)}`}
+            >
+              <span className="flex h-[64px] items-center justify-center overflow-hidden rounded-lg">
+                {img ? (
+                  <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" />
+                ) : (
+                  <ItemPreviewLazy item={item} height={64} spin={false} />
+                )}
+              </span>
+              <span className="mt-1 block text-[10px] font-black tracking-wide text-[var(--dim)] uppercase">{label}</span>
+              <span className="block text-[10px] leading-tight font-black break-words">{itemName(item)}</span>
+            </button>
+          );
+        })}
+      </div>
+      <button type="button" className="gg-panel mt-2 flex w-full items-center gap-3 p-3.5 text-left" onClick={() => go("colecao")}>
+        <Layers size={24} className="shrink-0 text-[var(--gold)]" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-black">
+            {tr("Coleção {pct}% completa", { pct })} · {ownedCount}/{all.length}
+          </span>
+          <span className="gg-progress-track mt-1.5 block" role="progressbar" aria-valuenow={pct} aria-label={tr("Progresso da coleção")}>
+            <span className="gg-progress-fill block" style={{ width: `${pct}%` }} />
+          </span>
+        </span>
+        <ChevronRight size={20} className="shrink-0" aria-hidden />
+      </button>
+    </section>
+  );
+}
+
+
 function Lobby({
   state,
   go,
@@ -4570,8 +4904,8 @@ function Lobby({
     badgeTone: "red" | "green" = "red",
     badge2?: number,
   ) => (
-    <button type="button" className="gg-panel relative flex min-w-0 flex-col items-center gap-1.5 px-1 py-3" onClick={onClick}>
-      <span className="text-[var(--gold)]">{icon}</span>
+    <button type="button" className="gg-panel gg-menu-tile relative flex min-w-0 flex-col items-center gap-1.5 px-1 py-3" onClick={onClick}>
+      <span className="gg-menu-icon">{icon}</span>
       <span className="max-w-full text-center text-[11px] leading-tight font-bold tracking-tight">{label}</span>
       {badge !== undefined && badge > 0 && (
         <span className={`absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black text-white ${badgeTone === "green" ? "bg-green-500" : "bg-red-500"}`}>
@@ -4732,6 +5066,8 @@ function Lobby({
         </p>
       )}
 
+      <FirstStepsCard state={state} go={go} onPlay={() => setSheet("8ball")} />
+
       {/* Evento de Natal GG (Versão 2.72): banner do evento com a
           contagem regressiva e o presente do dia; abre a tela do
           evento. Some sozinho quando o evento acaba no servidor. */}
@@ -4850,6 +5186,7 @@ function Lobby({
         </button>
       )}
 
+      <p className="gg-section-label mt-5">{tr("Modos de jogo")}</p>
       {/* second row: 9 Ball beside the weekly tournament */}
       <div className="mt-3 grid grid-cols-2 gap-3">
         <button
@@ -5024,6 +5361,7 @@ function Lobby({
         );
       })()}
 
+      <p className="gg-section-label mt-5">{tr("Explorar")}</p>
       {/* icon dock: every other area is one tap away, icon-first */}
       <div className="mt-3 grid grid-cols-4 gap-2">
         {menuBtn(tr("Torneios"), <Swords size={24} />, () => go("tournaments"))}
@@ -5031,6 +5369,7 @@ function Lobby({
         {menuBtn(tr("Liga"), <Crown size={24} />, () => go("liga"))}
         {menuBtn(tr("Conquistas"), <Award size={24} />, () => go("achievements"), state.achievements.length, "green")}
         {menuBtn(tr("Fragmentos"), <Puzzle size={24} />, () => go("fragmentos"))}
+        {menuBtn(tr("Coleção"), <Layers size={24} />, () => go("colecao"))}
         {menuBtn(tr("Anúncios"), <Clapperboard size={24} />, () => go("ads"))}
         {menuBtn(tr("Amigos"), <Users size={24} />, () => go("friends"), friendsOnline, "green", chatUnread)}
         {menuBtn(tr("Perfil"), <User size={24} />, () => go("profile"))}
@@ -5271,7 +5610,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.11</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.0</p>
         </Modal>
       )}
     </div>
@@ -5287,6 +5626,130 @@ function Lobby({
 // opponent's real identity (name, avatar/photo, level) shows briefly
 // while the table loads. The friend-invite flow is separate and keeps
 // its own "Jogar partida" button.
+
+// v5.0 — tela de versus: o adversário aparece ANTES de entrar na
+// mesa (foto, nome, nível, liga, taco equipado, aposta), com
+// contagem suave. Usada na fila online, no convite e no torneio.
+type VersusPlayer = {
+  name: string;
+  avatar: string;
+  photoUrl?: string;
+  level: number;
+  badgeRole: BadgeRole;
+  equippedCue?: string;
+  leagueDivision?: number;
+  leaguePoints?: number;
+  wins?: number;
+  matches?: number;
+};
+
+const LEAGUE_NAMES_VS = ["Iniciante", "Amador I", "Amador II", "Profissional I", "Profissional II", "Mestre I", "Mestre II", "Lenda GG"];
+
+function VersusSide({ player, side, label }: { player: VersusPlayer; side: "left" | "right"; label: string }) {
+  const cue = player.equippedCue ? itemById(player.equippedCue) : null;
+  const cueImg = cue ? ITEM_IMAGES[cue.id] : undefined;
+  const winRate = player.matches && player.matches > 0 ? Math.round(((player.wins ?? 0) / player.matches) * 100) : null;
+  return (
+    <div className={`${side === "left" ? "gg-vs-left" : "gg-vs-right"} min-w-0 flex-1 text-center`}>
+      <p className={`text-[10px] font-black tracking-[0.22em] uppercase ${side === "left" ? "text-sky-300" : "text-red-300"}`}>{label}</p>
+      <div className="mt-2 flex justify-center">
+        <AvatarBadge avatarKey={player.avatar} size={86} frame="transparent" photoUrl={player.photoUrl || undefined} />
+      </div>
+      <p className="mt-2 text-base leading-tight font-black break-words">
+        <PlayerName name={player.name} badgeRole={player.badgeRole} badgeSize={16} />
+      </p>
+      <p className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[11px] font-black">
+          <Medal size={11} aria-hidden /> {tr("Nv. {level}", { level: fmt(player.level) })}
+        </span>
+        {player.leagueDivision !== undefined && (
+          <span className="inline-flex items-center gap-1 rounded-md border border-[rgba(245,197,66,0.6)] bg-black/40 px-1.5 py-0.5 text-[11px] font-black text-[var(--gold)]">
+            <Crown size={11} aria-hidden /> {tr(LEAGUE_NAMES_VS[player.leagueDivision] ?? "Iniciante")}
+          </span>
+        )}
+      </p>
+      {winRate !== null && (
+        <p className="mt-1.5 text-[11px] font-bold text-[var(--dim)] tabular-nums">
+          {fmt(player.wins ?? 0)} {tr("vitórias")} · {winRate}%
+        </p>
+      )}
+      {cue && (
+        <div className="gg-showcase-item mx-auto mt-3 max-w-[150px] overflow-hidden p-1.5">
+          <span className="flex h-[62px] items-center justify-center overflow-hidden rounded-lg">
+            {cueImg ? (
+              <img src={cueImg} alt="" aria-hidden className="h-full w-full object-contain" />
+            ) : (
+              <ItemPreviewLazy item={cue} height={62} spin={false} />
+            )}
+          </span>
+          <span className="mt-1 block text-[10px] leading-tight font-black break-words">{itemName(cue)}</span>
+          <span className="block text-[9px] font-black tracking-wide uppercase" style={{ color: RARITY_COLORS[cue.rarity] }}>
+            {tr(RARITY_LABELS[cue.rarity])} · Rank {rankOf(cue)}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VersusOverlay({
+  me,
+  opponent,
+  modeLabel,
+  wager,
+  seconds,
+  onEnterNow,
+  onLeave,
+}: {
+  me: VersusPlayer;
+  opponent: VersusPlayer;
+  modeLabel: string;
+  wager?: number | null;
+  seconds: number;
+  onEnterNow: () => void;
+  onLeave: () => void;
+}) {
+  return (
+    <div className="gg-versus fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-label={tr("Adversário encontrado")}>
+      <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-4 pt-10 pb-8">
+        <p className="flex items-center justify-center gap-2 text-center text-sm font-black tracking-[0.28em] text-green-400 uppercase">
+          <Check size={18} aria-hidden /> {tr("Adversário encontrado")}
+        </p>
+        <p className="mt-1 text-center text-xs font-black tracking-widest text-[var(--dim)] uppercase">{modeLabel}</p>
+        <div className="relative mt-8 flex items-start gap-2">
+          <VersusSide player={me} side="left" label={tr("Você")} />
+          <div className="gg-vs-badge z-10 -mx-3 mt-14 flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-[#fff3c4] bg-gradient-to-b from-[#fff7d6] via-[#f5c542] to-[#9a6a06] text-xl font-black text-[#3a2703] shadow-[0_0_34px_rgba(245,197,66,0.75)]">
+            VS
+          </div>
+          <VersusSide player={opponent} side="right" label={tr("Adversário")} />
+        </div>
+        {wager ? (
+          <p className="mx-auto mt-7 inline-flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.65)] bg-black/50 px-4 py-2 text-sm font-black text-[var(--gold)]">
+            <Coins size={16} aria-hidden /> {tr("Aposta: {n} moedas — o vencedor leva", { n: fmt(wager) })}
+          </p>
+        ) : null}
+        <div className="mt-auto pt-10 text-center">
+          <p className="text-sm font-black text-[var(--dim)]" role="status">
+            {tr("Entrando na mesa em {n}…", { n: Math.max(1, seconds) })}
+          </p>
+          <div className="gg-progress-track mx-auto mt-2.5 max-w-xs">
+            <div className="gg-progress-fill" style={{ width: `${Math.min(100, ((4 - seconds) / 4) * 100)}%` }} />
+          </div>
+          <div className="mt-5 flex justify-center gap-2">
+            <button type="button" className="gg-btn-gold inline-flex items-center gap-2 px-7 py-3 text-base" onClick={onEnterNow}>
+              <Play size={18} fill="currentColor" aria-hidden /> {tr("Entrar agora")}
+            </button>
+            <button type="button" className="gg-btn-ghost px-5 py-3 text-sm" onClick={onLeave}>
+              {tr("Sair")}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 type OnlineOpponent = {
   profileId: number;
   name: string;
@@ -5294,6 +5757,11 @@ type OnlineOpponent = {
   level: number;
   photoUrl: string;
   badgeRole: BadgeRole;
+  equippedCue?: string;
+  leagueDivision?: number;
+  leaguePoints?: number;
+  wins?: number;
+  matches?: number;
 };
 
 function OnlineScreen({
@@ -5328,6 +5796,11 @@ function OnlineScreen({
   // vezes (o efeito roda de novo quando o estado muda).
   const autoStartRef = useRef(false);
   const searching = phase === "searching";
+  // v5.0 (versus): adversário na tela por ~4s antes da mesa, com
+  // contagem e botão de entrar agora. Se ele sair, volta pra busca.
+  const [versus, setVersus] = useState<{ opp: OnlineOpponent; mode: GameMode; fromQueue: boolean } | null>(null);
+  const [versusSeconds, setVersusSeconds] = useState(4);
+  const versusStartedRef = useRef(false);
 
   const pollQ = useQuery({
     queryKey: ["matchmaking", profile.id],
@@ -5365,7 +5838,7 @@ function OnlineScreen({
     queryKey: ["live-heartbeat", profile.id],
     queryFn: () => api.getLiveSession({ profileId: profile.id }),
     enabled: phase === "matched",
-    refetchInterval: phase === "matched" ? 5000 : false,
+    refetchInterval: phase === "matched" ? 2000 : false,
   });
   const matchedWager = liveHeartbeatQ.data?.session?.wager ?? null;
   // Aposta online (pente fino A3): fórmula do servidor — nível² + 40×nível
@@ -5457,10 +5930,52 @@ function OnlineScreen({
   useEffect(() => {
     if (phase === "matched" && opponent && !autoStartRef.current) {
       autoStartRef.current = true;
-      void startAgainst(opponent, mode);
+      versusStartedRef.current = false;
+      setVersusSeconds(4);
+      setVersus({ opp: opponent, mode, fromQueue: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, opponent, mode]);
+
+  const enterVersusNow = () => {
+    if (!versus || versusStartedRef.current) return;
+    versusStartedRef.current = true;
+    const { opp, mode: m } = versus;
+    setVersus(null);
+    void startAgainst(opp, m);
+  };
+  const leaveVersus = () => {
+    versusStartedRef.current = true;
+    setVersus(null);
+    autoStartRef.current = false;
+    cancelSearch();
+    toast(tr("Você saiu antes da partida começar."));
+  };
+  useEffect(() => {
+    if (!versus) return;
+    if (versusSeconds <= 0) {
+      enterVersusNow();
+      return;
+    }
+    const t = window.setTimeout(() => setVersusSeconds((x) => x - 1), 1000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versus, versusSeconds]);
+  // adversário saiu durante o versus: sessão abandonada -> volta pra busca limpo
+  useEffect(() => {
+    if (!versus?.fromQueue) return;
+    const status = liveHeartbeatQ.data?.session?.status;
+    if (status === "abandoned" || status === "finished") {
+      versusStartedRef.current = true;
+      setVersus(null);
+      autoStartRef.current = false;
+      setOpponent(null);
+      setPhase("searching");
+      toast(tr("O adversário saiu. Voltando para a busca…"));
+      join.mutate(mode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveHeartbeatQ.data?.session?.status, versus]);
 
   // ---------------------------------------------------- convite de amigo --
   // Versão 2.15: "Convidar amigo" creates a short code on the server; the
@@ -5538,7 +6053,7 @@ function OnlineScreen({
     },
     onSuccess: ({ res, mode: m }) => {
       setJoinError("");
-      if (res.opponent) startAgainst(res.opponent, m);
+      if (res.opponent) { versusStartedRef.current = false; setVersusSeconds(4); setVersus({ opp: res.opponent, mode: m, fromQueue: false }); }
       else toast(tr("Convite aceito!"));
     },
     onError: (e) => setJoinError(e instanceof Error ? tr(e.message) : tr("Erro ao aceitar o convite.")),
@@ -5794,7 +6309,7 @@ function OnlineScreen({
               <button
                 type="button"
                 className="gg-btn-gold inline-flex items-center gap-1.5 px-5 py-2.5 text-sm"
-                onClick={() => invite.guest && startAgainst(invite.guest, invite.mode ?? "8ball")}
+                onClick={() => { if (invite.guest) { versusStartedRef.current = false; setVersusSeconds(4); setVersus({ opp: invite.guest, mode: invite.mode ?? "8ball", fromQueue: false }); } }}
                 disabled={liveStarting}
               >
                 <Play size={15} fill="currentColor" aria-hidden /> {liveStarting ? tr("Abrindo partida…") : tr("Jogar partida")}
@@ -5860,6 +6375,28 @@ function OnlineScreen({
           )}
         </div>
       </div>
+      {versus && (
+        <VersusOverlay
+          me={{
+            name: profile.name,
+            avatar: profile.avatar,
+            photoUrl: profile.photoUrl,
+            level: profile.level,
+            badgeRole: badgeRoleOfProfile(profile),
+            equippedCue: profile.equippedCue,
+            leagueDivision: state.league.division,
+            leaguePoints: state.league.points,
+            wins: profile.wins,
+            matches: profile.matches,
+          }}
+          opponent={versus.opp}
+          modeLabel={versus.mode === "9ball" ? "9 Ball" : "8 Ball"}
+          wager={matchedWager?.amount ?? wagerEstimate}
+          seconds={versusSeconds}
+          onEnterNow={enterVersusNow}
+          onLeave={leaveVersus}
+        />
+      )}
     </div>
   );
 }
@@ -6365,7 +6902,7 @@ function ScreenHeader({ title, onBack, right }: { title: string; onBack: () => v
       <button type="button" onClick={onBack} aria-label={tr("Voltar ao lobby")} className="gg-btn-ghost flex h-11 w-11 items-center justify-center">
         <ChevronLeft size={22} />
       </button>
-      <h1 className="flex-1 text-xl font-black tracking-wide">{title}</h1>
+      <h1 className="gg-screen-title min-w-0 flex-1 text-xl font-black tracking-wide">{title}</h1>
       {right}
     </div>
   );
@@ -7058,7 +7595,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // o avatar/efeito não tinha fundo) e o selo só aparecia nas skins.
     if (item.category === "tacos")
       return (
-        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <ItemPreviewLazy item={item} height={185} />
         </div>
       );
@@ -7067,7 +7604,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // (owner: "a foto da esfera tá muito grande no inventário")
     if (item.category === "avatares" && item.avatarKey) {
       return (
-        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <AvatarBadge avatarKey={item.avatarKey} size={96} />
         </div>
       );
@@ -7076,7 +7613,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // Preta Premium tinha imagem estática e era a única que não girava
     if (item.category === "mesas")
       return (
-        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <ItemPreviewLazy item={item} height={185} />
         </div>
       );
@@ -7089,7 +7626,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     if (item.category === "fotos" && img)
       return (
         <div
-          className="flex aspect-square w-full items-center justify-center"
+          className="gg-preview-stage flex aspect-square w-full items-center justify-center"
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         >
           <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="h-full w-full object-contain" loading="lazy" />
@@ -7097,7 +7634,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       );
     if (item.category === "peles" && !img)
       return (
-        <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <ItemPreviewLazy item={item} height={185} spin={false} />
         </div>
       );
@@ -7108,7 +7645,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
         // pontas). Skins têm a mesma altura das skins sem arte (170px) e a
         // borda da arte estática esmaece no fundo do card — sem emenda preta.
         <div
-          className="flex h-[185px] w-full items-center justify-center"
+          className="gg-preview-stage flex h-[185px] w-full items-center justify-center"
           style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         >
           <img
@@ -7126,7 +7663,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // conteúdo inteiro (6*27+28 = 190px) — com 140px as bolas 11–15
       // invadiam o nome do item (bug reportado pelo dono)
       return (
-        <div className="flex h-[185px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="gg-preview-stage flex h-[185px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <BallSetDots item={item} height={185} />
         </div>
       );
@@ -7136,13 +7673,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // forma do efeito (chama, floco, neve, raio, estrela, diamante);
       // "Sem Efeito" mostra o caminho vazio com selo de desligado
       return (
-        <div className="flex h-[185px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
           <FxTrailPreview item={item} height={185} />
         </div>
       );
     }
     return (
-      <div className="flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+      <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
         <AvatarBadge avatarKey={profile.avatar} size={96} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
       </div>
     );
@@ -7153,6 +7690,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       <ScreenHeader title={tr("Loja")} onBack={back} />
       <WalletRow state={state} goRecharge={goRecharge} />
       <PremiumShopSection state={state} toast={toast} />
+      <DailyShowcase state={state} onPick={(item) => { setCurrency(item.currency === "gems" ? "gems" : "coins"); setTab(item.category); setSelected(item); }} />
       {/* currency split (Versão 2.35): two big parts — Moedas and
           Diamantes — and the category tabs below filter inside the
           chosen part. Items always run comum → lendário in each part. */}
@@ -10650,6 +11188,7 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       </div>
 
       <WalletBar coins={profile.coins} gems={profile.gems} onRecharge={() => go("recarga")} />
+      <ProfileShowcase state={state} go={go} />
       <UsedCueCard cueId={profile.equippedCue} onDetails={() => go("shop")} />
       <MedalsTrophiesCard medals={state.medals} wins={profile.wins} />
       <StatsRow wins={profile.wins} losses={profile.losses} winRate={winRate} />
@@ -11656,6 +12195,21 @@ function TournamentsScreen({
   const playersQ = useQuery({ queryKey: ["players"], queryFn: () => api.listPlayers({}) });
   const [enteringId, setEnteringId] = useState<number | null>(null);
   const [startingLive, setStartingLive] = useState(false);
+  // v5.0 (versus no torneio): mostra o adversário da chave antes da mesa
+  const [tVersus, setTVersus] = useState<{ opp: VersusPlayer; launch: LaunchInfo } | null>(null);
+  const [tVersusSeconds, setTVersusSeconds] = useState(4);
+  useEffect(() => {
+    if (!tVersus) return;
+    if (tVersusSeconds <= 0) {
+      const launch = tVersus.launch;
+      setTVersus(null);
+      startMatch(launch);
+      return;
+    }
+    const t = window.setTimeout(() => setTVersusSeconds((x) => x - 1), 1000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tVersus, tVersusSeconds]);
 
   const enter = useMutation({
     mutationFn: async (tournamentId: number) => {
@@ -11717,10 +12271,20 @@ function TournamentsScreen({
       config.opponentBadgeRole = opp.badgeRole;
       config.live = true;
       applyMatchBalls(config, session.matchBallsId);
-      startMatch({
-        config,
-        live: { sessionId: session.sessionId },
-        tournament: { id: joinedActive.id, stage },
+      setTVersusSeconds(4);
+      setTVersus({
+        opp: {
+          name: opp.name,
+          avatar: opp.avatar,
+          photoUrl: opp.photoUrl,
+          level: opp.level,
+          badgeRole: opp.badgeRole,
+        },
+        launch: {
+          config,
+          live: { sessionId: session.sessionId },
+          tournament: { id: joinedActive.id, stage },
+        },
       });
     } catch (e) {
       toast(e instanceof Error ? tr(e.message) : tr("Não foi possível abrir a partida do torneio."));
@@ -11880,6 +12444,28 @@ function TournamentsScreen({
           </div>
         </>
       )}
+      {tVersus && (
+        <VersusOverlay
+          me={{
+            name: profile.name,
+            avatar: profile.avatar,
+            photoUrl: profile.photoUrl,
+            level: profile.level,
+            badgeRole: badgeRoleOfProfile(profile),
+            equippedCue: profile.equippedCue,
+            leagueDivision: state.league.division,
+            leaguePoints: state.league.points,
+            wins: profile.wins,
+            matches: profile.matches,
+          }}
+          opponent={tVersus.opp}
+          modeLabel={tr("Torneio · 8 Ball")}
+          wager={null}
+          seconds={tVersusSeconds}
+          onEnterNow={() => { const launch = tVersus.launch; setTVersus(null); startMatch(launch); }}
+          onLeave={() => setTVersus(null)}
+        />
+      )}
     </div>
   );
 }
@@ -11955,6 +12541,16 @@ function AppShell() {
     window.scrollTo(0, 0);
   }, [screen]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  // v5.0: sons de interface (clique curto gerado, sem arquivo) —
+  // respeitam o interruptor de som existente (gg-muted).
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const el = (e.target as HTMLElement).closest("button, a");
+      if (el && !(el as HTMLButtonElement).disabled) playUiClick();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
   const toastTimer = useRef<number | undefined>(undefined);
   const toast = (m: string) => {
     setToastMsg(m);
@@ -12240,6 +12836,9 @@ function AppShell() {
           goRecharge={() => setScreen("recarga")}
           goFragments={() => setScreen("fragmentos")}
         />
+      )}
+      {screen === "colecao" && (
+        <CollectionScreen state={state} back={() => setScreen("lobby")} go={setScreen} />
       )}
       {screen === "fragmentos" && (
         <FragmentsScreen state={state} back={() => setScreen("lobby")} toast={toast} goRecharge={() => setScreen("recarga")} go={setScreen} />
