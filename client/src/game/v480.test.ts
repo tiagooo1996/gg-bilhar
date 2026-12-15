@@ -7,7 +7,7 @@ const app = readFileSync(join(root, "App.tsx"), "utf8");
 
 describe("v4.8 stats sem barra atravessando o rótulo (prints do Tiago)", () => {
   test("rodapé v4.8", () => {
-    expect(app).toContain("GG Bilhar v5.2</p>");
+    expect(app).toContain("GG Bilhar v5.3</p>");
   });
 
   test("StatBars em grade com coluna de rótulo larga p/ fonte maior", () => {

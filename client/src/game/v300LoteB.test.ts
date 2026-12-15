@@ -117,7 +117,7 @@ describe("4. falta de tabela (8 e 9 Ball)", () => {
   });
 
   test("resolve8 e resolve9 aplicam com aviso PT/EN", () => {
-    const occurrences = engine.split("Falta: nenhuma bola tocou a tabela depois do toque").length - 1;
+    const occurrences = engine.split("Falta: sem tabela após o toque").length - 1;
     expect(occurrences).toBe(2);
     expect(i18n).toContain("Foul: no ball reached a rail after contact");
     expect(app).toContain("nenhuma bola encaçapar nem tocar a tabela");
@@ -228,7 +228,7 @@ describe("9. grupos/8 padrão e respot sem sobreposição", () => {
   });
 
   test("8 na saída volta para a mesa (não é vitória relâmpago)", () => {
-    expect(engine).toContain("Bola 8 na saída volta para a mesa");
+    expect(engine).toContain("Bola 8 voltou à mesa");
     expect(engine).not.toContain("vitória relâmpago");
     expect(i18n).toContain("8 ball on the break goes back on the table");
   });

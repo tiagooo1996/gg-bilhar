@@ -970,3 +970,35 @@ button, [role="button"] { min-width: 0; max-width: 100%; }
   .gg-match-plate-active, .gg-ball-tray-eight, .gg-match-timer-danger, .gg-ability-ready { animation: none; }
   .gg-match-timer-fill { transition: none; }
 }
+
+/* ================================================================
+   v5.3 — partida travando/piscando + frase longa mudando a mesa
+   (vídeo do Tiago). Causas: animação de box-shadow repintando as
+   placas a cada frame, faixa de aviso com altura variável (mesa
+   redimensionava + framebuffer realocado = piscada) e barra do
+   timer animando width. Agora: brilho estático + pulso só de
+   opacity (compositor), faixa com altura fixa e texto em até
+   2 linhas, barra do timer em transform. Visual premium mantido.
+   ================================================================ */
+.gg-match-plate { transition: opacity 0.35s ease, border-color 0.35s ease; }
+.gg-match-plate-active {
+  border-color: #ffd964;
+  box-shadow: inset 0 0 0 1px rgba(255,217,100,0.75), inset 0 1px 0 rgba(255,240,190,0.8), 0 0 20px rgba(245,197,66,0.65), 0 10px 24px rgba(0,0,0,0.6);
+  animation: none;
+}
+.gg-match-plate-active::before { animation: gg-match-glow-pulse 1.6s ease-in-out infinite; }
+@keyframes gg-match-glow-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.gg-match-plate-waiting { filter: none; opacity: 0.82; }
+.gg-ball-tray-eight { animation: none; }
+.gg-match-timer-danger { animation: none; box-shadow: 0 0 16px rgba(239,68,68,0.65), 0 8px 18px rgba(0,0,0,0.55); }
+.gg-ability-ready { animation: gg-ability-pulse 1.3s ease-in-out infinite; box-shadow: 0 0 18px rgba(245,197,66,0.75); }
+@keyframes gg-ability-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+.gg-match-timer-fill { width: 100%; transform-origin: left center; transition: transform 0.9s linear; }
+.gg-match-notice-text {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.gg-match-root .gg-btn-gold::after, .gg-match-root .gg-btn-primary::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .gg-match-plate-active::before, .gg-ability-ready { animation: none; }
+}

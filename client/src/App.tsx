@@ -2858,6 +2858,7 @@ function GameScreen({
         return;
       }
       lastTickPerf = now;
+      const hud = hudRef.current;
       if (!hud || hud.gameOver || localDeadlinePerfRef.current <= 0) return;
       const secs = localTurnSecondsLeft(localDeadlinePerfRef.current, now);
       if (secs !== timeLeftRef.current) {
@@ -2892,7 +2893,7 @@ function GameScreen({
     };
     // hud entra por referência: o tick lê sempre o estado mais novo
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, gameKey, paused, hud, tutorialOpen]);
+  }, [isLive, gameKey, paused, tutorialOpen]);
 
   // v2.68 (cronômetro travado num aparelho e certo no outro) +
   // v2.77 (amigo do dono: "o cronômetro não se mexe"): a contagem é
@@ -3270,7 +3271,7 @@ function GameScreen({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col"
+      className="gg-match-root fixed inset-0 z-40 flex flex-col"
       style={{
         overflowX: "clip",
         background:
@@ -3344,7 +3345,7 @@ function GameScreen({
             <span className="gg-match-timer-bar w-full" aria-hidden>
               <span
                 className={`gg-match-timer-fill block ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "gg-match-timer-fill-danger" : ""}`}
-                style={{ width: `${Math.max(0, Math.min(100, (timeLeft / 45) * 100))}%` }}
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, timeLeft / 45))})` }}
               />
             </span>
           </span>
@@ -3356,9 +3357,9 @@ function GameScreen({
           dois antes e durante a partida — "Jogo X de 3" é a série da
           revanche (aposta dobra a cada jogo). Partida de torneio não
           tem aposta: mostra o torneio e a fase. */}
-      {isLive && liveView && (liveView.wager || liveView.tournament) && !gameOver && (
-        <div className="flex justify-center px-2 pt-1">
-          <span className="flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.75)] px-3 py-1.5 text-[11px] leading-none font-black whitespace-nowrap text-[var(--gold)]" style={{ background: "linear-gradient(155deg, rgba(245,197,66,0.22), rgba(13,6,32,0.96) 55%)", boxShadow: "0 6px 16px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.18)" }}><Coins size={13} aria-hidden />
+      {isLive && liveView && (liveView.wager || liveView.tournament) && (
+        <div className="flex shrink-0 items-start justify-center px-2 pt-1" style={{ height: 34 }} aria-hidden={gameOver}>
+          <span className="flex items-center gap-1.5 rounded-full border border-[rgba(245,197,66,0.75)] px-3 py-1.5 text-[11px] leading-none font-black whitespace-nowrap text-[var(--gold)]" style={{ visibility: gameOver ? "hidden" : "visible", background: "linear-gradient(155deg, rgba(245,197,66,0.22), rgba(13,6,32,0.96) 55%)", boxShadow: "0 6px 16px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.18)" }}><Coins size={13} aria-hidden />
             {liveView.wager
               ? tr("Aposta: {n} moedas • Jogo {g} de 3", { n: fmt(liveView.wager.amount), g: liveView.wager.game })
               : tr("Torneio • {stage}", { stage: tr(STAGE_LABELS[liveView.tournament!.stage] ?? "Fase do torneio") })}
@@ -3382,10 +3383,10 @@ function GameScreen({
         // ALTURA FIXA de 2 linhas (aviso inteiro, sem corte, como na
         // v2.83) e fica reservada mesmo no fim da partida: a mesa não
         // muda mais de tamanho nem de lugar entre uma vez e outra.
-        <div className="flex shrink-0 px-2 pt-1" style={{ minHeight: 46 }}>
+        <div className="flex shrink-0 px-2 pt-1" style={{ height: 50 }}>
           {!gameOver && (
           <div
-            className="gg-kit-turn flex h-full w-full min-w-0 items-center justify-center rounded-2xl px-2.5 py-1.5"
+            className="gg-kit-turn flex h-full w-full min-w-0 items-center justify-center overflow-hidden rounded-2xl px-2.5 py-1"
             style={{
               background: "linear-gradient(155deg, rgba(37,99,235,0.55), rgba(13,6,32,0.96) 58%)",
               border: "1px solid rgba(96,165,250,0.65)",
@@ -3400,7 +3401,7 @@ function GameScreen({
               // v2.85: key pelo texto — aviso novo monta limpo, sem
               // fantasma do anterior (um aviso por vez, PT/EN)
               key={`${chatPhrase ?? ""}|${hud.message}|${hud.subMessage}|${hud.turn}`}
-              className="text-center text-[12px] leading-snug font-bold break-words text-white"
+              className="gg-match-notice-text min-w-0 text-center text-[12px] leading-snug font-bold break-words text-white"
               style={{ textShadow: "0 1px 2px rgba(0,0,0,0.35)" }}
             >
               {chatPhrase ??
@@ -3413,7 +3414,7 @@ function GameScreen({
                     : isLive
                       ? tr("Vez de {name}", { name: cfg.opponentName })
                       : tr("A IA está pensando…"))) +
-                  (!chatPhrase && hud.subMessage && tr(hud.message).length + tr(hud.subMessage).length <= 72 ? ` · ${tr(hud.subMessage)}` : "")}
+                  (!chatPhrase && hud.subMessage && tr(hud.message).length + tr(hud.subMessage).length <= 46 ? ` · ${tr(hud.subMessage)}` : "")}
             </p>
           </div>
           )}
@@ -5581,7 +5582,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.2</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.3</p>
         </Modal>
       )}
     </div>

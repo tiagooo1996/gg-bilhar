@@ -14,7 +14,7 @@ const server = readFileSync(join(root, "../../server/src/actions.ts"), "utf8");
 
 describe("v5.2 cabeçalho da partida premium", () => {
   test("rodapé v5.2", () => {
-    expect(app).toContain("GG Bilhar v5.2</p>");
+    expect(app).toContain("GG Bilhar v5.3</p>");
   });
   test("placas premium espelhadas com vez inconfundível", () => {
     expect(theme).toContain(".gg-match-plate-me");
@@ -48,7 +48,7 @@ describe("v5.2 cabeçalho da partida premium", () => {
   test("medalha central: placar + timer integrado com barra", () => {
     expect(app).toContain("gg-match-medallion");
     expect(app).toContain("gg-match-timer-fill");
-    expect(app).toContain("(timeLeft / 45) * 100");
+    expect(app).toContain("scaleX(${Math.max(0, Math.min(1, timeLeft / 45))})");
     // timer saiu da coluna lateral (um só na tela)
     expect(app.match(/role="timer"/g)?.length).toBe(1);
   });

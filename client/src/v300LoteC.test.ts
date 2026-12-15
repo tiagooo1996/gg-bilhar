@@ -101,7 +101,7 @@ describe("v3.0 lote C — correções da auditoria UI", () => {
     expect(app).toContain('"80px minmax(20px,1fr) 20px"'); // v4.8: coluna de rótulo larga p/ fonte maior, barra nunca sobrepõe
   });
   test("faixa de aviso da partida legível e flexível", () => {
-    expect(app).toContain("minHeight: 46"); // v5.2
+    expect(app).toContain("height: 50"); // v5.2
     expect(app).toContain("text-[12px] leading-snug");
   });
   test("anúncio recompensado adota startAdView (nonce) sem quebrar o fluxo", () => {

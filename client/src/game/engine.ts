@@ -448,7 +448,7 @@ function makeBallTexture(
       // Faixa no meio e calotas brancas nas pontas (v2.71) — pente
       // fino B-A4: faixa um pouco mais larga para aparecer em volta
       // do disco do número, que encolheu.
-      g.fillRect(0, 66, 512, 124);
+      g.fillRect(0, 84, 512, 88); // v5.3: faixa estreita — listrada não parece lisa
     }
     // Número grande (pedido do dono 12/12) com disco menor (pente
     // fino B-A4: o disco dominava e lisa parecia listrada). A fonte
@@ -508,7 +508,7 @@ function makeBallCapTexture(
     g.clip();
     g.fillStyle = color;
     // faixa larga o bastante para aparecer dos dois lados do disco
-    g.fillRect(0, 58, 256, 140);
+    g.fillRect(0, 84, 256, 88); // v5.3: branco grande nas calotas, faixa no meio
     g.restore();
   } else {
     // anel externo na cor pura só nas lisas; nas listradas ele
@@ -518,9 +518,13 @@ function makeBallCapTexture(
     g.strokeStyle = color;
     g.stroke();
   }
+  circle(120);
+  g.lineWidth = 7;
+  g.strokeStyle = "rgba(255,255,255,0.92)"; // v5.3: aro claro separa a bola do feltro (vermelha no vermelho)
+  g.stroke();
   circle(122);
-  g.lineWidth = 5;
-  g.strokeStyle = "rgba(8,10,18,0.65)";
+  g.lineWidth = 3;
+  g.strokeStyle = "rgba(8,10,18,0.8)";
   g.stroke();
   // Pente fino B-A4: o disco de 61% dominava a bola — lisa virava
   // "branca com anel" e listrada perdia a faixa, Neon ficava pálido
@@ -530,14 +534,14 @@ function makeBallCapTexture(
   // o número não volta a ficar pequeno/apagado, quem encolhe é o
   // branco em volta dele. Sobra anel colorido grosso nas lisas e
   // branco+faixa larga nas listradas — grupo se lê de relance.
-  circle(62);
+  circle(60);
   g.fillStyle = disc;
   g.fill();
   g.lineWidth = 6;
   g.strokeStyle = "rgba(10,10,16,0.65)";
   g.stroke();
   g.fillStyle = "#0a0a10";
-  g.font = `900 ${n >= 10 ? 94 : 118}px Arial, sans-serif`;
+  g.font = `900 ${n >= 10 ? 98 : 124}px Arial, sans-serif`; // v5.3: número maior
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.fillText(String(n), 128, 133, 112);
@@ -937,6 +941,10 @@ export function makeFeltTexture(color: string, pattern?: FeltPattern): THREE.Can
     // na cor da mesa na borda da área de jogo, mais fino e quieto.
     const img = ensureFeltAsset(feltAssetUrl);
     if (img) g.drawImage(img, 0, 0, 1024, 512);
+    // v5.3: véu DEPOIS da textura do dono — a Vermelha Fogo vinha
+    // vermelhão estourado e engolia as bolas vermelhas (3/7/11/15)
+    g.fillStyle = pattern === "vermelha-fogo" ? "rgba(46,2,10,0.42)" : "rgba(4,6,24,0.16)";
+    g.fillRect(0, 0, 1024, 512);
     const accent = TABLE_ACCENT[pattern!]!;
     g.save();
     g.strokeStyle = accent;
@@ -1788,9 +1796,13 @@ export class PoolGame {
     const nav = navigator as Navigator & { deviceMemory?: number };
     const weakDevice = (nav.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
     this.qualityTier = weakDevice ? 1 : 0;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, weakDevice ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, weakDevice ? 1.25 : 1.5)); // v5.3: menos pixel, mesma leitura
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // v5.3: sombra atualiza em frames alternados (metade do custo,
+    // invisível a olho) — o mapa inteiro era redesenhado todo frame
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.NeutralToneMapping; // v2.84: ACES dessaturava a cena (cores pálidas)
     this.renderer.toneMappingExposure = 1.12;
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 60);
@@ -1873,7 +1885,7 @@ export class PoolGame {
     const key = new THREE.DirectionalLight(0xfff6e8, 2.35);
     key.position.set(2.2, 4.4, 1.6);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024); // v2.68: 2048 era exagero para a mesa no celular
+    key.shadow.mapSize.set(768, 768); // v5.3: sombra macia igual, metade do custo
     this.keyLight = key;
     key.shadow.camera.left = -2.4;
     key.shadow.camera.right = 2.4;
@@ -2002,8 +2014,9 @@ export class PoolGame {
     });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0x171c22, roughness: 0.42, metalness: 0.82, envMapIntensity: 0.28 }); // v2.84: metal escuro embutido, sem placa cinzenta clara
     const accent = this.cfg.feltPattern ? TABLE_ACCENT[this.cfg.feltPattern] : undefined;
+    // v5.3: emissive do filete contido (neon parecia piscar)
     const goldMat = accent
-      ? new THREE.MeshStandardMaterial({ color: new THREE.Color(accent), emissive: new THREE.Color(accent), emissiveIntensity: 0.85, roughness: 0.3, metalness: 0.2 })
+      ? new THREE.MeshStandardMaterial({ color: new THREE.Color(accent), emissive: new THREE.Color(accent), emissiveIntensity: 0.32, roughness: 0.3, metalness: 0.2 })
       : new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.28, metalness: 1 });
     const leatherMat = new THREE.MeshStandardMaterial({ color: 0x17110c, roughness: 0.85 });
 
@@ -2315,12 +2328,12 @@ export class PoolGame {
     for (let n = 0; n <= 15; n++) {
       // v2.69: a 8 é preta — o neon dela é violeta, senão o halo some.
       const neonColor = n === 8 ? "#8b5cf6" : (ballColors[n] ?? "#ffffff");
-      const mat = new THREE.MeshPhysicalMaterial({
+      // v5.3: Standard (sem clearcoat físico) — 16 bolas com
+      // material físico pesavam no celular; o cap manda na leitura
+      const mat = new THREE.MeshStandardMaterial({
         map: makeBallTexture(n, ballColors, ballDisc),
-        roughness: neon ? 0.16 : 0.1,
+        roughness: neon ? 0.2 : 0.16,
         metalness: 0,
-        clearcoat: neon ? 0.65 : 0.9,
-        clearcoatRoughness: 0.12,
         // menos reflexo do ambiente sobre a cor: o clearcoat/env forte
         // esbranquiçava as bolas na mesa azul clara (v2.70)
         envMapIntensity: neon ? 0.45 : 0.75,
@@ -2346,7 +2359,7 @@ export class PoolGame {
             depthWrite: false,
           }),
         );
-        cap.rotation.x = -Math.PI / 2;
+        cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2); // v5.3: número em pé p/ a câmera (estava deitado)
         cap.renderOrder = 5;
         cap.visible = false;
         this.scene.add(cap);
@@ -6298,14 +6311,14 @@ export class PoolGame {
       if (myGroup && fg !== myGroup) {
         // v4.9: exceção só se o grupo JÁ estava limpo antes da tacada
         if (!(rec.firstHit === 8 && this.clearedBeforeShot)) {
-          foul = tr("Falta: acertou primeiro a bola do adversário");
+          foul = tr("Falta: bola do adversário primeiro");
         }
       } else if (!myGroup && rec.firstHit === 8) {
         // mesa aberta: a 8 não é bola de ninguém ainda — acertar ela
         // primeiro é falta (padrão), salvo se só ela restar (antes da
         // tacada — v4.9)
         if (!this.clearedBeforeShot) {
-          foul = tr("Falta: acertou primeiro a bola 8 na mesa aberta");
+          foul = tr("Falta: bola 8 primeiro na mesa aberta");
         }
       }
     }
@@ -6323,7 +6336,7 @@ export class PoolGame {
         isBreak,
       })
     ) {
-      foul = tr("Falta: nenhuma bola tocou a tabela depois do toque");
+      foul = tr("Falta: sem tabela após o toque");
     }
 
     const potted8 = rec.potted.includes(8);
@@ -6343,18 +6356,18 @@ export class PoolGame {
         this.turn = other;
         this.enterPlaceMode(
           false,
-          tr("Bola 8 na saída volta para a mesa — e houve falta"),
+          tr("Bola 8 voltou à mesa — falta"),
         );
       } else if (ownPotted.length > 0) {
         this.turn = shooter;
         this.enterAim(
-          tr("Bola 8 na saída volta para a mesa — joga de novo"),
-          tr("Mesa aberta: grupos ainda não definidos"),
+          tr("Bola 8 voltou à mesa — joga de novo"),
+          tr("Mesa aberta: sem grupos ainda"),
         );
       } else {
         this.turn = other;
         this.enterAim(
-          tr("Bola 8 na saída volta para a mesa"),
+          tr("Bola 8 voltou à mesa"),
           this.nextHint(other),
         );
       }
@@ -6381,7 +6394,7 @@ export class PoolGame {
         this.turn = other;
         this.enterPlaceMode(
           false,
-          tr("Renascimento da Fênix: a bola 8 voltou para a mesa!"),
+          tr("Fênix: a bola 8 voltou à mesa!"),
         );
       } else if (cleared && !foul) {
         this.endGame(shooter, tr("Encaçapou a bola 8 e venceu a partida!"));
@@ -6432,7 +6445,7 @@ export class PoolGame {
           : tr("Bola encaçapada — joga de novo"),
         this.groups[shooter]
           ? tr(this.groups[shooter] === "solids" ? tr("Grupo: lisas") : tr("Grupo: listradas"))
-          : tr("Mesa aberta: grupos ainda não definidos"),
+          : tr("Mesa aberta: sem grupos ainda"),
       );
     } else {
       this.turn = other;
@@ -6462,7 +6475,7 @@ export class PoolGame {
         isBreak: this.shotCount === 1,
       })
     ) {
-      foul = tr("Falta: nenhuma bola tocou a tabela depois do toque");
+      foul = tr("Falta: sem tabela após o toque");
     }
     const potted9 = rec.potted.includes(9);
     if (potted9) {
@@ -6910,12 +6923,20 @@ export class PoolGame {
   }
 
   // ------------------------------------------------------------------ frame --
+  private lastResizeW = 0;
+  private lastResizeH = 0;
+  private frameCount = 0;
   resize() {
     const canvas = this.renderer.domElement;
     const parent = canvas.parentElement;
     if (!parent) return;
     const w = parent.clientWidth || 1;
     const h = parent.clientHeight || 1;
+    // v5.3: mesmo tamanho = não mexe. setSize realoca o framebuffer
+    // e o ResizeObserver disparava à toa — era a mesa piscando.
+    if (Math.abs(w - this.lastResizeW) <= 1 && Math.abs(h - this.lastResizeH) <= 1) return;
+    this.lastResizeW = w;
+    this.lastResizeH = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -6940,11 +6961,11 @@ export class PoolGame {
       this.frameEmaMs = this.frameEmaMs * 0.92 + rawDtMs * 0.08;
       if (this.frameEmaMs > 22) {
         this.slowFrames += 1;
-        if (this.slowFrames > 60 && this.qualityTier < 2) {
+        if (this.slowFrames > 30 && this.qualityTier < 2) { // v5.3: desce antes de travar tudo
           this.slowFrames = 0;
           this.qualityTier = (this.qualityTier + 1) as 1 | 2;
           this.renderer.setPixelRatio(
-            Math.min(window.devicePixelRatio, this.qualityTier === 1 ? 1.5 : 1.25),
+            Math.min(window.devicePixelRatio, this.qualityTier === 1 ? 1.25 : 1.1),
           );
           if (this.qualityTier === 2) {
             if (this.keyLight) this.keyLight.castShadow = false;
@@ -7212,6 +7233,8 @@ export class PoolGame {
     this.updateEffects(dt);
     this.updateCueAndGuides(dt);
     this.updateCamera(dt);
+    this.frameCount += 1;
+    if (this.frameCount % 2 === 0) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
     if (!this.readyFired) {
       // first frame actually presented: the UI can drop its loading veil
@@ -7251,6 +7274,9 @@ export class PoolGame {
     const m = Math.max(Math.abs(v.x), Math.abs(v.y));
     const target = cueFrameFadeTarget(m);
     const fade = prev + (target - prev) * 0.35;
+    // v5.3: fade estável (taco dentro da tela) não atravessa a
+    // árvore inteira do taco todo frame — era custo puro de CPU
+    if (Math.abs(fade - prev) < 0.004 && prev >= 0.999) return fade;
     mesh.traverse((o) => {
       const anyO = o as THREE.Mesh & THREE.Sprite & THREE.PointLight;
       if ((anyO as THREE.PointLight).isPointLight) {

@@ -24,6 +24,6 @@ describe("v2.87 medalhas Ouro/Prata/Bronze com arte própria", () => {
     expect(app).toContain("flex flex-wrap items-center justify-between");
   });
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v5.2</p>");
+    expect(app).toContain("GG Bilhar v5.3</p>");
   });
 });
