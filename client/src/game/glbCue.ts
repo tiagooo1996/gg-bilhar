@@ -53,6 +53,15 @@ export function preloadGlbCues(): void {
   for (const def of Object.values(GLB_CUES)) void loadGlb(def.url);
 }
 
+/** v4.4: resolve quando o GLB do taco terminou de carregar (ou
+ * falhou) — a foto da prévia da loja espera isso para nunca
+ * fotografar o modelo de reserva e depois "trocar" de taco. */
+export function whenGlbCueReady(cueId: string): Promise<void> {
+  const def = GLB_CUES[cueId];
+  if (!def) return Promise.resolve();
+  return loadGlb(def.url).then(() => undefined);
+}
+
 function loadGlb(url: string): Promise<THREE.Group | null> {
   let p = cache.get(url);
   if (!p) {

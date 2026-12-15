@@ -10,7 +10,13 @@ import { buildBlackAnimeCue } from "./blackAnimeCue";
 import { buildFragmentCue } from "./fragmentCue";
 import { buildCueVfx } from "./cueVfx";
 import { CUE_SPIN_PERIOD_MS, FLAT_ART_SPIN_AMPLITUDE_RAD } from "./cueSpin";
-import { preloadGlbCues } from "./glbCue";
+import { preloadGlbCues, whenGlbCueReady } from "./glbCue";
+import {
+  acquirePreviewRenderSlot,
+  getPreviewSnapshot,
+  setPreviewSnapshot,
+  snapshotKey,
+} from "./previewSnapshot";
 import {
   createSpinPhase,
   disposePreviewResources,
@@ -626,54 +632,34 @@ function buildPreviewShape(shape: CueShape, glow?: string, design?: string): THR
 
 export { BallSetDots } from "./BallSetDots";
 
-/** Reserva enquanto a prévia 3D não monta (ou se o WebGL cair):
- * a arte estática do item quando existe — nunca a "barra de luz
- * borrada" que o dono viu no vídeo (Gohan/Bambu) — ou a silhueta
- * do taco no ângulo padrão da loja, com ponta e base legíveis. */
+/** Reserva enquanto a foto fiel da prévia não existe (v4.4): a arte
+ * real do item quando existe — nunca retângulo chapado, silhueta
+ * desenhada ou outro item (era o "bugando" que o dono fotografou:
+ * Mesa Azul como retângulo azul ao lado de mesas 3D inclinadas).
+ * Sem arte, só o gradiente do cartão por um instante, até a foto
+ * do próprio modelo ficar pronta. */
 export function PreviewPlaceholder({ item }: { item: ShopItem }) {
   const img = ITEM_IMAGES[item.id];
   if (img) {
     return <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" draggable={false} />;
   }
-  const c = item.cueColors;
-  if (c && (item.category === "tacos" || item.category === "peles")) {
-    return (
-      <span
-        aria-hidden
-        className="block w-[86%]"
-        style={{
-          height: 34,
-          transform: `rotate(${-SHOP_CUE_ANGLE_RAD}rad)`,
-          clipPath: "polygon(0 18%, 78% 38%, 100% 46%, 100% 54%, 78% 62%, 0 82%)",
-          background: `linear-gradient(90deg, ${c.wrap} 0%, ${c.wrap} 34%, #f5c542 35%, #f5c542 38%, ${c.shaft} 39%, ${c.shaft} 92%, ${c.tip} 93%)`,
-          filter: item.cueGlow ? `drop-shadow(0 0 10px ${item.cueGlow})` : "drop-shadow(0 4px 10px rgba(0,0,0,0.55))",
-        }}
-      />
-    );
-  }
-  if (item.category === "mesas" && item.felt) {
-    return (
-      <span
-        aria-hidden
-        className="block h-[62%] w-[82%] rounded-[10px] border-4"
-        style={{ background: item.felt, borderColor: item.rail ?? "#7a4a21", boxShadow: "inset 0 0 0 2px rgba(245,197,66,0.35), 0 8px 18px rgba(0,0,0,0.5)" }}
-      />
-    );
-  }
-  return (
-    <span
-      aria-hidden
-      className="block h-14 w-14 rounded-full border-2"
-      style={{
-        background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.5), rgba(255,255,255,0) 52%), ${item.cueGlow ?? item.felt ?? "#7c3aed"}`,
-        borderColor: "rgba(245,197,66,0.55)",
-        boxShadow: "0 8px 18px rgba(0,0,0,0.5)",
-      }}
-    />
-  );
+  return <span aria-hidden className="block h-full w-full" />;
 }
 
-export function ItemPreview({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
+export function ItemPreview({
+  item,
+  height = 150,
+  spin = true,
+  onSnapshot,
+  onFailed,
+}: {
+  item: ShopItem;
+  height?: number;
+  spin?: boolean;
+  /** v4.4: recebe a foto fiel do quadro renderizado (grade da loja) */
+  onSnapshot?: (dataUrl: string) => void;
+  onFailed?: () => void;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   // Versão 2.31: if WebGL cannot start (or the context is lost — the
   // failure the owner screenshotted as blank/broken cue images in the
@@ -690,7 +676,13 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     let requestPreviewFrame: () => void = () => undefined;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        // v4.4: só quem fotografa o quadro segura o buffer
+        preserveDrawingBuffer: !!onSnapshot,
+      });
     } catch {
       setFailed(true);
       return;
@@ -700,6 +692,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       stopLoop();
       renderer.dispose();
       setFailed(true);
+      onFailed?.(); // v4.4: a grade tenta de novo / usa a foto
     };
     canvas.addEventListener("webglcontextlost", onContextLost);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, PREVIEW_MAX_PIXEL_RATIO));
@@ -725,6 +718,8 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
     let cueSpinAxis: THREE.Vector3 | null = null;
     const previewFlames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
     const previewVfxUpdates: Array<(tMs: number) => void> = []; // v4.1
+    // v4.4: modelos assíncronos que precisam chegar antes da foto
+    const asyncReady: Array<Promise<unknown>> = [whenGlbCueReady(item.id)];
     if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
       const { shaft, wrap, tip } = item.cueColors;
       const cueColors = item.cueColors;
@@ -923,7 +918,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
           .setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI)
           .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
         spinGroup.add(holder);
-        void loadModel(item.cueShape).then((root) => {
+        asyncReady.push(loadModel(item.cueShape).then((root) => {
           if (disposed || !root) return;
           markSharedResources(root); // GLB em cache: não descartar
           const box = new THREE.Box3().setFromObject(root);
@@ -939,7 +934,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
           spinGroup.remove(fallback);
           holder.add(root);
           requestPreviewFrame();
-        });
+        })); 
       } else {
         spinGroup.add(buildProceduralCue());
       }
@@ -1084,7 +1079,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
       const holder = new THREE.Group();
       group.add(holder);
       const modelKey = item.modelKey;
-      void loadModel(modelKey).then((root) => {
+      asyncReady.push(loadModel(modelKey).then((root) => {
         if (disposed || !root) return;
         // enquadra o GLB pela bounding box (peça chata de frente)
         const box = new THREE.Box3().setFromObject(root);
@@ -1097,7 +1092,7 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         holder.add(root);
         group.remove(fallback);
         requestPreviewFrame();
-      });
+      }));
       group.rotation.y = 0.28;
       camera.position.set(0, 0, 3.6);
     } else if (item.category === "mesas" && item.felt) {
@@ -1318,8 +1313,33 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
         : null;
     if (parent) ro?.observe(parent);
     start();
+    // v4.4: fotografa o quadro fiel depois que modelo GLB e
+    // texturas chegam — a grade mostra essa imagem e libera o
+    // contexto (só taco girando mantém 3D vivo, perto da tela).
+    let captureTimer: ReturnType<typeof setTimeout> | null = null;
+    if (onSnapshot) {
+      void Promise.allSettled(asyncReady).then(() => {
+        if (disposed) return;
+        captureTimer = setTimeout(() => {
+          if (disposed) return;
+          try {
+            spinPhase.reset();
+            flatPhase.reset();
+            lastFrameT = null;
+            resize();
+            frame(performance.now());
+            let url = canvas.toDataURL("image/webp", 0.88);
+            if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/png");
+            if (url.length > 2000) onSnapshot(url);
+          } catch {
+            /* foto é otimização: sem ela o 3D vivo continua */
+          }
+        }, 650);
+      });
+    }
     return () => {
       disposed = true;
+      if (captureTimer) clearTimeout(captureTimer);
       stopLoop();
       io?.disconnect();
       ro?.disconnect();
@@ -1363,75 +1383,158 @@ export function ItemPreview({ item, height = 150, spin = true }: { item: ShopIte
   );
 }
 
-/** Prévia da GRADE (v3.6 — volta ao comportamento de antes da
- * v3.5, ordem do dono: "deixa como tava"): 3D de verdade montado só
- * perto da tela (IntersectionObserver com histerese), giro pausado
- * durante a rolagem (anti-fantasma da v3.4) e desmontado longe.
- * A v3.5 trocou a grade por desenho CSS/arte cortada e o dono
- * reprovou ("os tacos nada a ver com as fotos"). Longe da tela, o
- * lugar fica com a arte real do item (inteira, sem corte) ou o
- * placeholder — nunca desenho CSS substituindo o item. */
+/** Prévia da GRADE (v4.4 — foto fiel + 3D vivo só girando):
+ * o cartão mostra a FOTO do próprio modelo renderizado (mesmo
+ * ângulo/enquadramento) e só taco da aba Tacos, perto da tela,
+ * mantém o 3D vivo girando sobre a foto, na mesma pose inicial.
+ * Antes cada cartão segurava um contexto WebGL (mesmo estático);
+ * rolando, o WebView matava o mais antigo e o cartão virava
+ * placeholder chapado ao lado de vizinhos 3D — o bug fotografado
+ * pelo dono na v4.3. Agora contextos simultâneos são poucos
+ * (semáforo + só girando visível) e nenhum cartão troca de
+ * identidade ao rolar, parar ou voltar. */
 export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
-  const mountedRef = useRef(false);
+  const [near, setNear] = useState(false);
+  const [snapshot, setSnapshot] = useState<string | undefined>(undefined);
+  const [retry, setRetry] = useState(0);
+  const nearRef = useRef(false);
+  const snapshotRef = useRef<string | undefined>(undefined);
+  const slotReleaseRef = useRef<(() => void) | null>(null);
+  const [hasSlot, setHasSlot] = useState(false);
+  const spinning = spin && item.category === "tacos";
+
+  // foto em cache (mesmo item/formato) entra de imediato
   useEffect(() => {
-    preloadGlbCues(); // v4.2: GLB prontos antes de rolar até eles
+    const el = ref.current;
+    if (!el) return;
+    const key = snapshotKey(item.id, el.clientWidth || 170, height);
+    const cached = getPreviewSnapshot(key);
+    if (cached) {
+      snapshotRef.current = cached;
+      setSnapshot(cached);
+    }
+  }, [item.id, height]);
+
+  useEffect(() => {
+    preloadGlbCues(); // GLB prontos antes de rolar até eles
     const el = ref.current;
     if (!el) return;
     let farAway = false;
     const set = (v: boolean) => {
-      if (mountedRef.current !== v) {
-        mountedRef.current = v;
-        setMounted(v);
+      if (nearRef.current !== v) {
+        nearRef.current = v;
+        setNear(v);
       }
     };
-    const near = new IntersectionObserver(
+    const nearObs = new IntersectionObserver(
       (entries) => {
         for (const e of entries) if (e.isIntersecting) { farAway = false; set(true); }
       },
       { rootMargin: `${PREVIEW_MOUNT_MARGIN_PX}px` },
     );
-    const far = new IntersectionObserver(
+    const farObs = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
           farAway = !e.isIntersecting;
-          // v4.2: nunca desmonta no meio da rolagem — era a troca
-          // arte↔3D que o dono viu ("os tacos ficam mudando")
           if (farAway && !isShopScrolling()) set(false);
         }
       },
       { rootMargin: `${PREVIEW_UNMOUNT_MARGIN_PX}px` },
     );
-    near.observe(el);
-    far.observe(el);
+    nearObs.observe(el);
+    farObs.observe(el);
     const unsub = subscribeShopScrolling((scrolling) => {
       if (!scrolling && farAway) set(false);
     });
     return () => {
-      near.disconnect();
-      far.disconnect();
+      nearObs.disconnect();
+      farObs.disconnect();
       unsub();
     };
   }, []);
-  const img = ITEM_IMAGES[item.id];
+
+  // 3D vivo só quando: perto da tela E (taco girando OU ainda sem
+  // foto). Com foto pronta, cartão estático não segura contexto.
+  const wantLive = near && (spinning || !snapshot);
+  useEffect(() => {
+    if (!wantLive) {
+      slotReleaseRef.current?.();
+      slotReleaseRef.current = null;
+      setHasSlot(false);
+      return;
+    }
+    let cancelled = false;
+    void acquirePreviewRenderSlot(() => cancelled).then((release) => {
+      if (cancelled) {
+        release();
+        return;
+      }
+      slotReleaseRef.current = release;
+      setHasSlot(true);
+    });
+    return () => {
+      cancelled = true;
+      slotReleaseRef.current?.();
+      slotReleaseRef.current = null;
+      setHasSlot(false);
+    };
+  }, [wantLive, retry]);
+
+  const handleSnapshot = useRef((url: string) => {
+    const el = ref.current;
+    const key = snapshotKey(item.id, el?.clientWidth || 170, height);
+    setPreviewSnapshot(key, url);
+    snapshotRef.current = url;
+    setSnapshot(url);
+  });
+  handleSnapshot.current = (url: string) => {
+    const el = ref.current;
+    const key = snapshotKey(item.id, el?.clientWidth || 170, height);
+    setPreviewSnapshot(key, url);
+    snapshotRef.current = url;
+    setSnapshot(url);
+  };
+  const onSnapshot = useRef((url: string) => handleSnapshot.current(url)).current;
+  const onFailed = useRef(() => {
+    // contexto perdido: se já há foto, ela fica; sem foto, tenta
+    // remontar poucas vezes em vez de placeholder permanente
+    if (!snapshotRef.current) {
+      setTimeout(() => setRetry((r) => (r < 3 ? r + 1 : r)), 1200);
+    }
+  }).current;
+
   return (
-    <div ref={ref} style={{ height }} className="w-full overflow-hidden">
-      {mounted ? (
-        <ItemPreview item={item} height={height} spin={spin} />
-      ) : (
-        <div
-          className="flex h-full w-full items-center justify-center overflow-hidden"
-          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
-          aria-hidden
-        >
-          {img ? (
-            <img src={img} alt="" draggable={false} loading="lazy" className="h-full w-full object-contain" />
-          ) : (
-            <PreviewPlaceholder item={item} />
-          )}
+    <div ref={ref} style={{ height }} className="relative w-full overflow-hidden">
+      <div
+        className="absolute inset-0 flex items-center justify-center overflow-hidden"
+        style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
+        aria-hidden={!snapshot}
+      >
+        {snapshot ? (
+          <img
+            src={snapshot}
+            alt=""
+            draggable={false}
+            className="h-full w-full object-contain"
+            data-preview-snapshot={item.id}
+          />
+        ) : wantLive && hasSlot ? null : (
+          <PreviewPlaceholder item={item} />
+        )}
+      </div>
+      {wantLive && hasSlot ? (
+        <div className="absolute inset-0">
+          <ItemPreview
+            key={`${item.id}-${retry}`}
+            item={item}
+            height={height}
+            spin={spin}
+            onSnapshot={onSnapshot}
+            onFailed={onFailed}
+          />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

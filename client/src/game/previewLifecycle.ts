@@ -60,6 +60,9 @@ export function createSpinPhase(periodMs: number, amplitudeRad?: number) {
         : -Math.sin(turns * Math.PI * 2) * amplitudeRad;
     },
     get phaseMs() { return phaseMs; },
+    // v4.4: volta à pose inicial (a mesma da foto da prévia), para
+    // o 3D vivo nascer exatamente sobre a imagem do cartão.
+    reset() { phaseMs = 0; },
   };
 }
 
