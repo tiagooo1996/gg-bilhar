@@ -98,7 +98,7 @@ describe("v3.0 lote C — correções da auditoria UI", () => {
   test("alvo de toque mínimo de 40px e StatBars sem coluna fixa+nowrap", () => {
     expect(theme).toContain("min-height: 2.5rem");
     expect(app).not.toContain('compact ? "w-[78px]');
-    expect(app).toContain('w-[54px] shrink-0 leading-none font-bold text-[var(--dim)] uppercase'); // v4.7: stats pequenos/sutis padronizados
+    expect(app).toContain('"80px minmax(20px,1fr) 20px"'); // v4.8: coluna de rótulo larga p/ fonte maior, barra nunca sobrepõe
   });
   test("faixa de aviso da partida legível e flexível", () => {
     expect(app).toContain("minHeight: 52");

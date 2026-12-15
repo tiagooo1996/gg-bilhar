@@ -1299,14 +1299,25 @@ export function StatBars({ stats, compact = false }: { stats: CueStats; compact?
   return (
     <div className={compact ? "space-y-[3px]" : "space-y-1"} role="list" aria-label={tr("Atributos do taco")} data-statbars={compact ? "compact" : "padrao"}>
       {rows.map((r) => (
-        <div key={r.label} className="flex items-center gap-1.5" role="listitem">
-          <span className={`w-[54px] shrink-0 leading-none font-bold text-[var(--dim)] uppercase ${compact ? "text-[9px]" : "text-[10px]"}`}>
+        // v4.8 (prints do Tiago): na fonte maior do Android o rótulo
+        // ("PRECISÃO"/"CONTROLE") passava da coluna de 54px e a barra
+        // atravessava o texto. Grade com coluna de rótulo larga o
+        // bastante p/ fonte 150% + nowrap/ellipsis: a barra NUNCA
+        // sobrepõe o rótulo, em nenhum lugar (loja/detalhe/fragmentos/
+        // perfil usam este mesmo componente).
+        <div
+          key={r.label}
+          className="grid items-center gap-x-1.5"
+          style={{ gridTemplateColumns: compact ? "80px minmax(20px,1fr) 20px" : "88px minmax(28px,1fr) 22px" }}
+          role="listitem"
+        >
+          <span className={`min-w-0 overflow-hidden leading-none font-bold tracking-[-0.02em] text-ellipsis whitespace-nowrap text-[var(--dim)] uppercase ${compact ? "text-[9px]" : "text-[10px]"}`}>
             {r.label}
           </span>
-          <div className={`${compact ? "h-[3px]" : "h-1"} min-w-0 flex-1 overflow-hidden rounded-full bg-black/50`}>
+          <div className={`${compact ? "h-[3px]" : "h-1"} min-w-0 overflow-hidden rounded-full bg-black/50`}>
             <div className="h-full rounded-full opacity-90" style={{ width: `${r.value}%`, background: r.color }} />
           </div>
-          <span className={`w-5 shrink-0 text-right leading-none font-bold text-[var(--dim)] tabular-nums ${compact ? "text-[9px]" : "text-[10px]"}`}>{r.value}</span>
+          <span className={`text-right leading-none font-bold text-[var(--dim)] tabular-nums ${compact ? "text-[9px]" : "text-[10px]"}`}>{r.value}</span>
         </div>
       ))}
     </div>
@@ -5204,7 +5215,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.7</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.8</p>
         </Modal>
       )}
     </div>
@@ -7509,8 +7520,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                 )}
                 {item.ability && (
                   <p className="mt-1 flex items-center gap-1 text-[10px] leading-tight font-black" style={{ color: item.ability.color }}>
-                    <Zap size={12} fill="currentColor" aria-hidden />
-                    {abilityName(item.ability)} • {item.ability.uses}×/{tr("partida")}
+                    <Zap size={12} className="shrink-0" fill="currentColor" aria-hidden />
+                    <span className="min-w-0">{abilityName(item.ability)} • {item.ability.uses}×/{tr("partida")}</span>
                   </p>
                 )}
                 <div className="mt-auto pt-1.5">
@@ -7540,8 +7551,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                     <span className="flex items-center gap-1.5 text-sm font-black text-sky-300">
                       <Lock size={15} />{tr("Apenas em eventos")}</span>
                   ) : item.passOnly ? (
-                    <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goPass}>
-                      <Crown size={15} />{tr("Ganhar no Passe de Elite")}</button>
+                    <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-2 py-2 text-[13px] leading-tight" onClick={goPass}>
+                      <Crown size={15} className="shrink-0" />{tr("Ganhar no Passe de Elite")}</button>
                   ) : item.rewardOnly ? (
                     item.christmas ? (
                       <span className="flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
@@ -7550,8 +7561,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                       <span className="flex items-center gap-1.5 text-sm font-black text-[var(--gold)]">
                         <Crown size={15} />{tr("Exclusiva do VIP GG")}</span>
                     ) : (
-                      <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-3 py-2 text-sm" onClick={goAds}>
-                        <Gift size={15} />{tr("Ganhar em Assistir e Ganhar")}</button>
+                      <button type="button" className="gg-btn-primary flex w-full items-center justify-center gap-1.5 px-2 py-2 text-[13px] leading-tight" onClick={goAds}>
+                        <Gift size={15} className="shrink-0" />{tr("Ganhar em Assistir e Ganhar")}</button>
                     )
                   ) : item.locked ? (
                     // Fotos do jogo (Versão 2.59/2.60): travadas — sem
