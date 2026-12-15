@@ -10,7 +10,7 @@ const preview = readFileSync(join(root, "game/ItemPreview.tsx"), "utf8");
 
 describe("v4.7 lag da rolagem + cartão compacto + stats sutis", () => {
   test("rodapé v4.7", () => {
-    expect(app).toContain("GG Bilhar v4.9</p>");
+    expect(app).toContain("GG Bilhar v4.10</p>");
   });
 
   test("fundo em camada fixa única, sem background-attachment fixed", () => {
@@ -20,10 +20,9 @@ describe("v4.7 lag da rolagem + cartão compacto + stats sutis", () => {
     expect(v47).not.toContain("background-attachment: fixed");
   });
 
-  test("cartão com content-visibility e sombra contida", () => {
+  test("cartão com sombra contida (content-visibility saiu na v4.10)", () => {
     const v47 = theme.slice(theme.indexOf("v4.7 — lag"));
-    expect(v47).toContain("content-visibility: auto");
-    expect(v47).toContain("contain-intrinsic-size: auto 440px");
+    expect(v47).not.toContain("content-visibility: auto");
     expect(v47).toContain(".gg-shop-card .gg-btn-gold::after");
     expect(v47).toContain("animation: none");
   });

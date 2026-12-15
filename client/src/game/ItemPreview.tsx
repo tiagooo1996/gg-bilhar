@@ -642,7 +642,10 @@ export { BallSetDots } from "./BallSetDots";
 export function PreviewPlaceholder({ item }: { item: ShopItem }) {
   const img = ITEM_IMAGES[item.id];
   if (img) {
-    return <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" draggable={false} />;
+    // v4.10: arte de reserva com borda esmaecida no gradiente do
+    // cartão — sem a caixa preta retangular que aparecia rolando
+    // (parecia um segundo taco fantasma atrás do 3D).
+    return <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" draggable={false} style={{ mixBlendMode: "screen", maskImage: "radial-gradient(ellipse 82% 96% at 50% 50%, black 70%, transparent 99%)", WebkitMaskImage: "radial-gradient(ellipse 82% 96% at 50% 50%, black 70%, transparent 99%)" }} />;
   }
   return <span aria-hidden className="block h-full w-full" />;
 }
@@ -1272,6 +1275,7 @@ export function ItemPreview({
         fm.opacity = ((fm.userData.baseOpacity as number | undefined) ?? 0.92) * (0.82 + 0.18 * (0.5 + 0.5 * w1));
       }
       renderer.render(scene, camera);
+      canvas.dataset.ggReady = "1"; // v4.10: quadro real já desenhado
     };
     const loop = (t: number) => {
       if (disposed || !shouldAnimate()) {
@@ -1348,7 +1352,7 @@ export function ItemPreview({
           } catch {
             /* foto é otimização: sem ela o 3D vivo continua */
           }
-        }, 650);
+        }, 300); // v4.10: foto fiel chega antes (menos tempo de arte de reserva)
       });
     }
     return () => {
@@ -1394,6 +1398,7 @@ export function ItemPreview({
     <canvas
       key={`${visualKey}-${height}-${spin ? "spin" : "still"}`}
       ref={ref}
+      data-gg-live="1"
       style={{ width: "100%", height, display: "block" }}
       aria-label={tr("Pré-visualização 3D de {name}", { name: item.name })}
     />
@@ -1420,13 +1425,54 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   const slotReleaseRef = useRef<(() => void) | null>(null);
   const [hasSlot, setHasSlot] = useState(false);
   const [scrolling, setScrolling] = useState(isShopScrolling());
+  // v4.10 (tacos fantasmas na rolagem): o canvas WebGL vivo é uma
+  // camada composta à parte no WebView Android — rolando, ele atrasa
+  // em relação à página e o taco aparece duplicado/deslocado sobre a
+  // foto fiel do cartão. Correção: ao começar a rolar, congela o
+  // quadro EXATO do taco num canvas 2D (que rola junto com a página,
+  // como a foto) e esconde o WebGL; ao parar, o 3D volta na mesma
+  // pose/fase do giro — sem fantasma e sem salto de ângulo.
+  const freezeRef = useRef<HTMLCanvasElement>(null);
+  const [frozen, setFrozen] = useState(false);
   const spinning = spin && item.category === "tacos";
   const visualKey = previewVisualKey(item);
   // v4.7 (lag ao rolar): montar canvas WebGL + fotografar no meio da
   // rolagem engasgava a página. O 3D vivo só monta com a rolagem
   // parada; rolando, o cartão mostra a foto fiel (ou a arte) e rola
   // leve pelo compositor.
-  useEffect(() => subscribeShopScrolling(setScrolling), []);
+  useEffect(
+    () =>
+      subscribeShopScrolling((nowScrolling) => {
+        if (nowScrolling) {
+          const live = ref.current?.querySelector<HTMLCanvasElement>("canvas[data-gg-live]");
+          const freeze = freezeRef.current;
+          if (live && freeze && live.dataset.ggReady === "1" && live.width > 0) {
+            try {
+              freeze.width = live.width;
+              freeze.height = live.height;
+              const ctx = freeze.getContext("2d");
+              if (ctx) {
+                // fundo opaco igual ao do cartão: cobre a foto fiel
+                // embaixo (senão foto + quadro congelado = taco duplo)
+                const grad = ctx.createLinearGradient(0, 0, freeze.width, freeze.height);
+                grad.addColorStop(0, "#1d1145");
+                grad.addColorStop(1, "#0d0620");
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, freeze.width, freeze.height);
+                ctx.drawImage(live, 0, 0);
+                setFrozen(true);
+              }
+            } catch {
+              setFrozen(false); // sem congelar, fica a foto fiel
+            }
+          }
+        } else {
+          setFrozen(false);
+        }
+        setScrolling(nowScrolling);
+      }),
+    [],
+  );
 
   // foto em cache (mesmo item/formato/visual) entra de imediato;
   // v4.9: visual mudou no catálogo → foto antiga sai e o 3D vivo
@@ -1549,8 +1595,15 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
           <PreviewPlaceholder item={item} />
         )}
       </div>
+      <canvas
+        ref={freezeRef}
+        data-gg-freeze="1"
+        aria-hidden
+        className="absolute inset-0 h-full w-full"
+        style={{ display: frozen ? "block" : "none" }}
+      />
       {wantLive && hasSlot ? (
-        <div className="absolute inset-0">
+        <div className="absolute inset-0" style={{ visibility: frozen ? "hidden" : "visible" }}>
           <ItemPreview
             key={`${item.id}-${visualKey}-${retry}`}
             item={item}

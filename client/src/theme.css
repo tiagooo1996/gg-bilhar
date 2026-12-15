@@ -525,7 +525,7 @@ h1, h2 { letter-spacing: 0.01em; text-shadow: 0 2px 14px rgba(139, 53, 244, 0.45
    canvas 3D montando no meio da rolagem. Correção sem perder o
    visual v4.6 aprovado: fundo vira camada fixa única (composta uma
    vez, rola por cima sem repintar), cartão com pintura contida e
-   content-visibility (fora da tela não pinta), sombra mais curta,
+   sombra mais curta,
    brilho do botão estático dentro da grade. */
 html, body { background: #080b20; }
 body::after {
@@ -543,9 +543,13 @@ body::after {
     linear-gradient(180deg, #12082e 0%, #080b20 38%, #04030c 100%);
   background-size: auto, auto, auto, auto, 92px 92px, auto;
 }
+/* v4.10 (tacos fantasmas): content-visibility:auto saiu do cartão.
+   No WebView Android ele segura a pintura do cartão fora da tela e
+   repinta atrasado ao entrar, com tamanho intrínseco chutado (440px)
+   diferente da altura real na fonte maior — a grade mostrava taco
+   duplicado/deslocado rolando. Sem ele, o cartão pinta junto com a
+   página; o custo é contido pela sombra curta e pelo fundo fixo. */
 .gg-shop-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 440px;
   box-shadow:
     inset 0 0 0 1px rgba(185, 92, 255, 0.30),
     inset 0 1px 0 rgba(255, 240, 190, 0.28),
