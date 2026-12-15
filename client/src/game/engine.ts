@@ -450,23 +450,13 @@ function makeBallTexture(
       // do disco do número, que encolheu.
       g.fillRect(0, 84, 512, 88); // v5.3: faixa estreita — listrada não parece lisa
     }
-    // Número grande (pedido do dono 12/12) com disco menor (pente
-    // fino B-A4: o disco dominava e lisa parecia listrada). A fonte
-    // fica quase do mesmo tamanho — só o disco encolhe em volta dela.
-    for (const cx of [128, 384]) {
-      g.fillStyle = disc;
-      g.beginPath();
-      g.arc(cx, 128, 46, 0, Math.PI * 2);
-      g.fill();
-      g.lineWidth = 6;
-      g.strokeStyle = "rgba(10,10,16,0.65)";
-      g.stroke();
-      g.fillStyle = "#0a0a10";
-      g.font = `900 ${n >= 10 ? 62 : 78}px Arial, sans-serif`;
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.fillText(String(n), cx, 132, 84);
-    }
+    // v5.5 (print do dono: "parece que tem 2 na mesma bola"): a
+    // esfera NÃO leva número impresso. Ela tinha dois discos (frente
+    // e verso) e, somados ao cap de cima que sempre encara a câmera,
+    // apareciam dois números na mesma bola vista de cima. Agora o
+    // número é UM só — o do cap (makeBallCapTexture), em pé e
+    // legível; a esfera leva só cor/faixa do grupo.
+    void disc;
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

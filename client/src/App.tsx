@@ -438,6 +438,12 @@ export function AvatarBadge({
 }) {
   const a = avatarByKey(avatarKey);
   const Icon = a.icon;
+  // v5.5 (print do dono: "foto não se encaixa na moldura"): toda
+  // moldura desenhada é um anel CIRCULAR — com moldura equipada a
+  // foto/avatar é recortado em círculo do mesmo diâmetro do miolo
+  // do anel, senão os cantos da foto quadrada vazam para fora.
+  const framed = !!frameArt && frameArt !== "none";
+  const badgeRadius = framed ? "50%" : undefined;
   let badge: React.ReactNode;
   // Foto do jogo equipada (Versão 2.59b): o avatarKey "foto-..." vence
   // a foto enviada antes — sem isso, quem já tinha enviado foto nunca
@@ -449,10 +455,11 @@ export function AvatarBadge({
       <img
         src={photoUrl}
         alt={tr("Foto de perfil do jogador")}
-        className="shrink-0 rounded-full object-cover"
+        className="block shrink-0 rounded-full object-cover object-center"
         style={{
           width: size,
           height: size,
+          borderRadius: badgeRadius,
           border: `2.5px solid ${frame}`,
           boxShadow: "inset 0 -6px 12px rgba(0,0,0,0.35), 0 2px 6px rgba(0,0,0,0.4)",
           background: a.bg,
@@ -466,10 +473,11 @@ export function AvatarBadge({
       <img
         src={avatarImg}
         alt={isGamePhoto ? tr("Foto de perfil do jogo") : tr("Avatar {label}", { label: tr(a.label) })}
-        className={`shrink-0 object-cover ${isGamePhoto ? "rounded-[22%]" : "rounded-full"}`}
+        className={`block shrink-0 object-cover object-center ${isGamePhoto && !framed ? "rounded-[22%]" : "rounded-full"}`}
         style={{
           width: size,
           height: size,
+          borderRadius: badgeRadius,
           border: `2.5px solid ${frame}`,
           boxShadow: "inset 0 -6px 12px rgba(0,0,0,0.35), 0 2px 6px rgba(0,0,0,0.4)",
           background: a.bg,
@@ -479,10 +487,11 @@ export function AvatarBadge({
   } else {
     badge = (
       <div
-        className="flex shrink-0 items-center justify-center rounded-full text-white"
+        className="flex shrink-0 items-center justify-center overflow-hidden rounded-full text-white"
         style={{
           width: size,
           height: size,
+          borderRadius: badgeRadius,
           background: a.bg,
           border: `2.5px solid ${frame}`,
           boxShadow: "inset 0 -6px 12px rgba(0,0,0,0.35), inset 0 4px 8px rgba(255,255,255,0.18)",
@@ -494,24 +503,40 @@ export function AvatarBadge({
     );
   }
   if (frameArt && frameArt !== "none") {
-    // arte da moldura em volta do avatar/foto (pente fino B-A5): o
-    // anel desenhado senta sobre a borda do círculo/quadrado, igual
-    // ao harness visual da frente visual (inset -4, size + 8)
+    // v5.5: encaixe exato foto↔moldura. Nas artes VIP/Neon GG o
+    // miolo transparente é ~61–69% do canvas e a imagem entra a
+    // 151%/134% da caixa do FrameArt — para o miolo ter EXATAMENTE
+    // o diâmetro da foto, o FrameArt entra a 108% do tamanho dela,
+    // centrado; coroa/placa transbordam e esse transbordo vira
+    // margem reservada (antes a margem era menor que o transbordo:
+    // a moldura era cortada pelo cartão e invadia o nome).
+    const photoFrame = frameArt === "vip" || frameArt === "neon-gg";
+    const frameSize = photoFrame ? Math.round(size * 1.08) : size + 8;
+    // transbordo real da arte: coroa/placa pesam no vertical, nas
+    // laterais o anel é mais justo — margem assimétrica reserva só
+    // o necessário e não empurra o nome para a linha de baixo.
+    const overflowY = photoFrame
+      ? Math.ceil(((frameArt === "vip" ? 1.51 : 1.34) * frameSize - size) / 2) + 2
+      : 4;
+    const overflowX = photoFrame ? Math.ceil(size * 0.19) + 2 : 4;
     return (
       <span
         className="relative inline-flex shrink-0"
-        style={{
-          width: size,
-          height: size,
-          // Moldura VIP (Versão 2.92): a arte é maior que a caixa do
-          // avatar (anel grosso + coroa) — respiro em volta para não
-          // encostar no nome nem ser cortada pelo cartão.
-          margin: frameArt === "vip" ? Math.round(size * 0.16) : undefined,
-        }}
+        style={{ width: size, height: size, margin: `${overflowY}px ${overflowX}px` }}
       >
         {badge}
-        <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
-          <FrameArt kind={frameArt} size={size + 8} />
+        <span
+          aria-hidden
+          className="pointer-events-none absolute"
+          style={{
+            left: "50%",
+            top: "50%",
+            width: frameSize,
+            height: frameSize,
+            transform: "translate(-50%, -50%)",
+          }}
+        >
+          <FrameArt kind={frameArt} size={frameSize} />
         </span>
       </span>
     );
@@ -3185,29 +3210,54 @@ function GameScreen({
           style={{ background: active ? "linear-gradient(90deg, transparent, #f5c542, transparent)" : "linear-gradient(90deg, transparent, rgba(168,85,247,0.8), transparent)" }}
         />
         <div className="flex min-w-0 items-center gap-1" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
+          {/* v5.5: foto encaixada na moldura — com VIP equipada a
+              foto vira círculo do diâmetro do miolo do anel e a arte
+              entra centrada a 108% (miolo = foto), com margem
+              reservada para coroa/placa não serem cortadas pela
+              placa nem invadirem o nome. Sem VIP, como era. */}
           <div
-            className="relative flex shrink-0 items-center justify-center text-white"
+            className="relative shrink-0"
             style={{
               width: 32,
               height: 32,
-              borderRadius: avatarKey.startsWith("foto-") ? 10 : 12,
-              background: avatarDef.bg,
-              border: `2px solid ${frameBorder}`,
-              boxShadow: "0 0 0 1px rgba(0,0,0,0.6), 0 4px 10px rgba(0,0,0,0.55), inset 0 -8px 14px rgba(0,0,0,0.35)",
+              margin: isP0 && profile.equippedFrame === "frame-vip" ? "4px 6px" : undefined,
             }}
-            role="img"
-            aria-label={tr("Avatar de {name}", { name })}
           >
-            {plateImg ? (
-              <img src={plateImg} alt="" className="h-full w-full object-cover" style={{ borderRadius: avatarKey.startsWith("foto-") ? 8 : 10 }} />
-            ) : (
-              <AvatarIcon size={20} strokeWidth={2.2} aria-hidden />
-            )}
+            <div
+              className="flex h-full w-full items-center justify-center overflow-hidden text-white"
+              style={{
+                borderRadius:
+                  isP0 && profile.equippedFrame === "frame-vip"
+                    ? "50%"
+                    : avatarKey.startsWith("foto-")
+                      ? 10
+                      : 12,
+                background: avatarDef.bg,
+                border: `2px solid ${frameBorder}`,
+                boxShadow: "0 0 0 1px rgba(0,0,0,0.6), 0 4px 10px rgba(0,0,0,0.55), inset 0 -8px 14px rgba(0,0,0,0.35)",
+              }}
+              role="img"
+              aria-label={tr("Avatar de {name}", { name })}
+            >
+              {plateImg ? (
+                <img src={plateImg} alt="" className="block h-full w-full object-cover object-center" />
+              ) : (
+                <AvatarIcon size={20} strokeWidth={2.2} aria-hidden />
+              )}
+            </div>
             {isP0 && profile.equippedFrame === "frame-vip" && (
-              // Moldura VIP (Versão 2.92) também na placa da partida:
-              // arte sobre o avatar, sem empurrar nome/nível/casinhas.
-              <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
-                <FrameArt kind="vip" size={40} />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute"
+                style={{
+                  left: "50%",
+                  top: "50%",
+                  width: 35,
+                  height: 35,
+                  transform: "translate(-50%, -50%)",
+                }}
+              >
+                <FrameArt kind="vip" size={35} />
               </span>
             )}
           </div>
@@ -5611,7 +5661,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.4</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.5</p>
         </Modal>
       )}
     </div>
@@ -10367,26 +10417,36 @@ function ProfileAvatar({
   // aparece num quadro arredondado-quadrado, com a foto inteira.
   // Avatar comum e foto enviada continuam redondos, como antes.
   const isGamePhoto = avatarKey.startsWith("foto-") && !!AVATAR_IMAGES[avatarKey];
+  // v5.5: com moldura desenhada (anel circular) a foto recorta em
+  // círculo e a arte centra com miolo = diâmetro externo do anel;
+  // margem reserva o transbordo da coroa/placa VIP/Neon.
+  const framed = !!frameArt && frameArt !== "none";
+  const photoFrame = frameArt === "vip" || frameArt === "neon-gg";
+  const outer = size + 6;
+  const frameSize = photoFrame ? Math.round(outer * 1.08) : outer + 8;
+  const overflow = photoFrame
+    ? `${Math.ceil(((frameArt === "vip" ? 1.51 : 1.34) * frameSize - outer) / 2) + 2}px ${Math.ceil(outer * 0.19) + 2}px`
+    : framed
+      ? 4
+      : undefined;
   return (
     <span
-      className={`relative inline-flex shrink-0 ${isGamePhoto ? "rounded-[22px]" : "rounded-full"}`}
+      className={`relative inline-flex shrink-0 ${isGamePhoto && !framed ? "rounded-[22px]" : "rounded-full"}`}
       style={{
         width: size + 6,
         height: size + 6,
         padding: 3,
-        // Moldura VIP (Versão 2.92): respiro para a coroa/anel não
-        // encostar no nome nem ser cortado pelo cartão do perfil.
-        margin: frameArt === "vip" ? Math.round(size * 0.18) : undefined,
+        margin: overflow,
         background: ring,
         boxShadow: "0 0 18px rgba(245,197,66,0.28), 0 4px 14px rgba(0,0,0,0.5)",
       }}
     >
-      <span className={`block overflow-hidden ${isGamePhoto ? "rounded-[19px]" : "rounded-full"}`} style={{ width: size, height: size }}>
+      <span className={`block overflow-hidden ${isGamePhoto && !framed ? "rounded-[19px]" : "rounded-full"}`} style={{ width: size, height: size }}>
         {isGamePhoto ? (
           <img
             src={AVATAR_IMAGES[avatarKey]!}
             alt={tr("Foto de perfil do jogo")}
-            className="block h-full w-full object-cover"
+            className="block h-full w-full object-cover object-center"
             style={{ width: size, height: size }}
           />
         ) : (
@@ -10394,8 +10454,18 @@ function ProfileAvatar({
         )}
       </span>
       {frameArt && frameArt !== "none" && (
-        <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
-          <FrameArt kind={frameArt} size={size + 14} />
+        <span
+          aria-hidden
+          className="pointer-events-none absolute"
+          style={{
+            left: "50%",
+            top: "50%",
+            width: frameSize,
+            height: frameSize,
+            transform: "translate(-50%, -50%)",
+          }}
+        >
+          <FrameArt kind={frameArt} size={frameSize} />
         </span>
       )}
     </span>

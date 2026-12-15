@@ -9,7 +9,7 @@ const preview = readFileSync(join(root, "game/ItemPreview.tsx"), "utf8");
 
 describe("v5.1 botão com letra saindo + fantasma residual", () => {
   test("rodapé v5.1", () => {
-    expect(app).toContain("GG Bilhar v5.4</p>");
+    expect(app).toContain("GG Bilhar v5.5</p>");
   });
   test("contenção global de botões e dock sem blur", () => {
     expect(theme).toContain('button, [role="button"] { min-width: 0; max-width: 100%; }');

@@ -15,7 +15,7 @@ const catalog = read("./catalog.ts");
 
 describe("v3.7 Vassoura: modelo 3D próprio, sem lápis gigante", () => {
   test("rodapé v3.7", () => {
-    expect(app).toContain("GG Bilhar v5.4</p>");
+    expect(app).toContain("GG Bilhar v5.5</p>");
   });
   test("vassoura desvia do caminho genérico (sem plano de arte)", () => {
     expect(fragmentCue).toContain('cueId === "cue-vassoura"'); // v4.1: GLB do dono, broom vira fallback

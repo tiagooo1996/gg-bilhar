@@ -92,6 +92,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v5.4</p>");
+    expect(app).toContain("GG Bilhar v5.5</p>");
   });
 });
