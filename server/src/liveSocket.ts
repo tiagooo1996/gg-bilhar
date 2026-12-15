@@ -40,6 +40,9 @@ export type LiveSocketData = {
   lastSig: string;
   heartbeat: ReturnType<typeof setInterval> | null;
   authTimer: ReturnType<typeof setTimeout> | null;
+  // v4.9: auth em andamento — segunda mensagem de auth concorrente
+  // não autentica de novo (vazava um heartbeat por auth duplicada)
+  authenticating: boolean;
 };
 
 export function newLiveSocketData(): LiveSocketData {
@@ -55,6 +58,7 @@ export function newLiveSocketData(): LiveSocketData {
     lastSig: "",
     heartbeat: null,
     authTimer: null,
+    authenticating: false,
   };
 }
 
@@ -62,6 +66,7 @@ const AIM_MAX_PER_SEC = 20;
 const MSG_MAX_PER_SEC = 60;
 const HEARTBEAT_MS = 20_000;
 const AUTH_TIMEOUT_MS = 5_000;
+const META_TTL_MS = 10 * 60_000;
 
 type SessionView = {
   sessionId: number;
@@ -101,16 +106,50 @@ export class LiveSocketHub {
   // lida) para validar a mira sem tocar no banco
   private meta = new Map<
     number,
-    { status: string; turnSeat: number; ballInHandSeat: number | null; shotInFlight: boolean }
+    {
+      status: string;
+      turnSeat: number;
+      ballInHandSeat: number | null;
+      shotInFlight: boolean;
+      at: number;
+    }
   >();
 
   private noteMeta(session: SessionView): void {
+    // v4.9: sessão encerrada não fica no meta (mira já é barrada pela
+    // ausência) e entradas velhas expiram — o mapa não cresce para
+    // sempre com uma entrada por partida já terminada.
+    this.pruneMeta();
+    if (session.status === "finished" || session.status === "abandoned") {
+      this.meta.delete(session.sessionId);
+      return;
+    }
     this.meta.set(session.sessionId, {
       status: session.status,
       turnSeat: session.turnSeat,
       ballInHandSeat: session.ballInHandSeat,
       shotInFlight: session.shotInFlight !== null,
+      at: Date.now(),
     });
+  }
+
+  private pruneMeta(now: number = Date.now()): void {
+    for (const [id, entry] of this.meta) {
+      if (now - entry.at >= META_TTL_MS && !this.bySession.has(id)) {
+        this.meta.delete(id);
+      }
+    }
+  }
+
+  /** Limpa meta/timer de uma sessão sem nenhum socket ligado. */
+  private cleanupSession(sessionId: number): void {
+    if (this.bySession.has(sessionId)) return;
+    this.meta.delete(sessionId);
+    const timer = this.deadlineTimers.get(sessionId);
+    if (timer) {
+      clearTimeout(timer);
+      this.deadlineTimers.delete(sessionId);
+    }
   }
 
   constructor(private ctxFactory: (def: ActionDefinition) => Ctx) {
@@ -174,9 +213,18 @@ export class LiveSocketHub {
         ws.close(4401, "auth required");
         return;
       }
-      await this.authenticate(ws, msg);
+      // v4.9: auth duplicada concorrente é ignorada — só a primeira
+      // autentica (e só ela cria o heartbeat da conexão)
+      if (d.authenticating) return;
+      d.authenticating = true;
+      try {
+        await this.authenticate(ws, msg);
+      } finally {
+        d.authenticating = false;
+      }
       return;
     }
+    if (msg.type === "auth") return; // já autenticado: ignora re-auth
     if (msg.type === "aim") {
       d.aimTimes = d.aimTimes.filter((t) => now - t < 1000);
       if (d.aimTimes.length >= AIM_MAX_PER_SEC) return; // excesso descartado
@@ -250,6 +298,8 @@ export class LiveSocketHub {
     d.lastSig = viewSignature(session);
     this.send(ws, { type: "session", session });
     this.scheduleDeadline(session);
+    // um único heartbeat por conexão, sempre
+    if (d.heartbeat) clearInterval(d.heartbeat);
     d.heartbeat = setInterval(() => void this.heartbeat(ws), HEARTBEAT_MS);
   }
 
@@ -263,16 +313,20 @@ export class LiveSocketHub {
   }
 
   private leave(ws: ServerWebSocket<LiveSocketData>): void {
-    const set = this.bySession.get(ws.data.sessionId);
+    const sessionId = ws.data.sessionId;
+    const set = this.bySession.get(sessionId);
     if (set) {
       set.delete(ws);
-      if (set.size === 0) this.bySession.delete(ws.data.sessionId);
+      if (set.size === 0) this.bySession.delete(sessionId);
     }
+    if (sessionId > 0) this.cleanupSession(sessionId);
   }
 
   handleClose(ws: ServerWebSocket<LiveSocketData>): void {
     if (ws.data.authTimer) clearTimeout(ws.data.authTimer);
+    ws.data.authTimer = null;
     if (ws.data.heartbeat) clearInterval(ws.data.heartbeat);
+    ws.data.heartbeat = null;
     this.leave(ws);
   }
 
@@ -389,5 +443,11 @@ export class LiveSocketHub {
     let n = 0;
     for (const set of this.bySession.values()) n += set.size;
     return n;
+  }
+
+  /** Contagem para teste/diagnóstico (sem dado de jogador). */
+  metaCount(): number {
+    this.pruneMeta();
+    return this.meta.size;
   }
 }

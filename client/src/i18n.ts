@@ -820,6 +820,20 @@ const EN: Record<string, string> = {
   "Em andamento": "In progress",
   "Encerrado": "Closed",
   "Rascunho": "Draft",
+  "Data do evento:": "Event date:",
+  "Vagas:": "Spots:",
+  "Rank mínimo:": "Minimum rank:",
+  "Inscrevendo…": "Registering…",
+  "{name} — chave do torneio": "{name} — tournament bracket",
+  "ENCERRADO": "CLOSED",
+  "Fase do torneio": "Tournament stage",
+  "Este torneio ainda não foi liberado — aguarde a abertura das inscrições.": "This tournament hasn't been released yet — wait for registrations to open.",
+  "As inscrições já fecharam — o torneio começou.": "Registrations are closed — the tournament has started.",
+  "Este torneio foi encerrado.": "This tournament was closed.",
+  "Este torneio não está com inscrições abertas.": "This tournament is not open for registrations.",
+  "Você já está inscrito neste torneio.": "You are already registered in this tournament.",
+  "Este torneio é só para convidados — você não foi convidado.": "This tournament is invite-only — you were not invited.",
+  "Seu giro foi registrado! Recarregando a roleta para mostrar o prêmio.": "Your spin was registered! Reloading the roulette to show your prize.",
   "Sem prêmio configurado": "No prize set",
   "Aguardando jogador": "Waiting for player",
   "Inscrição confirmada — as 8 vagas fecharam e o torneio começou! Boa sorte.": "Registration confirmed — all 8 spots filled and the tournament has started! Good luck.",
@@ -1514,6 +1528,8 @@ const EN_PATTERNS: Array<[RegExp, string]> = [
   [/^Item desconhecido nas missões de Natal: (.+)\.$/, "Unknown item in the Christmas missions: $1."],
   [/^Item desconhecido nas missões do evento: (.+)\.$/, "Unknown item in the event missions: $1."],
   [/^Item desconhecido nas recompensas do passe: (.+)\.$/, "Unknown item in the pass rewards: $1."],
+  [/^Este torneio é só para convidados ou para quem tem nível (\d+) ou mais — você está no nível (\d+)\.$/, "This tournament is only for guests or players at level $1 or higher — you are at level $2."],
+  [/^Este torneio exige nível (\d+) ou mais — você está no nível (\d+)\.$/, "This tournament requires level $1 or higher — you are at level $2."],
   [/^ação desconhecida: (.+)$/, "unknown action: $1"],
   [/^Handler privilegiado '(.+)' não configurado no servidor standalone\.$/, "Privileged handler '$1' is not configured on the standalone server."],
   [/^Chave de blob inválida: (.+)$/, "Invalid blob key: $1"],
@@ -1992,7 +2008,8 @@ const MONTHS_PT_EN: Record<string, string> = {
  * ("December 2026"); em português devolve como veio. */
 export function seasonLabel(label: string): string {
   if (currentLang !== "en") return label;
-  const m = label.match(/^(\w+) de (\d{4})$/);
+  // \p{L} e não \w: "março" tem ç, que \w não casa (v4.9)
+  const m = label.match(/^([\p{L}]+) de (\d{4})$/u);
   if (!m) return label;
   const month = MONTHS_PT_EN[m[1]!.toLowerCase()];
   return month ? `${month} ${m[2]}` : label;

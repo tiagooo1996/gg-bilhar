@@ -807,6 +807,17 @@ export function applyCatalogSync(
         item.id === "frame-vip" && item.frameArt === "crown"
           ? "vip"
           : (item.frameArt ?? builtin?.frameArt),
+      // v4.9 (auditoria): override salvo antes da correção não traz
+      // passOnly/eventOnly/rewardOnly — herda do item embutido para
+      // editar preço/nome não pôr à venda item de passe/evento/
+      // recompensa. false EXPLÍCITO (Admin desligou de propósito)
+      // é respeitado: ?? só herda quando o campo está ausente.
+      passOnly: item.passOnly ?? builtin?.passOnly,
+      eventOnly: item.eventOnly ?? builtin?.eventOnly,
+      rewardOnly: item.rewardOnly ?? builtin?.rewardOnly,
+      unlockOnlineWins: item.unlockOnlineWins ?? builtin?.unlockOnlineWins,
+      staffOnly: item.staffOnly ?? builtin?.staffOnly,
+      ownerOnly: item.ownerOnly ?? builtin?.ownerOnly,
       christmas: item.christmas ?? builtin?.christmas,
       carnival: item.carnival ?? builtin?.carnival,
       ballGlow: item.ballGlow ?? builtin?.ballGlow,

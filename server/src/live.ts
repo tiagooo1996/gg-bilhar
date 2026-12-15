@@ -51,6 +51,11 @@ export const LIVE_PLAY_W = 2.4;
 export const LIVE_PLAY_H = 1.2;
 export const LIVE_BALL_R = 0.048;
 export const LIVE_MAX_SPEED = 5.4;
+/** v4.9: teto do speedFactor reportado. O máximo legítimo do motor
+ * é Força 99 (0,8 + 99×0,004 = 1,196) com Fúria do Dragão (×1,12)
+ * ≈ 1,34 — 1,4 dá folga de arredondamento e fecha o 2,0 antigo,
+ * que deixava tacada quase 50% mais rápida que qualquer taco real. */
+export const LIVE_MAX_SPEED_FACTOR = 1.4;
 /** v3.0 (espelho de client/src/game/matchRules.ts): linha da cabeça —
  * na saída (shotCount 0) o CENTRO da branca fica com x <= -0,6. */
 export const LIVE_HEAD_STRING_X = -LIVE_PLAY_W / 4;
@@ -390,7 +395,7 @@ export function validateLiveShot(
   if (!v.ok) {
     return fail("tacada_invalida", `Parâmetros impossíveis para o motor do jogo: ${v.reasons.join(", ")}.`);
   }
-  if (!Number.isFinite(params.speedFactor) || params.speedFactor <= 0 || params.speedFactor > 2) {
+  if (!Number.isFinite(params.speedFactor) || params.speedFactor <= 0 || params.speedFactor > LIVE_MAX_SPEED_FACTOR) {
     return fail("tacada_invalida", "Multiplicador de velocidade fora do intervalo.");
   }
   // 2) A lista de bolas tem que cobrir as 16 bolas, uma vez cada.
@@ -476,6 +481,13 @@ export function validateLiveShot(
   // 7) Contagem absurda: 6+ bolas numa tacada só não acontece.
   if (potted.length > LIVE_MAX_POTTED_PER_SHOT) {
     return fail("bolas_demais", `${potted.length} bolas numa só tacada é impossível.`);
+  }
+  // 8a) v4.9: anyHit e firstHit têm que concordar — anyHit=false com
+  // firstHit preenchido apagava a falta de primeiro toque ilegal, e
+  // anyHit=true com firstHit=null apagava a falta de "nenhuma bola
+  // tocada"/tabela. O motor honesto sempre manda os dois coerentes.
+  if (result.anyHit !== (result.firstHit !== null)) {
+    return fail("primeiro_toque_invalido", "anyHit não confere com a primeira bola tocada.");
   }
   // 8) firstHit tem que ser uma bola que estava na mesa (e não a branca).
   if (result.firstHit !== null) {
@@ -682,6 +694,12 @@ export function resolveLiveShot(
   const potted9 = potted.includes(9);
 
   if (mode === "8ball") {
+    // v4.9: grupo limpo é o de ANTES da tacada (prev) — última bola
+    // do grupo + 8 na mesma tacada é derrota, não vitória. Espelho
+    // de clearedBeforeShot no motor do cliente.
+    const clearedBeforeShot =
+      (prev.groups[seat] !== null && remainingFor(prev, seat) === 0) ||
+      !prev.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
     let foul: string | null = null;
     if (result.cuePotted) foul = "Falta: a bola branca caiu na caçapa";
     else if (!result.anyHit) foul = "Falta: nenhuma bola foi tocada";
@@ -689,14 +707,14 @@ export function resolveLiveShot(
       const fg = ballGroup(result.firstHit);
       const myGroup = state.groups[seat];
       if (myGroup && fg !== myGroup) {
-        if (!(result.firstHit === 8 && remainingFor(state, seat) === 0)) {
+        if (!(result.firstHit === 8 && clearedBeforeShot)) {
           foul = "Falta: acertou primeiro a bola do adversário";
         }
       } else if (!myGroup && result.firstHit === 8) {
         // v3.0 mesa aberta: a 8 não é de ninguém — acertar ela
-        // primeiro é falta, salvo se só ela restar (igual ao local)
-        const onlyEightLeft = !state.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
-        if (!onlyEightLeft) foul = "Falta: acertou primeiro a bola 8 na mesa aberta";
+        // primeiro é falta, salvo se só ela restar antes da tacada
+        // (v4.9, igual ao local)
+        if (!clearedBeforeShot) foul = "Falta: acertou primeiro a bola 8 na mesa aberta";
       }
     }
     // v3.0 falta de tabela (igual ao local): tocou, nada caiu e
@@ -732,9 +750,7 @@ export function resolveLiveShot(
     }
 
     if (potted8) {
-      const onlyEightLeft = !state.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
-      const cleared =
-        (state.groups[seat] !== null && remainingFor(state, seat) === 0) || onlyEightLeft;
+      const cleared = clearedBeforeShot; // v4.9: antes da tacada
       // v3.2 Renascimento da Fênix: 8 antes da hora (ou 8 + branca)
       // com a habilidade armada e ainda não usada — a 8 volta para a
       // mesa, falta com bola na mão do adversário, 1x por partida.

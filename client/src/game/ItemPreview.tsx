@@ -14,6 +14,7 @@ import { preloadGlbCues, whenGlbCueReady } from "./glbCue";
 import {
   acquirePreviewRenderSlot,
   getPreviewSnapshot,
+  previewVisualKey,
   setPreviewSnapshot,
   snapshotKey,
 } from "./previewSnapshot";
@@ -666,6 +667,19 @@ export function ItemPreview({
   // shop), the preview degrades to a clean styled still in the item's
   // own colours instead of an empty white box.
   const [failed, setFailed] = useState(false);
+  // v4.9 (auditoria): o efeito 3D depende só do VISUAL estável, não
+  // do objeto item inteiro — digitar nome/descrição no Admin criava
+  // objeto novo a cada tecla, o cleanup forçava perda de contexto e
+  // o preview reconstruía no MESMO canvas (contexto morto = preto).
+  // Visual mudou de verdade → a key do canvas muda junto (elemento
+  // novo, nunca o canvas que sofreu forceContextLoss) e o estado
+  // failed zera para o item novo ter chance de renderizar.
+  const visualKey = previewVisualKey(item);
+  const [prevVisualKey, setPrevVisualKey] = useState(visualKey);
+  if (prevVisualKey !== visualKey) {
+    setPrevVisualKey(visualKey);
+    setFailed(false);
+  }
 
   useEffect(() => {
     const canvas = ref.current;
@@ -1348,8 +1362,9 @@ export function ItemPreview({
       canvas.removeEventListener("webglcontextlost", onContextLost);
       // cleanup completo: geometria/material/textura próprios +
       // contexto WebGL liberado na hora (compartilhados são pulados).
-      // O canvas tem key por item/altura/spin, então forçar a perda
-      // aqui nunca envenena o próximo preview no mesmo elemento.
+      // O canvas tem key por visual/altura/spin (v4.9), então forçar
+      // a perda aqui nunca envenena o próximo preview no mesmo
+      // elemento — reconstrução sempre nasce em canvas novo.
       disposePreviewResources(scene);
       renderer.dispose();
       try {
@@ -1358,7 +1373,9 @@ export function ItemPreview({
         /* contexto já perdido — nada a liberar */
       }
     };
-  }, [item, height, spin, failed]);
+    // visualKey resume os campos visuais de item (ver acima)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visualKey, height, spin, failed]);
 
   if (failed) {
     return (
@@ -1375,7 +1392,7 @@ export function ItemPreview({
 
   return (
     <canvas
-      key={`${item.id}-${height}-${spin ? "spin" : "still"}`}
+      key={`${visualKey}-${height}-${spin ? "spin" : "still"}`}
       ref={ref}
       style={{ width: "100%", height, display: "block" }}
       aria-label={tr("Pré-visualização 3D de {name}", { name: item.name })}
@@ -1404,23 +1421,24 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   const [hasSlot, setHasSlot] = useState(false);
   const [scrolling, setScrolling] = useState(isShopScrolling());
   const spinning = spin && item.category === "tacos";
+  const visualKey = previewVisualKey(item);
   // v4.7 (lag ao rolar): montar canvas WebGL + fotografar no meio da
   // rolagem engasgava a página. O 3D vivo só monta com a rolagem
   // parada; rolando, o cartão mostra a foto fiel (ou a arte) e rola
   // leve pelo compositor.
   useEffect(() => subscribeShopScrolling(setScrolling), []);
 
-  // foto em cache (mesmo item/formato) entra de imediato
+  // foto em cache (mesmo item/formato/visual) entra de imediato;
+  // v4.9: visual mudou no catálogo → foto antiga sai e o 3D vivo
+  // fotografa o desenho novo (preço/nome não mexem na foto).
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const key = snapshotKey(item.id, el.clientWidth || 170, height);
+    const key = snapshotKey(item.id, el.clientWidth || 170, height, visualKey);
     const cached = getPreviewSnapshot(key);
-    if (cached) {
-      snapshotRef.current = cached;
-      setSnapshot(cached);
-    }
-  }, [item.id, height]);
+    snapshotRef.current = cached;
+    setSnapshot(cached);
+  }, [item.id, height, visualKey]);
 
   useEffect(() => {
     preloadGlbCues(); // GLB prontos antes de rolar até eles
@@ -1491,14 +1509,14 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
 
   const handleSnapshot = useRef((url: string) => {
     const el = ref.current;
-    const key = snapshotKey(item.id, el?.clientWidth || 170, height);
+    const key = snapshotKey(item.id, el?.clientWidth || 170, height, visualKey);
     setPreviewSnapshot(key, url);
     snapshotRef.current = url;
     setSnapshot(url);
   });
   handleSnapshot.current = (url: string) => {
     const el = ref.current;
-    const key = snapshotKey(item.id, el?.clientWidth || 170, height);
+    const key = snapshotKey(item.id, el?.clientWidth || 170, height, visualKey);
     setPreviewSnapshot(key, url);
     snapshotRef.current = url;
     setSnapshot(url);
@@ -1534,7 +1552,7 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
       {wantLive && hasSlot ? (
         <div className="absolute inset-0">
           <ItemPreview
-            key={`${item.id}-${retry}`}
+            key={`${item.id}-${visualKey}-${retry}`}
             item={item}
             height={height}
             spin={spin}

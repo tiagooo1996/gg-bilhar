@@ -98,7 +98,7 @@ describe("3. barra de força por gesto, com cancelamento", () => {
 
   test("App usa gesto + onCancel e o motor tem a trava mínima", () => {
     expect(app).toContain("pullFromDrag(dragStartYRef.current, clientY, r.height)");
-    expect(app).toContain("onPointerCancel={() => release(true)}");
+    expect(app).toContain("onPointerCancel={(e) => release(true, e.pointerId)}");
     expect(app).not.toContain("onPointerCancel={release}");
     expect(app).toContain("Tacada cancelada");
     expect(engine).toContain("if (this.power < MIN_PULL_TO_SHOOT)");

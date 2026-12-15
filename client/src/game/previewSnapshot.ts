@@ -17,13 +17,60 @@
 // rolar, parar ou voltar, e o número de contextos simultâneos fica
 // pequeno o bastante para o WebView não matar nenhum.
 
-/** Chave da foto: item + formato do cartão (aspecto arredondado).
- * A foto é transparente e entra com object-contain sobre o mesmo
- * gradiente do cartão, então alturas diferentes do mesmo formato
- * reutilizam a mesma foto sem deformar. */
-export function snapshotKey(itemId: string, width: number, height: number): string {
+/** Campos que mudam o DESENHO da prévia 3D (v4.9). Nome, preço,
+ * descrição e flags comerciais ficam de fora de propósito: digitar
+ * no Admin ou editar preço não pode reconstruir o preview nem
+ * invalidar a foto fiel da loja. */
+export interface PreviewVisualFields {
+  id: string;
+  category: string;
+  rarity?: string;
+  cueColors?: { shaft: string; wrap: string; tip: string };
+  cueGlow?: string;
+  cueShape?: string;
+  cueDesign?: string;
+  felt?: string;
+  rail?: string;
+  feltPattern?: string;
+  modelKey?: string;
+}
+
+/** Assinatura estável do visual do item: igual enquanto o desenho
+ * não muda (mesmo com objeto novo a cada tecla no Admin), diferente
+ * quando cor/forma/design/feltro/modelo mudam no catálogo. */
+export function previewVisualKey(item: PreviewVisualFields): string {
+  return JSON.stringify([
+    item.id,
+    item.category,
+    item.rarity ?? "",
+    item.cueColors?.shaft ?? "",
+    item.cueColors?.wrap ?? "",
+    item.cueColors?.tip ?? "",
+    item.cueGlow ?? "",
+    item.cueShape ?? "",
+    item.cueDesign ?? "",
+    item.felt ?? "",
+    item.rail ?? "",
+    item.feltPattern ?? "",
+    item.modelKey ?? "",
+  ]);
+}
+
+function visualHash(visualKey: string): string {
+  let h = 5381;
+  for (let i = 0; i < visualKey.length; i++) h = ((h << 5) + h + visualKey.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/** Chave da foto: item + formato do cartão (aspecto arredondado) +
+ * hash do visual (v4.9: catálogo mudou o desenho → foto antiga não
+ * serve, tira outra; preço/nome não invalidam). A foto é
+ * transparente e entra com object-contain sobre o mesmo gradiente
+ * do cartão, então alturas diferentes do mesmo formato reutilizam
+ * a mesma foto sem deformar. */
+export function snapshotKey(itemId: string, width: number, height: number, visualKey?: string): string {
   const aspect = height > 0 ? Math.round((width / height) * 20) / 20 : 1;
-  return `${itemId}@${aspect}`;
+  return visualKey ? `${itemId}@${aspect}#${visualHash(visualKey)}` : `${itemId}@${aspect}`;
 }
 
 const cache = new Map<string, string>();

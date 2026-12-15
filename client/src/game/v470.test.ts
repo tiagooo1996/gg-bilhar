@@ -10,7 +10,7 @@ const preview = readFileSync(join(root, "game/ItemPreview.tsx"), "utf8");
 
 describe("v4.7 lag da rolagem + cartão compacto + stats sutis", () => {
   test("rodapé v4.7", () => {
-    expect(app).toContain("GG Bilhar v4.8</p>");
+    expect(app).toContain("GG Bilhar v4.9</p>");
   });
 
   test("fundo em camada fixa única, sem background-attachment fixed", () => {

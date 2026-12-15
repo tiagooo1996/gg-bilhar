@@ -76,7 +76,7 @@ X,
 Zap,
 ZoomIn,
 } from "lucide-react";
-import { api, clearExpiredSession, getSessionToken, isSessionError, logoutServerSession, SESSION_EXPIRED_EVENT, type ApiRequest, type ApiResponse } from "./api";
+import { api, clearExpiredSession, getSessionToken, getStoredProfileId, isSessionError, logoutServerSession, SESSION_EXPIRED_EVENT, type ApiRequest, type ApiResponse } from "./api";
 import { authErrorMessage, SESSION_EXPIRED_MESSAGE } from "./game/authErrors";
 import { isTrustedExternalLink, isTrustedPayLink, openTrustedExternalLink } from "./links";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -734,6 +734,10 @@ function HomeNoticesOverlay({ profileId, toast, hidden = false }: { profileId: n
   const [openingDropId, setOpeningDropId] = useState<number | null>(null);
   const [prize, setPrize] = useState<DropClaimPrize | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // v4.9 (auditoria): timer da revelação com cleanup — sem isso ele
+  // disparava depois de desmontar (setState em componente morto).
+  const revealTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(revealTimerRef.current), []);
   const noticesQ = useQuery({
     queryKey: ["home-notices", profileId],
     queryFn: () => api.getHomeNotices({ profileId }),
@@ -780,7 +784,8 @@ function HomeNoticesOverlay({ profileId, toast, hidden = false }: { profileId: n
     onSuccess: (result, dropId) => {
       setClaimedIds((prev) => new Set(prev).add(dropId));
       // tremida curta do baú fechado, depois o prêmio com o baú aberto
-      window.setTimeout(() => {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = window.setTimeout(() => {
         setOpeningDropId(null);
         setPrize(result);
       }, 950);
@@ -1354,6 +1359,9 @@ function PowerBar({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  // v4.9 (multi-touch): só o dedo que começou a puxada manda nela —
+  // segundo dedo não muda a força nem solta/taca ao levantar.
+  const activePointerRef = useRef<number | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
   // v3.0: a puxada é o GESTO (distância arrastada a partir de onde o
   // dedo pousou), não a posição absoluta — tocar direto embaixo não
@@ -1374,9 +1382,11 @@ function PowerBar({
     peakPullRef.current = Math.max(peakPullRef.current, v);
     onChange(v);
   };
-  const release = (systemCancelled: boolean) => {
+  const release = (systemCancelled: boolean, pointerId?: number) => {
     if (!draggingRef.current) return;
+    if (pointerId !== undefined && pointerId !== activePointerRef.current) return;
     draggingRef.current = false;
+    activePointerRef.current = null;
     rectRef.current = null;
     if (disabled) return;
     // pointercancel (notificação/gesto do sistema) NUNCA taca;
@@ -1403,8 +1413,10 @@ function PowerBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(shotPowerFromPull(value) * 100)}
-        tabIndex={0}
+        tabIndex={disabled ? -1 : 0}
+        aria-disabled={disabled}
         onKeyDown={(e) => {
+          if (disabled) return; // v4.9: teclado respeita disabled
           if (e.key === "ArrowDown") onChange(clampPowerPull(value + 0.05));
           if (e.key === "ArrowUp") onChange(clampPowerPull(value - 0.05));
           if ((e.key === "Enter" || e.key === " ") && !disabled) {
@@ -1414,8 +1426,9 @@ function PowerBar({
           }
         }}
         onPointerDown={(e) => {
-          if (disabled) return;
+          if (disabled || draggingRef.current) return;
           draggingRef.current = true;
+          activePointerRef.current = e.pointerId;
           dragStartYRef.current = e.clientY;
           peakPullRef.current = 0;
           currentPullRef.current = POWER_PULL_REST;
@@ -1426,11 +1439,11 @@ function PowerBar({
           onChange(POWER_PULL_REST);
         }}
         onPointerMove={(e) => {
-          if (disabled || !draggingRef.current) return;
+          if (disabled || !draggingRef.current || e.pointerId !== activePointerRef.current) return;
           set(e.clientY);
         }}
-        onPointerUp={() => release(false)}
-        onPointerCancel={() => release(true)}
+        onPointerUp={(e) => release(false, e.pointerId)}
+        onPointerCancel={(e) => release(true, e.pointerId)}
         className="relative min-h-[110px] w-10 flex-1 touch-none overflow-hidden rounded-2xl border"
         style={{
           maxHeight: height,
@@ -1507,6 +1520,8 @@ function PowerBar({
 function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y: number }; onChange: (s: { x: number; y: number }) => void; disabled: boolean; size?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
+  // v4.9 (multi-touch): só o dedo que pousou no disco move o efeito.
+  const activePointerRef = useRef<number | null>(null);
   const set = (clientX: number, clientY: number) => {
     const el = ref.current;
     if (!el) return;
@@ -1528,8 +1543,10 @@ function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y
         role="slider"
         aria-label={tr("Efeito na bola branca")}
         aria-valuetext={tr("Efeito horizontal {x}%, vertical {y}%", { x: Math.round(spin.x * 100), y: Math.round(spin.y * 100) })}
-        tabIndex={0}
+        tabIndex={disabled ? -1 : 0}
+        aria-disabled={disabled}
         onKeyDown={(e) => {
+          if (disabled) return; // v4.9: teclado respeita disabled
           const step = 0.15;
           if (e.key === "ArrowLeft") onChange({ ...spin, x: Math.max(-1, spin.x - step) });
           if (e.key === "ArrowRight") onChange({ ...spin, x: Math.min(1, spin.x + step) });
@@ -1537,17 +1554,26 @@ function SpinPad({ spin, onChange, disabled, size = 74 }: { spin: { x: number; y
           if (e.key === "ArrowDown") onChange({ ...spin, y: Math.max(-1, spin.y - step) });
         }}
         onPointerDown={(e) => {
-          if (disabled) return;
+          if (disabled || activePointerRef.current !== null) return;
+          activePointerRef.current = e.pointerId;
           rectRef.current = null;
           e.currentTarget.setPointerCapture(e.pointerId);
           set(e.clientX, e.clientY);
         }}
         onPointerMove={(e) => {
-          if (disabled || e.buttons !== 1) return;
+          if (disabled || e.pointerId !== activePointerRef.current || e.buttons !== 1) return;
           set(e.clientX, e.clientY);
         }}
-        onPointerUp={() => { rectRef.current = null; }}
-        onPointerCancel={() => { rectRef.current = null; }}
+        onPointerUp={(e) => {
+          if (e.pointerId !== activePointerRef.current) return;
+          activePointerRef.current = null;
+          rectRef.current = null;
+        }}
+        onPointerCancel={(e) => {
+          if (e.pointerId !== activePointerRef.current) return;
+          activePointerRef.current = null;
+          rectRef.current = null;
+        }}
         className="relative touch-none rounded-full"
         style={{
           width: size,
@@ -1973,7 +1999,9 @@ function GameScreen({
   }, [liveView?.wager?.offerBySeat, liveView?.wager?.offerExpiresAt]);
   const [rewards, setRewards] = useState<ApiResponse<typeof api, "recordMatch"> | null>(null);
   const [finalWinner, setFinalWinner] = useState<0 | 1 | null>(null);
-  const dragRef = useRef<{ lastX: number; lastY: number } | null>(null);
+  // v4.9 (multi-touch): pointerId do dedo que está mirando — segundo
+  // dedo na mesa não rouba a mira nem encerra o arraste do primeiro.
+  const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
 
   const myTurn = hud ? (cfg.opponent === "local" ? true : hud.turn === 0) : true;
 
@@ -2001,20 +2029,24 @@ function GameScreen({
   });
 
   const handleGameOver = async (winner: 0 | 1, pottedByPlayer: number) => {
-    setFinalWinner(winner);
     if (isLive) {
-      // ao vivo, o servidor já liquidou os dois lados quando a
-      // partida terminou — as recompensas chegam pelo poll/submit.
-      // Numa partida de torneio, o vencedor avança a chave (o App
-      // chama updateTournament com a prova da vitória no histórico).
+      // v4.9 (ALTO): ao vivo, fim só com resultado AUTORITATIVO — se
+      // a sessão aplicada ainda não tem winnerSeat, este onGameOver
+      // é declaração local (física divergiu/Fênix/validação) e NÃO
+      // fecha a tela nem avança torneio. Quem encerra é o estado do
+      // servidor (applyAuthoritative, que também manda o torneio).
       const s = liveSessionRef.current;
-      if (s?.myRewards) setRewards(s.myRewards);
+      if (!s || s.winnerSeat === null) return;
+      const authWinner = (s.winnerSeat === s.mySeat ? 0 : 1) as 0 | 1;
+      setFinalWinner(authWinner);
+      if (s.myRewards) setRewards(s.myRewards);
       if (launch.tournament && !tournamentResultSentRef.current) {
         tournamentResultSentRef.current = true;
-        onTournamentResult(winner === 0);
+        onTournamentResult(authWinner === 0);
       }
       return;
     }
+    setFinalWinner(winner);
     if (recordedRef.current) return;
     recordedRef.current = true;
     if (cfg.opponent === "local") {
@@ -2155,7 +2187,22 @@ function GameScreen({
   // v2.68: aplica o estado autoritativo no motor com transição suave
   // das posições (sem teletransporte) e marca a versão aplicada.
   const applyAuthoritative = (session: LiveSessionView, smoothMs = 320) => {
-    engineRef.current?.applyLiveState(toEngineLiveState(session), { smoothMs });
+    const engineState = toEngineLiveState(session);
+    // v4.9: estado aplicado sem vencedor DESFAZ qualquer fim local
+    // (finalWinner limpo, torneio rearmado); com vencedor, é ELE que
+    // fecha a tela e avança o torneio — nunca a resolução local.
+    if (engineState.winnerSeat === null) {
+      setFinalWinner(null);
+      tournamentResultSentRef.current = false;
+    } else {
+      setFinalWinner(engineState.winnerSeat);
+      if (session.myRewards) setRewards(session.myRewards);
+      if (launch.tournament && !tournamentResultSentRef.current) {
+        tournamentResultSentRef.current = true;
+        onTournamentResult(engineState.winnerSeat === 0);
+      }
+    }
+    engineRef.current?.applyLiveState(engineState, { smoothMs });
     liveAppliedVersionRef.current = session.version;
     if (pendingLiveSessionRef.current && pendingLiveSessionRef.current.version <= session.version) {
       pendingLiveSessionRef.current = null;
@@ -2775,6 +2822,9 @@ function GameScreen({
   }, [gameKey, isLive]);
   useEffect(() => {
     if (isLive || !hud || hud.gameOver) return;
+    // v4.9: tutorial aberto segura o prazo — o turno só ancora (45 s
+    // cheios) quando ele fecha; ler o tutorial não come o relógio.
+    if (tutorialOpen) return;
     if (hud.turnSeq === localTurnSeqRef.current) return;
     // v2.85 (vídeo do dono: cronômetro resetando p/ 0:45 com as bolas
     // ainda rolando na troca de vez): turno novo com bola rolando NÃO
@@ -2791,14 +2841,15 @@ function GameScreen({
     localDeadlinePerfRef.current = performance.now() + TURN_SECONDS * 1000;
     timeLeftRef.current = TURN_SECONDS;
     setTimeLeft(TURN_SECONDS);
-  }, [hud?.turnSeq, hud?.moving, hud?.gameOver, isLive, gameKey]);
+  }, [hud?.turnSeq, hud?.moving, hud?.gameOver, isLive, gameKey, tutorialOpen]);
   useEffect(() => {
     if (isLive) return;
     let lastTickPerf = performance.now();
     const tick = () => {
       const now = performance.now();
-      if (paused) {
-        // pausa congela o prazo: empurra o deadline pelo tempo parado
+      if (paused || tutorialOpen) {
+        // pausa/tutorial congelam o prazo: empurra o deadline pelo
+        // tempo parado (v4.9: tutorial aberto não gera falta)
         if (localDeadlinePerfRef.current > 0) {
           localDeadlinePerfRef.current += now - lastTickPerf;
         }
@@ -2840,7 +2891,7 @@ function GameScreen({
     };
     // hud entra por referência: o tick lê sempre o estado mais novo
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, gameKey, paused, hud]);
+  }, [isLive, gameKey, paused, hud, tutorialOpen]);
 
   // v2.68 (cronômetro travado num aparelho e certo no outro) +
   // v2.77 (amigo do dono: "o cronômetro não se mexe"): a contagem é
@@ -2899,7 +2950,7 @@ function GameScreen({
   // novo a cada 2 s até o estado novo chegar — nunca fica no zero
   // congelado.
   useEffect(() => {
-    if (!isLive || !launch.live || paused || hud?.gameOver || finalWinner !== null) return;
+    if (!isLive || !launch.live || paused || tutorialOpen || hud?.gameOver || finalWinner !== null) return;
     if (timeLeft > 0 || liveView?.status !== "playing") return;
     if (liveShotInFlightRef.current || liveView.shotInFlight || hud?.moving) return;
     const attempt = () => {
@@ -2922,13 +2973,14 @@ function GameScreen({
     const iv = setInterval(attempt, 2000);
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, paused, hud?.gameOver, finalWinner, timeLeft, liveView?.status, liveView?.shotInFlight, hud?.moving]);
+  }, [isLive, paused, tutorialOpen, hud?.gameOver, finalWinner, timeLeft, liveView?.status, liveView?.shotInFlight, hud?.moving]);
 
   // a fresh (re)match clears the quick-chat and camera zoom leftovers
   useEffect(() => {
     setChatPhrase(null);
     setChatOpen(false);
     setZoomed(false);
+    setSpin({ x: 0, y: 0 }); // v4.9: efeito não herda da partida anterior
     resetPowerBar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameKey]);
@@ -3389,14 +3441,15 @@ function GameScreen({
             // only touches that land on the canvas itself drive the game:
             // the shot controls live in the side column beside the table
             if (e.target !== canvasRef.current) return;
-            dragRef.current = { lastX: e.clientX, lastY: e.clientY };
+            if (dragRef.current) return; // v4.9: já há um dedo mirando
+            dragRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
             // v4.0: ancora o estabilizador da mira no toque (sem salto)
             engineRef.current?.beginAimDrag(e.clientX, e.clientY, e.timeStamp);
             if (hud?.placing && myTurn) placeFromEvent(e);
           }}
           onPointerMove={(e) => {
             if (e.target !== canvasRef.current) return;
-            if (!dragRef.current) return;
+            if (!dragRef.current || e.pointerId !== dragRef.current.pointerId) return;
             if (hud?.placing && myTurn) {
               placeFromEvent(e);
               return;
@@ -3423,11 +3476,13 @@ function GameScreen({
               eng.aimDragMove(m.clientX, m.clientY, m.timeStamp, sens);
             }
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
+            if (!dragRef.current || e.pointerId !== dragRef.current.pointerId) return;
             dragRef.current = null;
             engineRef.current?.endAimDrag();
           }}
-          onPointerCancel={() => {
+          onPointerCancel={(e) => {
+            if (!dragRef.current || e.pointerId !== dragRef.current.pointerId) return;
             dragRef.current = null;
             engineRef.current?.endAimDrag();
           }}
@@ -3508,6 +3563,8 @@ function GameScreen({
                     : "0 4px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.3)",
               }}
               disabled={
+                // v4.9: Sorte do Aipo não se aplica ao vivo (servidor)
+                (isLive && cfg.cueAbility.kind === "sorte-aipo") ||
                 !hud?.aiming ||
                 !myTurn ||
                 !abilityUi ||
@@ -5215,7 +5272,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.8</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.9</p>
         </Modal>
       )}
     </div>
@@ -5858,6 +5915,11 @@ function FriendChatScreen({
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // v4.9 (auditoria): auto-scroll só com o leitor perto do fim —
+  // mensagem nova do polling não arranca quem está lendo o
+  // histórico. Enviar a própria mensagem força a descida.
+  const nearBottomRef = useRef(true);
+  const forceScrollRef = useRef(false);
   const messagesQ = useQuery({
     queryKey: ["chat-messages", profileId, friend.id],
     queryFn: () => api.getChatMessages({ profileId, friendProfileId: friend.id }),
@@ -5873,21 +5935,31 @@ function FriendChatScreen({
   }, [messagesQ.data, profileId, queryClient]);
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && (nearBottomRef.current || forceScrollRef.current)) {
+      el.scrollTop = el.scrollHeight;
+      nearBottomRef.current = true;
+    }
+    forceScrollRef.current = false;
   }, [messages.length]);
   const send = useMutation({
     mutationFn: async (body: string) =>
       api.sendChatMessage({ profileId, friendProfileId: friend.id, body }),
-    onSuccess: () => {
-      setDraft("");
+    onSuccess: (_r, body) => {
+      // v4.9: só limpa se o rascunho ainda é a mensagem enviada —
+      // texto novo digitado enquanto enviava não pode sumir.
+      setDraft((prev) => (prev.trim() === body ? "" : prev));
       void queryClient.invalidateQueries({ queryKey: ["chat-messages", profileId, friend.id] });
       void queryClient.invalidateQueries({ queryKey: ["chat-overview", profileId] });
     },
-    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível enviar.")),
+    onError: (e) => {
+      forceScrollRef.current = false;
+      toast(e instanceof Error ? tr(e.message) : tr("Não foi possível enviar."));
+    },
   });
   const submit = () => {
     const body = draft.trim();
     if (!body || send.isPending) return;
+    forceScrollRef.current = true;
     send.mutate(body);
   };
   return (
@@ -5908,7 +5980,15 @@ function FriendChatScreen({
         </span>
       </div>
 
-      <div ref={scrollRef} className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5" aria-live="polite">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5"
+        aria-live="polite"
+      >
         {messagesQ.isPending && <p className="text-sm font-bold text-[var(--dim)]">{tr("Carregando conversa…")}</p>}
         {messagesQ.isError && (
           <p className="gg-panel p-4 text-sm font-bold text-red-300">
@@ -6385,6 +6465,9 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
   const [order, setOrder] = useState<{ orderId: number; payLink: string; amountCents: number } | null>(null);
   const [opening, setOpening] = useState(false);
   const [prize, setPrize] = useState<{ prizeLabel: string; amount: number; converted: boolean; prizeKind: string; fragment?: FragmentAward | null } | null>(null);
+  // v4.9 (auditoria): timer de abertura com cleanup (ver openChest).
+  const chestTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(chestTimerRef.current), []);
   const q = useQuery({
     queryKey: ["premium-shop", profile.id],
     queryFn: () => api.getPremiumShop({ profileId: profile.id }),
@@ -6414,7 +6497,11 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
     onSuccess: (r) => {
       setOpening(true);
       setPrize(null);
-      window.setTimeout(() => { setOpening(false); setPrize(r); refresh(); }, 1100);
+      // saldo/contagem atualizam já; a revelação é só a animação —
+      // fechar o modal no meio não perde o prêmio nem o refresh.
+      refresh();
+      window.clearTimeout(chestTimerRef.current);
+      chestTimerRef.current = window.setTimeout(() => { setOpening(false); setPrize(r); refresh(); }, 1100);
     },
     onError: fail,
   });
@@ -6521,7 +6608,9 @@ function PremiumShopSection({ state, toast }: { state: GameState; toast: (m: str
             <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">{tr("Oferta única já aproveitada")}</p>
           </div>
         )}
-        <button type="button" onClick={() => { setView("chest"); setPrize(null); }} className="min-w-0 rounded-2xl border border-[rgba(168,85,247,0.6)] bg-[linear-gradient(160deg,rgba(168,85,247,0.25),rgba(37,99,235,0.20))] p-2.5 text-left">
+        {/* v4.9: reabrir NÃO apaga o prêmio já revelado — ele só é
+            substituído ao abrir outro baú (openChest). */}
+        <button type="button" onClick={() => setView("chest")} className="min-w-0 rounded-2xl border border-[rgba(168,85,247,0.6)] bg-[linear-gradient(160deg,rgba(168,85,247,0.25),rgba(37,99,235,0.20))] p-2.5 text-left">
           <Package size={20} className="text-purple-300" aria-hidden />
           <p className="mt-1 text-sm font-black">{tr("Baú GG")}</p>
           <p className="text-[11px] leading-snug font-semibold text-[var(--dim)]">
@@ -7917,7 +8006,9 @@ function AdsScreen({ state, back, toast, goRecharge }: { state: GameState; back:
     adStartedAtRef.current = Date.now();
     if (nativeAdMob() || nativeUnityAds()) {
       setNativeAdBusy(true);
-      adNonceRef.current = await requestAdNonce(profile.id, "roleta");
+      // v4.9: um nonce só, do placement certo — a chamada "roleta"
+      // aqui era morta (sobrescrita na linha seguinte) e ainda
+      // queimava um nonce da roleta à toa.
       adNonceRef.current = await requestAdNonce(profile.id, "assistir");
       const rAdMob = nativeAdMob()
         ? await tryShowNativeRewardedAd(admobUnitId).catch((e): { ok: boolean; error?: string } => ({
@@ -8469,6 +8560,10 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
   const adRealRef = useRef(false);
   const adNonceRef = useRef<string | undefined>(undefined);
   const spinTimer = useRef<number | undefined>(undefined);
+  // v4.9 (auditoria): giro em andamento (pedido ou animação) — sair
+  // da tela no meio cancelava o timer e o saldo nunca invalidava,
+  // mostrando carteira velha com o prêmio já creditado no servidor.
+  const spinInFlightRef = useRef(false);
   // Som da roleta (Versão 2.51): WebAudio gerado no código, sem arquivo
   // externo — um "tique" a cada segmento que passa e um sonzinho de
   // vitória quando ela para no prêmio. Tudo dentro de try/catch e só
@@ -8484,7 +8579,14 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
     () => () => {
       window.clearTimeout(spinTimer.current);
       clearRouletteSounds();
+      if (spinInFlightRef.current) {
+        spinInFlightRef.current = false;
+        void queryClient.invalidateQueries({ queryKey: ["roulette", profile.id] });
+        void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
+      }
     },
+    // profile.id/queryClient estáveis durante a tela da roleta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const rouletteAudio = (): AudioContext | null => {
@@ -8596,9 +8698,20 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
 
   const spin = useMutation({
     mutationFn: async () => api.spinRoulette({ profileId: profile.id }),
+    onMutate: () => {
+      spinInFlightRef.current = true;
+    },
     onSuccess: (r) => {
       const current = rouletteQ.data?.prizes ?? [];
-      if (current.length === 0) return;
+      if (current.length === 0) {
+        // v4.9: prêmio foi sorteado/creditado no servidor mas a
+        // lista local estava vazia — avisa e recarrega em vez de
+        // engolir o giro em silêncio.
+        spinInFlightRef.current = false;
+        toast(tr("Seu giro foi registrado! Recarregando a roleta para mostrar o prêmio."));
+        invalidate();
+        return;
+      }
       const seg = 360 / current.length;
       const center = r.prizeIndex * seg + seg / 2;
       // land the drawn segment's center on the top pointer, with a
@@ -8615,13 +8728,17 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
       // desaceleração) e a vitória quando a roleta para no prêmio
       scheduleRouletteSounds(rotation, 5 * 360 + delta, seg);
       spinTimer.current = window.setTimeout(() => {
+        spinInFlightRef.current = false;
         setSpinning(false);
         setWonPrize(r.prize);
         setWonFragment(r.fragment);
         invalidate();
       }, 5650);
     },
-    onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Erro ao girar a roleta.")),
+    onError: (e) => {
+      spinInFlightRef.current = false;
+      toast(e instanceof Error ? tr(e.message) : tr("Erro ao girar a roleta."));
+    },
   });
 
   const claimDaily = useMutation({
@@ -8716,13 +8833,16 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
     const rad = (deg * Math.PI) / 180;
     return { x: 100 + r * Math.sin(rad), y: 100 - r * Math.cos(rad) };
   };
-  const playMinutes = Math.floor((data?.playSecondsIntoHour ?? 0) / 60);
+  const playMinutes = Math.min(60, Math.max(0, Math.floor((data?.playSecondsIntoHour ?? 0) / 60)));
   const playPct = Math.min(100, ((data?.playSecondsIntoHour ?? 0) / 3600) * 100);
   const adsLeft = (data?.adsLimit ?? 15) - (data?.adsUsed ?? 0);
   const resetInMs = (data?.adsResetAt ?? 0) - Date.now();
+  // v4.9: normaliza o total de minutos antes de separar h/min —
+  // o resto arredondado para cima gerava "1h 60min".
+  const resetTotalMin = resetInMs > 0 ? Math.ceil(resetInMs / 60000) : 0;
   const resetLabel =
     resetInMs > 0
-      ? tr("libera de novo em {h}h {m}min", { h: Math.floor(resetInMs / 3600000), m: Math.ceil((resetInMs % 3600000) / 60000) })
+      ? tr("libera de novo em {h}h {m}min", { h: Math.floor(resetTotalMin / 60), m: resetTotalMin % 60 })
       : "";
 
   const prizeLabel = (p: RoulettePrizeT) =>
@@ -8881,7 +9001,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
                 <div className="h-full rounded-full bg-gradient-to-r from-[#a855f7] to-[#f5c542]" style={{ width: `${playPct}%` }} />
               </div>
               <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
-                {playMinutes} {tr("de 60 min jogados — faltam {n} min para a próxima.", { n: 60 - playMinutes })}
+                {playMinutes} {tr("de 60 min jogados — faltam {n} min para a próxima.", { n: Math.max(0, 60 - playMinutes) })}
               </p>
             </div>
           </div>
@@ -9040,7 +9160,7 @@ function RechargeScreen({
   const verifyOrder = useMutation({
     mutationFn: async (orderId: number) => api.checkOrderPayment({ profileId: profile.id, orderId }),
     onSuccess: (r) => {
-      toast(r.message);
+      toast(tr(r.message));
       if (r.credited) {
         invalidate();
         setOrderDone(null);
@@ -9054,7 +9174,7 @@ function RechargeScreen({
     <div key={pack.id} className="gg-panel relative flex h-full flex-col items-center gap-1 p-3 text-center">
       {pack.tag && (
         <span className="gg-btn-gold absolute -top-2 left-1/2 z-10 -translate-x-1/2 px-2 py-0.5 text-[10px] whitespace-nowrap uppercase">
-          {pack.tag === "MELHOR VALOR" ? tr(pack.kind === "gemas" ? "MELHOR VALOR · DIAMANTES" : "MELHOR VALOR · MOEDAS") : tr(pack.tag)}
+          {pack.tag.trim().toUpperCase() === "MELHOR VALOR" ? tr(pack.kind === "gemas" ? "MELHOR VALOR · DIAMANTES" : "MELHOR VALOR · MOEDAS") : tr(pack.tag)}
         </span>
       )}
       {pack.kind === "gemas" ? (
@@ -9104,7 +9224,7 @@ function RechargeScreen({
       <div key={pack.id} className="gg-panel relative flex h-full flex-col items-center gap-1 p-3 text-center">
         {pack.tag && (
           <span className="gg-btn-gold absolute -top-2 left-1/2 z-10 -translate-x-1/2 px-2 py-0.5 text-[10px] whitespace-nowrap uppercase">
-            {pack.tag === "MELHOR VALOR" ? tr(pack.getCurrency === "gems" ? "MELHOR VALOR · DIAMANTES" : "MELHOR VALOR · MOEDAS") : tr(pack.tag)}
+            {pack.tag.trim().toUpperCase() === "MELHOR VALOR" ? tr(pack.getCurrency === "gems" ? "MELHOR VALOR · DIAMANTES" : "MELHOR VALOR · MOEDAS") : tr(pack.tag)}
           </span>
         )}
         {pack.getCurrency === "coins" ? (
@@ -9407,7 +9527,7 @@ function PassScreen({
   const verifyEliteOrder = useMutation({
     mutationFn: async (orderId: number) => api.checkOrderPayment({ profileId: profile.id, orderId }),
     onSuccess: (r) => {
-      toast(r.message);
+      toast(tr(r.message));
       if (r.credited) {
         setEliteOrder(null);
         invalidateAll();
@@ -10330,7 +10450,10 @@ function PlayerCardModal({
 }) {
   const queryClient = useQueryClient();
   const q = useQuery({
-    queryKey: ["publicProfile", targetProfileId],
+    // v4.9 (auditoria): cache por ESPECTADOR — likedByMe é de quem
+    // olha; sem o viewer na chave, trocar de conta mostrava a
+    // curtida (e o estado) da conta anterior.
+    queryKey: ["publicProfile", viewerProfileId, targetProfileId],
     queryFn: () => api.getPublicProfile({ callerProfileId: viewerProfileId, targetProfileId }),
   });
   const likeMut = useMutation({
@@ -10338,7 +10461,7 @@ function PlayerCardModal({
       api.setLike({ profileId: viewerProfileId, targetProfileId, liked: !(data?.likedByMe ?? false) }),
     onSuccess: (r) => {
       toast(r.liked ? tr("Você curtiu este perfil!") : tr("Curtida removida."));
-      void queryClient.invalidateQueries({ queryKey: ["publicProfile", targetProfileId] });
+      void queryClient.invalidateQueries({ queryKey: ["publicProfile", viewerProfileId, targetProfileId] });
       void queryClient.invalidateQueries({ queryKey: ["state", viewerProfileId] });
     },
     onError: (e) => toast(e instanceof Error ? tr(e.message) : tr("Não foi possível curtir.")),
@@ -10443,7 +10566,9 @@ function ProfileScreen({ state, back, go, toast }: { state: GameState; back: () 
       setEditingName(false);
       void queryClient.invalidateQueries({ queryKey: ["state", profile.id] });
       void queryClient.invalidateQueries({ queryKey: ["profiles"] });
-      void queryClient.invalidateQueries({ queryKey: ["players", profile.id] });
+      // v4.9: a chave real da lista é ["players"] — ["players", id]
+      // não casava com ela e o nome velho ficava em Amigos/Torneios.
+      void queryClient.invalidateQueries({ queryKey: ["players"] });
     },
     onError: (e) => setNameError(e instanceof Error ? tr(e.message) : tr("Não foi possível renomear.")),
   });
@@ -11498,7 +11623,7 @@ function BracketView({ bracket, profileName, badgeByName }: { bracket: BracketMa
         {connector("quarters")}
         {column("semis", semis, tr("Semis"))}
         {connector("semis")}
-        {column("final", finals, "Final")}
+        {column("final", finals, tr("Final"))}
       </div>
       {champion && (
         <p className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-[rgba(245,197,66,0.6)] bg-[rgba(245,197,66,0.12)] px-3 py-2.5 text-center text-sm font-black text-[var(--gold)]">
@@ -11626,7 +11751,7 @@ function TournamentsScreen({
         <div className="mt-2 space-y-1 text-sm font-bold">
           {date && (
             <p className="flex items-center gap-1.5 text-[var(--dim)]">
-              <CalendarCheck size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> Data do evento:{" "}
+              <CalendarCheck size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> {tr("Data do evento:")}{" "}
               <span className="text-white">{date}</span>
             </p>
           )}
@@ -11635,7 +11760,7 @@ function TournamentsScreen({
             <span className="text-[var(--gold)]">{tournamentPrizeText(t)}</span>
           </p>
           <p className="flex items-center gap-1.5 text-[var(--dim)]">
-            <Users size={15} className="shrink-0" aria-hidden /> Vagas:{" "}
+            <Users size={15} className="shrink-0" aria-hidden /> {tr("Vagas:")}{" "}
             <span className="text-white">
               {t.slotsFilled}/8
             </span>
@@ -11645,7 +11770,7 @@ function TournamentsScreen({
           </p>
           {t.minLevel !== null && (
             <p className="flex items-center gap-1.5 text-[var(--dim)]">
-              <Medal size={15} className="shrink-0" aria-hidden /> Rank mínimo:{" "}
+              <Medal size={15} className="shrink-0" aria-hidden /> {tr("Rank mínimo:")}{" "}
               <span className="text-white">{tr("nível {n}", { n: t.minLevel })}</span>
             </p>
           )}
@@ -11658,7 +11783,7 @@ function TournamentsScreen({
         </div>
         {!t.canEnter && t.enterReason && (
           <p className="mt-2 rounded-lg bg-black/30 px-2.5 py-1.5 text-xs leading-relaxed font-semibold text-[var(--dim)]">
-            {t.enterReason}
+            {tr(t.enterReason)}
           </p>
         )}
         {t.canEnter && (
@@ -11668,7 +11793,7 @@ function TournamentsScreen({
             onClick={() => enter.mutate(t.id)}
             disabled={enter.isPending}
           >
-            {enteringId === t.id ? "Inscrevendo…" : tr("Entrar no torneio")}
+            {enteringId === t.id ? tr("Inscrevendo…") : tr("Entrar no torneio")}
           </button>
         )}
       </div>
@@ -11697,7 +11822,7 @@ function TournamentsScreen({
 
       {joinedActive && (
         <div className="gg-panel mt-4 p-4">
-          <h3 className="mb-1 font-black">{joinedActive.name} — chave do torneio</h3>
+          <h3 className="mb-1 font-black">{tr("{name} — chave do torneio", { name: joinedActive.name })}</h3>
           <p className="mb-3 text-xs font-semibold text-[var(--dim)]">{tr("Prêmio:")}<span className="text-[var(--gold)]">{tournamentPrizeText(joinedActive)}</span>
           </p>
           <BracketView bracket={joinedActive.bracket} profileName={profile.name} badgeByName={badgeByName} />
@@ -11741,7 +11866,7 @@ function TournamentsScreen({
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="min-w-0 flex-1 font-black break-words">{t.name}</p>
                     <span className="shrink-0 rounded-md bg-black/40 px-2 py-0.5 text-xs font-black text-[var(--dim)]">
-                      ENCERRADO
+                      {tr("ENCERRADO")}
                     </span>
                   </div>
                   {champion && (
@@ -11767,11 +11892,36 @@ function AppShell() {
   useLang();
   const queryClient = useQueryClient();
   const [profileId, setProfileId] = useState<number | null>(() => {
-    const v = localStorage.getItem("gg-profile");
-    return v ? Number(v) : null;
+    // v4.9: gg-profile corrompido virava NaN (≠ null) e o app
+    // tentava carregar o perfil NaN para sempre. Parser estrito +
+    // limpeza do valor inválido (e do token órfão dele).
+    const id = getStoredProfileId();
+    if (id === null && localStorage.getItem("gg-profile") !== null) {
+      localStorage.removeItem("gg-profile");
+      localStorage.removeItem("gg-session");
+    }
+    return id;
   });
   const [screen, setScreen] = useState<Screen>("lobby");
   const [sessionNotice, setSessionNotice] = useState(false);
+  const salaryNoticeRef = useRef<string | null>(null);
+  const appRewardTriedRef = useRef(false);
+  // v4.9 (auditoria): logout/troca de conta limpa TODO o cache de
+  // queries — perfil público (likedByMe), estado, amigos, chat etc.
+  // da conta anterior não vazam para a próxima. Roda em efeito
+  // (depois do render, já sem o perfil antigo ativo) para não
+  // disparar refetch com o token já removido. Catálogo público
+  // simplesmente recarrega.
+  const prevProfileIdRef = useRef<number | null>(profileId);
+  useEffect(() => {
+    const prev = prevProfileIdRef.current;
+    prevProfileIdRef.current = profileId;
+    if (prev !== null && prev !== profileId) {
+      queryClient.clear();
+      salaryNoticeRef.current = null;
+      appRewardTriedRef.current = false;
+    }
+  }, [profileId, queryClient]);
   // Sessão morta (v2.77): o wrapper da API apaga token/perfil e dispara
   // este evento uma vez; aqui o app sai limpo para a tela de Entrar com
   // "Sua sessão expirou, entre de novo" — sem loop de getState com
@@ -11848,7 +11998,6 @@ function AppShell() {
   // Salário de admin (v2.77): quando o salário mensal cai (primeira
   // atividade a partir do dia 1º), o servidor manda o aviso uma vez
   // no estado — aqui vira toast e o saldo já vem atualizado.
-  const salaryNoticeRef = useRef<string | null>(null);
   useEffect(() => {
     const notice = stateQ.data?.adminSalaryNotice;
     if (!notice || profileId == null) return;
@@ -11906,7 +12055,6 @@ function AppShell() {
   // credita 30 diamantes — uma vez por perfil e por aparelho. Só roda
   // uma vez por sessão; o servidor é quem trava o segundo resgate, e
   // quem já recebeu não vê o aviso de novo.
-  const appRewardTriedRef = useRef(false);
   useEffect(() => {
     if (profileId == null || appRewardTriedRef.current) return;
     if (!isNativeApp()) return;

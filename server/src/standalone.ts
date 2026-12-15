@@ -366,18 +366,55 @@ function errorMessage(e: unknown): string {
 // Lógica e números em ./ipRateLimit.ts, cobertos por teste.
 const ipAllowed = createIpRateLimiter();
 
+/** Lê o corpo em streaming com teto em BYTES (v4.9): aborta assim
+ * que o teto estoura, sem carregar o corpo inteiro na memória.
+ * Antes req.text() lia tudo e só depois media — corpo gigante (ou
+ * infinito, chunked sem content-length) enchia a memória do Render
+ * free antes de qualquer recusa. Devolve null se exceder o teto. */
+async function readBodyWithLimit(
+  req: Request,
+  limitBytes: number,
+): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > limitBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function handleActions(req: Request, ip: string): Promise<Response> {
   // M26 (v3.0): limite de corpo — content-length declarado acima do
-  // teto é recusado sem ler; corpo real também é medido (header
-  // pode mentir/omitir).
+  // teto é recusado sem ler; corpo real é lido em streaming com o
+  // mesmo teto (header pode mentir/omitir).
   const declared = Number(req.headers.get("content-length") ?? 0);
   if (Number.isFinite(declared) && declared > MAX_ACTION_BODY_BYTES) {
     return json({ error: "Requisição grande demais." }, 413);
   }
   let body: unknown;
   try {
-    const text = await req.text();
-    if (text.length > MAX_ACTION_BODY_BYTES) {
+    const text = await readBodyWithLimit(req, MAX_ACTION_BODY_BYTES);
+    if (text === null) {
       return json({ error: "Requisição grande demais." }, 413);
     }
     body = JSON.parse(text) as unknown;

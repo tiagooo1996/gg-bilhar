@@ -42,13 +42,17 @@ export function getSessionToken(): string | null {
   }
 }
 
-/** Id do perfil guardado no aparelho, ou null sem perfil. */
+/** Id do perfil guardado no aparelho, ou null sem perfil.
+ * v4.9 (auditoria): valor corrompido ("abc", "1.5", "0", "-3",
+ * "12abc") NÃO vira NaN/0/perfil errado — é tratado como sem
+ * perfil, para o app cair na tela de Entrar em vez de chamar
+ * getState com id inválido em loop. */
 export function getStoredProfileId(): number | null {
   try {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) return null;
-    const n = Number.parseInt(raw, 10);
-    return Number.isFinite(n) ? n : null;
+    if (!raw || !/^\d+$/.test(raw.trim())) return null;
+    const n = Number(raw.trim());
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
   } catch {
     return null;
   }

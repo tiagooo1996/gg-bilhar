@@ -623,19 +623,52 @@ async function loadRouletteState(ctx: Ctx, profileId: number): Promise<RouletteR
     .limit(1);
   let row = rows[0];
   if (!row) {
-    const inserted = await db
-      .insert(schema.rouletteState)
-      .values({ profileId })
-      .returning();
-    row = inserted[0];
+    try {
+      const inserted = await db
+        .insert(schema.rouletteState)
+        .values({ profileId })
+        .returning();
+      row = inserted[0];
+    } catch (e) {
+      // v4.9: dois primeiros acessos concorrentes inserem a mesma
+      // linha (profileId é PK) — quem perde relê a linha do vencedor
+      // em vez de quebrar a abertura da roleta.
+      if (!isUniqueViolation(e)) throw e;
+      const reread = await db
+        .select()
+        .from(schema.rouletteState)
+        .where(eq(schema.rouletteState.profileId, profileId))
+        .limit(1);
+      row = reread[0];
+      if (!row) throw e;
+    }
     if (!row) throw new Error("Não foi possível abrir a roleta.");
   }
   if (row.adsWindowStart > 0 && Date.now() - row.adsWindowStart >= ROULETTE_ADS_WINDOW_MS) {
-    await db
+    // CAS: só zera se a janela ainda for a lida — um reset concorrente
+    // já aplicado (e anúncios novos contados) não é apagado por esta
+    // leitura velha.
+    const reset = await db
       .update(schema.rouletteState)
       .set({ adsWindowStart: 0, adsInWindow: 0 })
-      .where(eq(schema.rouletteState.profileId, profileId));
-    row = { ...row, adsWindowStart: 0, adsInWindow: 0 };
+      .where(
+        and(
+          eq(schema.rouletteState.profileId, profileId),
+          eq(schema.rouletteState.adsWindowStart, row.adsWindowStart),
+          eq(schema.rouletteState.adsInWindow, row.adsInWindow),
+        ),
+      )
+      .returning();
+    if (reset[0]) {
+      row = reset[0];
+    } else {
+      const reread = await db
+        .select()
+        .from(schema.rouletteState)
+        .where(eq(schema.rouletteState.profileId, profileId))
+        .limit(1);
+      if (reread[0]) row = reread[0];
+    }
   }
   return row;
 }
@@ -1050,15 +1083,29 @@ function vipActiveAt(profile: { vipUntil?: number | null }, nowMs: number = Date
 
 /** Entrega o VIP: estende a partir do fim atual (renovação não perde
  * dias) ou de agora, e libera a Moldura VIP GG no inventário. */
-async function grantVip(ctx: Ctx, profileId: number, config: PremiumConfig): Promise<number> {
-  return grantVipDays(ctx, profileId, config.vip.days);
+async function grantVip(
+  ctx: Ctx,
+  profileId: number,
+  config: PremiumConfig,
+  opts?: { allowBanned?: boolean },
+): Promise<number> {
+  return grantVipDays(ctx, profileId, config.vip.days, opts);
 }
 
 /** VIP por N dias (compra usa os dias da config; o Baú drop do dono
- * pode dar qualquer quantidade de dias). Mesma extensão atômica. */
-async function grantVipDays(ctx: Ctx, profileId: number, days: number): Promise<number> {
+ * pode dar qualquer quantidade de dias). Mesma extensão atômica.
+ * `allowBanned` é só para liquidação de pedido já pago: dinheiro real
+ * confirmado credita mesmo com a conta banida (o uso continua
+ * bloqueado pelo loadProfile das ações do jogador). */
+async function grantVipDays(
+  ctx: Ctx,
+  profileId: number,
+  days: number,
+  opts?: { allowBanned?: boolean },
+): Promise<number> {
   const db = ctx.db<typeof schema>();
-  await loadProfile(ctx, profileId);
+  if (opts?.allowBanned) await loadProfileRaw(ctx, profileId);
+  else await loadProfile(ctx, profileId);
   // M9 (v3.0): extensão ATÔMICA no banco — compras concorrentes somam
   // os dois períodos (antes: ler vipUntil, calcular e gravar fazia a
   // segunda compra sobrescrever a primeira: cobrava 2x, entregava 1x).
@@ -1095,7 +1142,12 @@ async function starterAvailable(ctx: Ctx, profile: ProfileRow): Promise<boolean>
 }
 
 /** Entrega o Pacote Iniciante uma única vez (trava atômica no
- * starter_pack_claimed): moedas + diamantes + item do pacote. */
+ * starter_pack_claimed): moedas + diamantes + item do pacote.
+ * v4.9: cada etapa é idempotente (reserva no ledger ANTES do crédito
+ * de saldo) e retomável — se uma entrega anterior morreu no meio
+ * (claimed=1 mas etapa faltando), a nova chamada completa só o que
+ * falta, sem creditar de novo o que já caiu. claimed=1 com TUDO já
+ * entregue continua sendo "já comprado" (segunda compra). */
 async function grantStarterPack(ctx: Ctx, profileId: number, config: PremiumConfig): Promise<void> {
   const db = ctx.db<typeof schema>();
   const flipped = await db
@@ -1103,14 +1155,33 @@ async function grantStarterPack(ctx: Ctx, profileId: number, config: PremiumConf
     .set({ starterPackClaimed: 1 })
     .where(and(eq(schema.profiles.id, profileId), eq(schema.profiles.starterPackClaimed, 0)))
     .returning({ id: schema.profiles.id });
-  if (!flipped[0]) throw new Error("O Pacote Iniciante já foi comprado nesta conta.");
+  if (!flipped[0]) {
+    const coinsDone =
+      config.starter.coins <= 0 ||
+      (await ledgerStepExists(ctx, `starter:${profileId}:coins`));
+    const gemsDone =
+      config.starter.gems <= 0 ||
+      (await ledgerStepExists(ctx, `starter:${profileId}:gems`));
+    const itemDone =
+      !ITEM_PRICES[config.starter.itemId] ||
+      (await ownsItem(ctx, profileId, config.starter.itemId));
+    if (coinsDone && gemsDone && itemDone) {
+      throw new Error("O Pacote Iniciante já foi comprado nesta conta.");
+    }
+    // entrega parcial anterior: cai para as etapas idempotentes abaixo
+  }
+  const profile = await loadProfileRaw(ctx, profileId);
   if (config.starter.coins > 0) {
-    const after = await creditCoins(ctx, profileId, config.starter.coins);
-    await addLedger(ctx, profileId, config.starter.coins, "Pacote Iniciante", after ?? config.starter.coins, { currency: "coins", idempotencyKey: `starter:${profileId}:coins` });
+    await creditWithLedgerReserve(
+      ctx, profileId, config.starter.coins, "Pacote Iniciante", "coins",
+      `starter:${profileId}:coins`, profile.coins,
+    );
   }
   if (config.starter.gems > 0) {
-    const after = await creditGems(ctx, profileId, config.starter.gems);
-    await addLedger(ctx, profileId, config.starter.gems, "Pacote Iniciante", after ?? config.starter.gems, { currency: "gems", idempotencyKey: `starter:${profileId}:gems` });
+    await creditWithLedgerReserve(
+      ctx, profileId, config.starter.gems, "Pacote Iniciante", "gems",
+      `starter:${profileId}:gems`, profile.gems,
+    );
   }
   if (ITEM_PRICES[config.starter.itemId] && !(await ownsItem(ctx, profileId, config.starter.itemId))) {
     await db.insert(schema.inventory).values({ profileId, itemId: config.starter.itemId }).catch(() => {});
@@ -1333,6 +1404,31 @@ async function grantRandomFragments(
   crypto.getRandomValues(buf);
   const cueId = pool[Math.floor(((buf[0] ?? 0) / 4294967296) * pool.length)] ?? pool[0]!;
   return grantFragments(ctx, profileId, cueId, amount, source);
+}
+
+/** v4.9: prêmio de fragmento sem taco elegível (todos inativos/fora
+ * da lista) ou com amount=0 NÃO consome o giro/baú sem entregar —
+ * converte em moedas no menor dupCoins (comum, 250/fragmento). */
+const FRAGMENT_FALLBACK_COINS = 250;
+async function grantFragmentOrFallback(
+  ctx: Ctx,
+  profileId: number,
+  amount: number,
+  cueIds: string[] | undefined,
+  source: string,
+): Promise<{ fragment: FragmentAward | null; fallbackCoins: number; coinsAfter: number | null }> {
+  if (amount > 0) {
+    const fragment = await grantRandomFragments(ctx, profileId, amount, cueIds, source);
+    if (fragment) return { fragment, fallbackCoins: 0, coinsAfter: null };
+  }
+  const fallbackCoins = FRAGMENT_FALLBACK_COINS * Math.max(1, amount);
+  const after = await creditCoins(ctx, profileId, fallbackCoins);
+  await addLedger(
+    ctx, profileId, fallbackCoins,
+    `${source} — fragmento convertido em moedas`,
+    after ?? fallbackCoins, { currency: "coins" },
+  );
+  return { fragment: null, fallbackCoins, coinsAfter: after };
 }
 
 /** Estado de fragmentos do jogador para a tela/loja. */
@@ -1857,9 +1953,32 @@ async function creditPaidOrder(ctx: Ctx, order: PurchaseOrderRow): Promise<void>
     .returning({ id: schema.purchaseOrders.id });
   if (won.length === 0) throw new Error("Este pedido já foi confirmado ou cancelado.");
   try {
-    const profile = await loadProfile(ctx, order.profileId);
+    // v4.9: pedido PAGO credita mesmo com a conta banida (dinheiro
+    // real confirmado; o ban continua bloqueando o uso nas ações do
+    // jogador). loadProfileRaw só recusa perfil inexistente/apagado.
+    const profile = await loadProfileRaw(ctx, order.profileId);
     if (order.kind === "vip") {
-      await grantVip(ctx, profile.id, await getPremiumConfig(ctx));
+      // Reserva idempotente ANTES de estender o VIP: retry após falha
+      // parcial encontra a reserva e não estende o período de novo.
+      const reserved = await reserveLedgerStep(
+        ctx, profile.id, 0, `Recarga: ${order.title}`, profile.gems, "gems",
+        `order:${order.id}:vip`,
+      );
+      if (reserved) {
+        const vipUntilBefore = profile.vipUntil ?? 0;
+        try {
+          await grantVip(ctx, profile.id, await getPremiumConfig(ctx), { allowBanned: true });
+        } catch (e) {
+          // Se o vipUntil comprovadamente não mudou, a entrega não
+          // aconteceu: libera a reserva para o retry entregar. Se
+          // mudou, a entrega caiu e a reserva fica (sem duplicar).
+          const now = await loadProfileRaw(ctx, profile.id).catch(() => null);
+          if (now && (now.vipUntil ?? 0) === vipUntilBefore) {
+            await releaseLedgerStep(ctx, `order:${order.id}:vip`);
+          }
+          throw e;
+        }
+      }
     } else if (order.kind === "pacote-iniciante") {
       await grantStarterPack(ctx, profile.id, await getPremiumConfig(ctx));
     } else if (order.kind === "passe-elite") {
@@ -1869,30 +1988,36 @@ async function creditPaidOrder(ctx: Ctx, order: PurchaseOrderRow): Promise<void>
         .set({ eliteOwned: 1 })
         .where(eq(schema.passProgress.id, pass.id));
     } else {
-      // C2/M4: créditos por incremento + ledger nas duas moedas (antes,
-      // o crédito em gemas não ia ao ledger e o crédito era valor lido
-      // e regravado).
+      // v4.9: cada moeda é uma etapa com reserva no ledger ANTES do
+      // crédito — falha parcial (gemas caíram, moedas não) + retry
+      // completa só o que falta, nunca duplica a perna já creditada.
       if (order.gems > 0) {
-        const after = await creditGems(ctx, profile.id, order.gems);
-        await addLedger(ctx, profile.id, order.gems, `Recarga: ${order.title}`, after ?? profile.gems + order.gems, {
-          currency: "gems",
-          idempotencyKey: `order:${order.id}:gems`,
-        });
+        await creditWithLedgerReserve(
+          ctx, profile.id, order.gems, `Recarga: ${order.title}`, "gems",
+          `order:${order.id}:gems`, profile.gems,
+        );
       }
       if (order.coins > 0) {
-        const after = await creditCoins(ctx, profile.id, order.coins);
-        await addLedger(ctx, profile.id, order.coins, `Recarga: ${order.title}`, after ?? profile.coins + order.coins, {
-          currency: "coins",
-          idempotencyKey: `order:${order.id}:coins`,
-        });
+        await creditWithLedgerReserve(
+          ctx, profile.id, order.coins, `Recarga: ${order.title}`, "coins",
+          `order:${order.id}:coins`, profile.coins,
+        );
       }
     }
   } catch (e) {
-    // the credit failed after the claim: reopen the order so it can be retried
+    // the credit failed after the claim: reopen the order so it can be
+    // retried (CAS: só reabre se ainda estiver "pago" desta chamada).
+    // As etapas já reservadas no ledger não duplicam no retry.
     await db
       .update(schema.purchaseOrders)
       .set({ status: "aguardando_pagamento" })
-      .where(eq(schema.purchaseOrders.id, order.id));
+      .where(
+        and(
+          eq(schema.purchaseOrders.id, order.id),
+          eq(schema.purchaseOrders.status, "pago"),
+        ),
+      )
+      .catch(() => {});
     throw e;
   }
 }
@@ -1957,17 +2082,23 @@ async function verifyAndCreditOrder(
       message: "Pagamento ainda não confirmado pela InfinitePay. Se você acabou de pagar, aguarde um pouco e verifique de novo.",
     };
   }
-  if (check.amountCents != null && check.amountCents !== order.amountCents) {
+  // v4.9: valor EXATO e não nulo é obrigatório para creditar. Antes,
+  // amountCents null (resposta sem paid_amount/amount) passava direto
+  // e creditava sem conferir o valor pago.
+  if (check.amountCents == null || check.amountCents !== order.amountCents) {
     await logSecurityEvent(
       ctx,
       order.profileId,
       "pagamento_valor_divergente",
-      `Pedido #${order.id}: payment_check confirmou ${check.amountCents} centavos, mas o pedido é de ${order.amountCents}. Nada creditado.`,
+      `Pedido #${order.id}: payment_check confirmou ${check.amountCents ?? "valor ausente"}, mas o pedido é de ${order.amountCents} centavos. Nada creditado.`,
     );
     return {
       status: order.status,
       credited: false,
-      message: "O valor confirmado pela InfinitePay é diferente do valor do pedido — nada foi creditado. Fale com o suporte do jogo.",
+      message:
+        check.amountCents == null
+          ? "A InfinitePay confirmou o pagamento sem informar o valor — nada foi creditado por segurança. Tente verificar de novo em instantes ou fale com o suporte do jogo."
+          : "O valor confirmado pela InfinitePay é diferente do valor do pedido — nada foi creditado. Fale com o suporte do jogo.",
     };
   }
   const db = ctx.db<typeof schema>();
@@ -2710,7 +2841,8 @@ async function settleLeagueSeason(ctx: Ctx, profile: ProfileRow): Promise<{
     .returning({ id: schema.profiles.id });
   if (!flipped[0]) {
     // Outro chamador liquidou primeiro — relê o perfil já virado.
-    const fresh = await loadProfile(ctx, profile.id);
+    // raw: liquidação de temporada/partida vale mesmo banido (v4.9)
+    const fresh = await loadProfileRaw(ctx, profile.id);
     const freshPoints = fresh.leaguePoints ?? 0;
     return {
       settled: false,
@@ -3867,6 +3999,15 @@ async function creditAdView(
   const MAX_PER_WINDOW = 15;
   for (let attempt = 0; attempt < 3; attempt++) {
     const p = await loadProfile(ctx, profileId);
+    // v4.9: intervalo mínimo reconferido DENTRO do laço CAS, com o
+    // lastAdAt relido. Antes só o watchAd conferia (antes da corrida):
+    // duas chamadas paralelas passavam juntas, uma vencia o CAS e a
+    // outra, no retry, creditava a segunda view sem intervalo nenhum.
+    if (isRateLimited(p.lastAdAt, nowMs, ANTIXIT_LIMITS.adMinIntervalMs)) {
+      throw new Error(
+        `${ANTIXIT.name}: assista ao anúncio até o fim antes de registrar outra visualização.`,
+      );
+    }
     const inWindow =
       p.adWindowStart > 0 && nowMs - p.adWindowStart < WINDOW_MS;
     const windowStart = inWindow ? p.adWindowStart : nowMs;
@@ -4475,6 +4616,48 @@ async function logAdminAction(
   }
 }
 
+// v4.9: staff (painel limitado de moderação) NÃO vê carteira no
+// audit log. Dinheiro/preço/salário é só do dono: para staff, ações
+// financeiras têm o detalhe inteiro oculto e qualquer outro detalhe
+// tem os campos financeiros mascarados (JSON recursivo + texto).
+const FINANCIAL_AUDIT_ACTIONS = new Set([
+  "adminSetWallet",
+  "adminAdjustWallet",
+  "adminSalary",
+  "adminSetAdminSalary",
+  "bau_drop",
+]);
+const FINANCIAL_KEY_RE =
+  /^(coins|gems|moedas|diamantes|diamante|saldo|wallet|carteira|amount|valor|preco|price|salario\w*|coinsDelta|gemsDelta|antes|depois|deltas)$/i;
+function maskFinancialValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(maskFinancialValue);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = FINANCIAL_KEY_RE.test(k) ? "***" : maskFinancialValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+function maskAuditDetailForStaff(action: string, detail: string): string {
+  if (FINANCIAL_AUDIT_ACTIONS.has(action)) {
+    return "[detalhe financeiro oculto para staff]";
+  }
+  try {
+    const parsed = JSON.parse(detail) as unknown;
+    if (parsed && typeof parsed === "object") {
+      return JSON.stringify(maskFinancialValue(parsed));
+    }
+  } catch {
+    // texto livre: mascara números colados em moeda/diamante
+  }
+  return detail.replace(
+    /(\d[\d.]*)\s*(moedas|diamantes|coins|gems)/gi,
+    "*** $2",
+  );
+}
+
 // C2 — movimentação atômica de saldo: o débito só acontece se o saldo
 // atual cobrir o valor, numa única instrução (UPDATE ... WHERE saldo
 // >= valor RETURNING). Sem ler-antes: duas compras concorrentes nunca
@@ -4759,6 +4942,114 @@ function parseTierList(json: string): number[] {
   }
 }
 
+/** Violação de unicidade, incluindo o erro embrulhado pelo Drizzle
+ * ("Failed query: ..." com a causa UNIQUE/constraint dentro) e o
+ * duplicate key do Postgres. */
+function isUniqueViolation(e: unknown): boolean {
+  let cur: unknown = e;
+  for (let depth = 0; depth < 5 && cur; depth++) {
+    const msg = cur instanceof Error ? cur.message : String(cur);
+    if (/unique|duplicate key|constraint/i.test(msg)) return true;
+    const code = (cur as { code?: unknown }).code;
+    if (code === "23505" || code === "SQLITE_CONSTRAINT_PRIMARYKEY" || code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return true;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+// v4.9 — etapa idempotente com reserva no ledger: a linha do ledger
+// (chave única) é gravada ANTES do crédito de saldo. Se o processo
+// morrer ou a chamada falhar depois do crédito, o retry encontra a
+// reserva e NÃO credita de novo (antes: crédito primeiro, ledger
+// depois — falha parcial + retry duplicava o saldo, porque o
+// addLedger engolia o conflito de chave e o crédito já tinha caído).
+// Devolve true se ESTA chamada reservou a etapa (e deve executá-la);
+// false se a etapa já tinha sido reservada/executada antes. Erro que
+// não é unicidade propaga — sem reserva, nada foi creditado.
+async function reserveLedgerStep(
+  ctx: Ctx,
+  profileId: number,
+  delta: number,
+  reason: string,
+  balanceAfter: number,
+  currency: "coins" | "gems",
+  idempotencyKey: string,
+): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  try {
+    await db.insert(schema.ledger).values({
+      profileId,
+      delta,
+      reason,
+      balanceAfter,
+      currency,
+      idempotencyKey,
+    });
+    return true;
+  } catch (e) {
+    if (isUniqueViolation(e)) return false;
+    throw e;
+  }
+}
+
+async function ledgerStepExists(ctx: Ctx, idempotencyKey: string): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select({ id: schema.ledger.id })
+    .from(schema.ledger)
+    .where(eq(schema.ledger.idempotencyKey, idempotencyKey))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** Remove uma reserva cuja etapa comprovadamente NÃO executou (ex.:
+ * perfil sumiu e o crédito devolveu null) para o retry poder tentar. */
+async function releaseLedgerStep(ctx: Ctx, idempotencyKey: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db
+    .delete(schema.ledger)
+    .where(eq(schema.ledger.idempotencyKey, idempotencyKey))
+    .catch(() => {});
+}
+
+/** Credita saldo uma única vez por chave: reserva no ledger, credita
+ * por incremento e corrige o balanceAfter da reserva com o saldo
+ * real. Retry com a mesma chave é no-op (devolve false). Se o perfil
+ * não existir (crédito null, nada caiu), a reserva é liberada e o
+ * erro propaga para a chamada poder ser repetida depois. */
+async function creditWithLedgerReserve(
+  ctx: Ctx,
+  profileId: number,
+  amount: number,
+  reason: string,
+  currency: "coins" | "gems",
+  idempotencyKey: string,
+  currentBalance: number,
+): Promise<boolean> {
+  if (amount <= 0) return false;
+  const reserved = await reserveLedgerStep(
+    ctx, profileId, amount, reason, currentBalance + amount, currency, idempotencyKey,
+  );
+  if (!reserved) return false;
+  const after =
+    currency === "coins"
+      ? await creditCoins(ctx, profileId, amount)
+      : await creditGems(ctx, profileId, amount);
+  if (after === null) {
+    await releaseLedgerStep(ctx, idempotencyKey);
+    throw new Error("Perfil não encontrado para creditar. Entre novamente.");
+  }
+  const db = ctx.db<typeof schema>();
+  await db
+    .update(schema.ledger)
+    .set({ balanceAfter: after })
+    .where(eq(schema.ledger.idempotencyKey, idempotencyKey))
+    .catch(() => {});
+  return true;
+}
+
 // M4 — ledger com moeda e idempotência: TODA movimentação de moedas
 // OU gemas passa por aqui, com a moeda explícita, o saldo APÓS naquela
 // moeda e uma chave de idempotência única por operação. Uma segunda
@@ -4785,7 +5076,7 @@ async function addLedger(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     // índice único da chave: replay idempotente — a linha já existe
-    if (/unique/i.test(msg)) return;
+    if (isUniqueViolation(e)) return;
     console.error("[gg-bilhar] falha ao gravar ledger:", msg);
   }
 }
@@ -5999,7 +6290,28 @@ function livePhraseMap(ctx: Ctx): Map<number, LivePhrase> {
   if (!m) { m = new Map(); livePhraseByDb.set(db, m); }
   return m;
 }
+// v4.9: mira/frase em memória têm TTL e são limpas ao encerrar a
+// sessão — antes os mapas só cresciam (uma entrada por sessão para
+// sempre, vazamento lento de memória no processo único do Render).
+const LIVE_EPHEMERAL_TTL_MS = 10 * 60_000;
+export function pruneLiveEphemeralMemory(ctx: Ctx, now: number = Date.now()): void {
+  for (const [id, entry] of liveAimMap(ctx)) {
+    if (now - entry.at >= LIVE_EPHEMERAL_TTL_MS) liveAimMap(ctx).delete(id);
+  }
+  for (const [id, phrase] of livePhraseMap(ctx)) {
+    if (now - phrase.at >= LIVE_EPHEMERAL_TTL_MS) livePhraseMap(ctx).delete(id);
+  }
+}
+function clearLiveEphemeralMemory(ctx: Ctx, sessionId: number): void {
+  liveAimMap(ctx).delete(sessionId);
+  livePhraseMap(ctx).delete(sessionId);
+}
+/** Contagem para teste/diagnóstico (sem dado de jogador). */
+export function liveEphemeralCounts(ctx: Ctx): { aim: number; phrase: number } {
+  return { aim: liveAimMap(ctx).size, phrase: livePhraseMap(ctx).size };
+}
 function setLiveAimMemory(ctx: Ctx, sessionId: number, aim: LiveAim | null): void {
+  pruneLiveEphemeralMemory(ctx);
   liveAimMap(ctx).set(sessionId, { aim, at: Date.now() });
   notifyLiveSession(ctx, sessionId, "aim");
 }
@@ -6094,34 +6406,165 @@ function waitLiveSessionChange(ctx: Ctx, sessionId: number, ms: number): Promise
   });
 }
 
-/** Grava presença (heartbeat / saída) SEM mexer na versão: a versão
- * só muda quando o JOGO muda. */
-async function touchLiveSession(ctx: Ctx, row: LiveSessionRow, state: LiveState): Promise<void> {
+/** Reaplica SÓ os campos efêmeros que o chamador mudou (diff entre o
+ * estado lido e o estado pretendido) sobre o estado fresco do banco.
+ * Campos de jogo (bolas, turno, vencedor, aposta...) nunca são
+ * copiados de uma leitura velha. Devolve true se algo foi aplicado. */
+function applyEphemeralDiff(
+  base: LiveState,
+  intended: LiveState,
+  fresh: LiveState,
+): boolean {
+  let applied = false;
+  for (const seat of [0, 1] as LiveSeat[]) {
+    if (intended.lastSeen[seat] !== base.lastSeen[seat]) {
+      fresh.lastSeen[seat] = intended.lastSeen[seat]!;
+      applied = true;
+    }
+    if (intended.leftAt[seat] !== base.leftAt[seat]) {
+      fresh.leftAt[seat] = intended.leftAt[seat]!;
+      applied = true;
+    }
+  }
+  if (JSON.stringify(intended.aim ?? null) !== JSON.stringify(base.aim ?? null)) {
+    fresh.aim = intended.aim ?? null;
+    applied = true;
+  }
+  if (
+    JSON.stringify(intended.shotInFlight ?? null) !==
+    JSON.stringify(base.shotInFlight ?? null)
+  ) {
+    if (intended.shotInFlight === null) {
+      // limpar voo: só limpa o MESMO voo que o chamador viu
+      if (
+        fresh.shotInFlight &&
+        base.shotInFlight &&
+        fresh.shotInFlight.seat === base.shotInFlight.seat &&
+        fresh.shotInFlight.at === base.shotInFlight.at
+      ) {
+        fresh.shotInFlight = null;
+        applied = true;
+      }
+    } else if (
+      !fresh.shotInFlight &&
+      fresh.winnerSeat === null &&
+      fresh.turnSeat === intended.shotInFlight.seat
+    ) {
+      // marcar voo: só se o turno fresco ainda for de quem tacou
+      fresh.shotInFlight = intended.shotInFlight;
+      fresh.aim = null;
+      applied = true;
+    }
+  }
+  const baseOffer = base.wager?.offer ?? null;
+  const intendedOffer = intended.wager?.offer ?? null;
+  if (JSON.stringify(intendedOffer) !== JSON.stringify(baseOffer) && fresh.wager) {
+    if (intendedOffer && !fresh.wager.offer) {
+      fresh.wager.offer = intendedOffer;
+      applied = true;
+    } else if (
+      !intendedOffer &&
+      JSON.stringify(fresh.wager.offer ?? null) === JSON.stringify(baseOffer)
+    ) {
+      fresh.wager.offer = null;
+      applied = true;
+    }
+  }
+  return applied;
+}
+
+/** Grava presença (heartbeat / saída / voo / oferta de revanche) SEM
+ * mexer na versão: a versão só muda quando o JOGO muda.
+ * v4.9: o UPDATE é condicional (id + version + status + state lido).
+ * Antes era incondicional: um heartbeat com estado velho sobrescrevia
+ * a tacada/turno/fim que outro escritor tinha acabado de gravar
+ * (ressuscitava estado). Em conflito, relê e reaplica só o campo
+ * efêmero que o chamador mudou sobre o estado fresco; se o status
+ * mudou (ex.: partida encerrou), desiste sem ressuscitar nada.
+ * Devolve a linha/estado vigentes e se a gravação foi aplicada. */
+export async function touchLiveSession(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  state: LiveState,
+): Promise<{ row: LiveSessionRow; state: LiveState; applied: boolean }> {
   const db = ctx.db<typeof schema>();
-  await db
-    .update(schema.liveSessions)
-    .set({ state: JSON.stringify(state), updatedAt: new Date() })
-    .where(eq(schema.liveSessions.id, row.id));
-  notifyLiveSession(ctx, row.id);
+  let baseRow = row;
+  let baseState: LiveState;
+  try {
+    baseState = parseLiveState(row);
+  } catch {
+    baseState = state;
+  }
+  let intended = state;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const json = JSON.stringify(intended);
+    const updated = await db
+      .update(schema.liveSessions)
+      .set({ state: json, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.liveSessions.id, baseRow.id),
+          eq(schema.liveSessions.version, baseRow.version),
+          eq(schema.liveSessions.status, baseRow.status),
+          eq(schema.liveSessions.state, baseRow.state),
+        ),
+      )
+      .returning();
+    if (updated[0]) {
+      notifyLiveSession(ctx, baseRow.id);
+      return { row: updated[0], state: intended, applied: true };
+    }
+    const fresh = await loadLiveSession(ctx, baseRow.id);
+    const freshState = parseLiveState(fresh);
+    if (fresh.status !== baseRow.status) {
+      // o jogo mudou de fase (encerrou/abandonou): não ressuscita
+      return { row: fresh, state: freshState, applied: false };
+    }
+    const merged = parseLiveState(fresh);
+    if (!applyEphemeralDiff(baseState, intended, merged)) {
+      return { row: fresh, state: freshState, applied: false };
+    }
+    baseRow = fresh;
+    baseState = freshState;
+    intended = merged;
+  }
+  const fresh = await loadLiveSession(ctx, row.id);
+  return { row: fresh, state: parseLiveState(fresh), applied: false };
 }
 
 /** G7 (v3.0): devolve a reserva (escrow) da aposta aos dois — usado
  * quando a sessão nunca vira partida (duplicada na corrida, espera
  * abandonada, conta apagada). Quem chama garante a chamada única via
- * CAS de status; a chave de idempotência do ledger é a segunda trava. */
+ * CAS de status. v4.9: a idempotência é reservada no ledger ANTES de
+ * creditar cada jogador — falha parcial (um recebeu, o outro não) +
+ * retry completa só quem falta, sem devolver duas vezes a quem já
+ * recebeu (antes o crédito vinha antes do ledger e o retry duplicava). */
 async function refundWagerEscrow(
   ctx: Ctx,
   playerIds: [number, number],
   amount: number,
   escrowId: string,
 ): Promise<void> {
+  let firstError: unknown = null;
   for (const pid of playerIds) {
-    const after = await creditCoins(ctx, pid, amount);
-    await addLedger(ctx, pid, amount, "Aposta devolvida (escrow da partida online)", after ?? amount, {
-      currency: "coins",
-      idempotencyKey: `wager-escrow-refund:${escrowId}:${pid}`,
-    });
+    try {
+      const profile = await loadProfileRaw(ctx, pid).catch(() => null);
+      await creditWithLedgerReserve(
+        ctx,
+        pid,
+        amount,
+        "Aposta devolvida (escrow da partida online)",
+        "coins",
+        `wager-escrow-refund:${escrowId}:${pid}`,
+        profile?.coins ?? 0,
+      );
+    } catch (e) {
+      // um jogador falhando não bloqueia o reembolso do outro; o
+      // erro sobe no fim para quem chamou saber que falta alguém
+      if (firstError === null) firstError = e;
+    }
   }
+  if (firstError !== null) throw firstError;
 }
 
 /** Cria a sessão do par (idempotente: devolve a ativa se já existir).
@@ -6203,12 +6646,11 @@ async function createLiveSessionForPair(
     });
     const debitB = await debitCoins(ctx, bId, wager.amount);
     if (debitB === null) {
-      // só o primeiro foi debitado: devolve só ele
-      const back = await creditCoins(ctx, aId, wager.amount).catch(() => null);
-      await addLedger(ctx, aId, wager.amount, "Aposta devolvida (escrow da partida online)", back ?? wager.amount, {
-        currency: "coins",
-        idempotencyKey: `wager-escrow-refund:${escrowId}:${aId}`,
-      });
+      // só o primeiro foi debitado: devolve só ele (reserva idempotente)
+      await creditWithLedgerReserve(
+        ctx, aId, wager.amount, "Aposta devolvida (escrow da partida online)",
+        "coins", `wager-escrow-refund:${escrowId}:${aId}`, debitA,
+      ).catch(() => false);
       throw new Error(
         `Saldo insuficiente para a aposta desta partida (${wager.amount.toLocaleString("pt-BR")} moedas). Junte mais moedas antes de jogar online.`,
       );
@@ -6285,6 +6727,7 @@ async function createLiveSessionForPair(
         )
         .returning({ id: schema.liveSessions.id });
       if (flipped[0]) {
+        clearLiveEphemeralMemory(ctx, extra.id);
         try {
           const extraState = parseLiveState(extra);
           if (extraState.wager?.escrow && extraState.wager.escrowId && extraState.wager.amount > 0) {
@@ -6305,12 +6748,67 @@ async function createLiveSessionForPair(
   return row;
 }
 
+/** Trava em memória por sessão para a liquidação: duas chamadas de
+ * finishLiveSession da MESMA sessão serializam neste processo (a
+ * premissa de processo único já vale para mira/rate-limit). Sem ela,
+ * a retomada de uma liquidação interrompida poderia correr em
+ * paralelo com o liquidante original e aplicar recompensa 2x. */
+const liveSettleLocksByDb = new WeakMap<object, Map<number, Promise<void>>>();
+async function withLiveSettleLock<T>(
+  ctx: Ctx,
+  sessionId: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const db = ctx.db() as object;
+  let map = liveSettleLocksByDb.get(db);
+  if (!map) { map = new Map(); liveSettleLocksByDb.set(db, map); }
+  const prev = map.get(sessionId);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const chain = (prev ?? Promise.resolve()).then(() => gate);
+  map.set(sessionId, chain);
+  if (prev) await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (map.get(sessionId) === chain) map.delete(sessionId);
+  }
+}
+
+type MatchRewards = {
+  coinsEarned: number;
+  gemsEarned: number;
+  xpEarned: number;
+  newLevel: number;
+  leveledUp: boolean;
+  unlocked: string[];
+};
+/** Etapas da liquidação já aplicadas, gravadas no próprio estado da
+ * sessão (sem migration): a retomada pula o que já caiu. */
+type SettledSteps = {
+  winnerRewards?: MatchRewards;
+  loserRewards?: MatchRewards;
+  wagerPaid?: number;
+  fragmentDone?: boolean;
+  fragment?: FragmentAward | null;
+};
+type LiveStateWithSteps = LiveState & { settledSteps?: SettledSteps };
+
 /** Encerra a sessão e liquida os DOIS jogadores (vitória/derrota com
- * as mesmas contas do recordMatch). A reivindicação do encerramento é
- * atômica (versão + status): só um chamador liquida — o outro relê a
- * sessão já encerrada. Se o processo morresse entre a reivindicação
- * e a liquidação, a partida ficaria encerrada sem recompensas (janela
- * de milissegundos, sem reparo automático nesta versão). */
+ * as mesmas contas do recordMatch).
+ * v4.9 (liquidação retomável/idempotente): antes, se o processo
+ * morresse ou uma etapa falhasse depois da reivindicação
+ * (status=finished), a partida ficava encerrada SEM recompensas para
+ * sempre — nova chamada só relia a linha. Agora:
+ * - sessão já finished e não settled: a nova chamada RETOMA a
+ *   liquidação de onde parou (etapas gravadas em settledSteps);
+ * - cada etapa (recompensa do vencedor, do perdedor, aposta,
+ *   fragmento) só aplica uma vez — aposta ainda tem reserva no
+ *   ledger antes do crédito;
+ * - jogador BANIDO liquida igual (loadProfileRaw só nesta
+ *   liquidação): banir no meio/fim da partida não trava a aposta do
+ *   adversário nem apaga o resultado. */
 async function finishLiveSession(
   ctx: Ctx,
   row: LiveSessionRow,
@@ -6318,173 +6816,286 @@ async function finishLiveSession(
   winnerProfileId: number,
   reason: string,
 ): Promise<LiveSessionRow> {
+  return withLiveSettleLock(ctx, row.id, () =>
+    finishLiveSessionLocked(ctx, row, state, winnerProfileId, reason),
+  );
+}
+
+async function finishLiveSessionLocked(
+  ctx: Ctx,
+  row: LiveSessionRow,
+  state: LiveState,
+  winnerProfileId: number,
+  reason: string,
+): Promise<LiveSessionRow> {
   const db = ctx.db<typeof schema>();
-  const winnerSeat: LiveSeat = winnerProfileId === row.playerAId ? 0 : 1;
-  const loserSeat: LiveSeat = winnerSeat === 0 ? 1 : 0;
-  const loserId = liveProfileOf(row, loserSeat);
-  state.winnerSeat = winnerSeat;
-  state.winReason = reason;
-  state.message = reason;
-  const claimed = await db
-    .update(schema.liveSessions)
-    .set({
-      state: JSON.stringify(state),
-      status: "finished",
-      winnerProfileId,
-      version: row.version + 1,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(schema.liveSessions.id, row.id),
-        eq(schema.liveSessions.version, row.version),
-        inArray(schema.liveSessions.status, ["waiting", "playing"]),
-      ),
-    )
-    .returning();
-  const claimedRow = claimed[0];
-  if (!claimedRow) return loadLiveSession(ctx, row.id);
-  if (!state.settled) {
-    const nowMs = Date.now();
-    const winner = await loadProfile(ctx, winnerProfileId);
-    const loser = await loadProfile(ctx, loserId);
-    const wRewards = await applyMatchResult(
-      ctx,
-      winner,
-      {
-        mode: row.mode,
-        won: true,
-        difficulty: difficultyForLevel(loser.level),
-        ballsPotted: state.pottedBy[winnerSeat].length,
-        opponentName: loser.name,
-        // Versão 2.48: partida online conta para o rank; partida de
-        // torneio carrega a prova da fase (quarters/semis/final).
-        origin: "online",
-        // Card de perfil (Versão 2.55): o adversário desta partida.
-        opponentProfileId: loser.id,
-        tournamentId: state.tournament?.id,
-        tournamentStage: state.tournament?.stage,
-      },
-      nowMs,
-    );
-    const lRewards = await applyMatchResult(
-      ctx,
-      loser,
-      {
-        mode: row.mode,
-        won: false,
-        difficulty: difficultyForLevel(winner.level),
-        ballsPotted: state.pottedBy[loserSeat].length,
-        opponentName: winner.name,
-        origin: "online",
-        // Card de perfil (Versão 2.55): o adversário desta partida.
-        opponentProfileId: winner.id,
-        tournamentId: state.tournament?.id,
-        tournamentStage: state.tournament?.stage,
-      },
-      nowMs,
-    );
-    // Versão 2.48 (aposta): o perdedor paga a aposta ao vencedor —
-    // transferência feita só pelo servidor, nunca confiando em valor
-    // enviado pelo cliente. Abandono conta como derrota (quem ficou
-    // leva a aposta). Se o perdedor gastou moedas durante a partida,
-    // paga o que tem — o saldo nunca fica negativo.
-    let wagerPaid = 0;
-    if (state.wager && state.wager.amount > 0 && state.wager.escrow) {
-      // G7 (v3.0): os dois já pagaram a reserva na criação — o
-      // vencedor recebe o POTE (2x a aposta) e o perdedor não é
-      // debitado de novo. Vale igual para vitória, abandono e
-      // timeout (todos passam por finishLiveSession, reivindicado
-      // uma única vez por versão+status).
-      const pot = state.wager.amount * 2;
-      const winnerAfter = await creditCoins(ctx, winnerProfileId, pot);
-      wagerPaid = state.wager.amount;
-      if (winnerAfter !== null) {
-        await addLedger(ctx, winnerProfileId, pot, `Aposta ao vivo (sessão ${row.id})`, winnerAfter, {
-          currency: "coins",
-          idempotencyKey: `wager-win:${row.id}:${winnerProfileId}`,
-        });
+  let claimedRow: LiveSessionRow;
+  let s = state as LiveStateWithSteps;
+  let winnerId = winnerProfileId;
+
+  if (row.status === "finished" || row.status === "abandoned") {
+    // Retomada: relê a linha vigente (a do chamador pode estar velha).
+    const fresh = await loadLiveSession(ctx, row.id);
+    if (fresh.status !== "finished") return fresh;
+    const freshState = parseLiveState(fresh) as LiveStateWithSteps;
+    if (freshState.settled) return fresh;
+    const freshWinner =
+      fresh.winnerProfileId ??
+      (freshState.winnerSeat !== null
+        ? liveProfileOf(fresh, freshState.winnerSeat)
+        : null);
+    if (freshWinner === null) return fresh;
+    winnerId = freshWinner;
+    // Reivindica a retomada (CAS versão+status+state, sob a trava em
+    // memória): só um liquidante por vez neste processo.
+    const claimed = await db
+      .update(schema.liveSessions)
+      .set({ version: fresh.version + 1, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.liveSessions.id, fresh.id),
+          eq(schema.liveSessions.version, fresh.version),
+          eq(schema.liveSessions.status, "finished"),
+          eq(schema.liveSessions.state, fresh.state),
+        ),
+      )
+      .returning();
+    if (!claimed[0]) return loadLiveSession(ctx, row.id);
+    claimedRow = claimed[0];
+    s = freshState;
+  } else {
+    const winnerSeat0: LiveSeat = winnerId === row.playerAId ? 0 : 1;
+    s.winnerSeat = winnerSeat0;
+    s.winReason = reason;
+    s.message = reason;
+    const claimed = await db
+      .update(schema.liveSessions)
+      .set({
+        state: JSON.stringify(s),
+        status: "finished",
+        winnerProfileId: winnerId,
+        version: row.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(schema.liveSessions.id, row.id),
+          eq(schema.liveSessions.version, row.version),
+          inArray(schema.liveSessions.status, ["waiting", "playing"]),
+        ),
+      )
+      .returning();
+    if (!claimed[0]) {
+      // Outro escritor encerrou primeiro: se a liquidação dele não
+      // completou, esta chamada (serializada pela trava) retoma.
+      const fresh = await loadLiveSession(ctx, row.id);
+      if (fresh.status === "finished" && !parseLiveState(fresh).settled) {
+        return finishLiveSessionLocked(ctx, fresh, parseLiveState(fresh), winnerId, reason);
       }
-    } else if (state.wager && state.wager.amount > 0) {
-      const loserFresh = await loadProfile(ctx, loserId);
-      const paid = Math.min(Math.max(0, loserFresh.coins), state.wager.amount);
-      if (paid > 0) {
-        // C2: débito condicional (só se o saldo ainda cobrir o valor)
-        // + crédito por incremento, cada perna com a sua linha de
-        // ledger. A liquidação só acontece uma vez (state.settled), e
-        // o saldo do perdedor nunca fica negativo mesmo que ele tenha
-        // gastado moedas durante a partida.
-        const loserAfter = await debitCoins(ctx, loserId, paid);
-        if (loserAfter !== null) {
-          const winnerAfter = await creditCoins(ctx, winnerProfileId, paid);
-          wagerPaid = paid;
-          await addLedger(ctx, loserId, -paid, `Aposta ao vivo (sessão ${row.id})`, loserAfter, {
-            currency: "coins",
-            idempotencyKey: `wager-lose:${row.id}:${loserId}`,
-          });
-          if (winnerAfter !== null) {
-            await addLedger(ctx, winnerProfileId, paid, `Aposta ao vivo (sessão ${row.id})`, winnerAfter, {
-              currency: "coins",
-              idempotencyKey: `wager-win:${row.id}:${winnerProfileId}`,
-            });
+      return fresh;
+    }
+    claimedRow = claimed[0];
+  }
+
+  const winnerSeat: LiveSeat = winnerId === claimedRow.playerAId ? 0 : 1;
+  const loserSeat: LiveSeat = winnerSeat === 0 ? 1 : 0;
+  const loserId = liveProfileOf(claimedRow, loserSeat);
+  s.winnerSeat = winnerSeat;
+  if (!s.winReason) s.winReason = reason;
+  if (!s.message) s.message = s.winReason;
+  const steps: SettledSteps = s.settledSteps ?? {};
+  s.settledSteps = steps;
+
+  // Persiste o progresso da liquidação sem sobrescrever escrita
+  // concorrente legítima (ex.: oferta de revanche gravada via
+  // touchLiveSession): CAS pelo state anterior; em conflito, relê e
+  // funde só os campos de liquidação sobre o estado fresco.
+  let lastJson = claimedRow.state;
+  const persist = async (): Promise<void> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const json = JSON.stringify(s);
+      const updated = await db
+        .update(schema.liveSessions)
+        .set({ state: json, updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.liveSessions.id, claimedRow.id),
+            eq(schema.liveSessions.version, claimedRow.version),
+            eq(schema.liveSessions.status, "finished"),
+            eq(schema.liveSessions.state, lastJson),
+          ),
+        )
+        .returning();
+      if (updated[0]) {
+        claimedRow = updated[0];
+        lastJson = json;
+        return;
+      }
+      const fresh = await loadLiveSession(ctx, claimedRow.id);
+      const freshState = parseLiveState(fresh) as LiveStateWithSteps;
+      freshState.settled = s.settled;
+      freshState.settledRewards = s.settledRewards;
+      freshState.settledSteps = steps;
+      freshState.winnerSeat = s.winnerSeat;
+      freshState.winReason = s.winReason;
+      s = freshState;
+      claimedRow = fresh;
+      lastJson = fresh.state;
+    }
+  };
+
+  if (!s.settled) {
+    const nowMs = Date.now();
+    // Banido liquida: raw só aqui, nunca nas ações do jogador.
+    const winner = await loadProfileRaw(ctx, winnerId);
+    const loser = await loadProfileRaw(ctx, loserId);
+    if (!steps.winnerRewards) {
+      steps.winnerRewards = await applyMatchResult(
+        ctx,
+        winner,
+        {
+          mode: claimedRow.mode,
+          won: true,
+          difficulty: difficultyForLevel(loser.level),
+          ballsPotted: s.pottedBy[winnerSeat].length,
+          opponentName: loser.name,
+          origin: "online",
+          opponentProfileId: loser.id,
+          tournamentId: s.tournament?.id,
+          tournamentStage: s.tournament?.stage,
+        },
+        nowMs,
+      );
+      await persist();
+    }
+    if (!steps.loserRewards) {
+      steps.loserRewards = await applyMatchResult(
+        ctx,
+        loser,
+        {
+          mode: claimedRow.mode,
+          won: false,
+          difficulty: difficultyForLevel(winner.level),
+          ballsPotted: s.pottedBy[loserSeat].length,
+          opponentName: winner.name,
+          origin: "online",
+          opponentProfileId: winner.id,
+          tournamentId: s.tournament?.id,
+          tournamentStage: s.tournament?.stage,
+        },
+        nowMs,
+      );
+      await persist();
+    }
+    const wRewards = steps.winnerRewards;
+    const lRewards = steps.loserRewards;
+
+    // Aposta: valor decidido e gravado ANTES de mover moeda; cada
+    // perna tem reserva no ledger antes do crédito/débito, então a
+    // retomada nunca paga/debita duas vezes.
+    if (steps.wagerPaid === undefined) {
+      let wagerPaid = 0;
+      if (s.wager && s.wager.amount > 0 && s.wager.escrow) {
+        wagerPaid = s.wager.amount;
+      } else if (s.wager && s.wager.amount > 0) {
+        const loserFresh = await loadProfileRaw(ctx, loserId);
+        wagerPaid = Math.min(Math.max(0, loserFresh.coins), s.wager.amount);
+      }
+      steps.wagerPaid = wagerPaid;
+      await persist();
+    }
+    const wagerPaid = steps.wagerPaid;
+    if (wagerPaid > 0 && s.wager?.escrow) {
+      // os dois já pagaram a reserva na criação: vencedor recebe o pote
+      const winnerFresh = await loadProfileRaw(ctx, winnerId);
+      await creditWithLedgerReserve(
+        ctx, winnerId, wagerPaid * 2, `Aposta ao vivo (sessão ${claimedRow.id})`,
+        "coins", `wager-win:${claimedRow.id}:${winnerId}`, winnerFresh.coins,
+      );
+    } else if (wagerPaid > 0) {
+      const loserFresh = await loadProfileRaw(ctx, loserId);
+      const debitReserved = await reserveLedgerStep(
+        ctx, loserId, -wagerPaid, `Aposta ao vivo (sessão ${claimedRow.id})`,
+        Math.max(0, loserFresh.coins - wagerPaid), "coins",
+        `wager-lose:${claimedRow.id}:${loserId}`,
+      );
+      if (debitReserved) {
+        const loserAfter = await debitCoins(ctx, loserId, wagerPaid);
+        if (loserAfter === null) {
+          // saldo sumiu entre a decisão e o débito: nada debitado,
+          // libera a reserva e não credita o vencedor nesta retomada
+          await releaseLedgerStep(ctx, `wager-lose:${claimedRow.id}:${loserId}`);
+          steps.wagerPaid = 0;
+          await persist();
+        } else {
+          await db
+            .update(schema.ledger)
+            .set({ balanceAfter: loserAfter })
+            .where(eq(schema.ledger.idempotencyKey, `wager-lose:${claimedRow.id}:${loserId}`))
+            .catch(() => {});
+        }
+      }
+      if ((steps.wagerPaid ?? 0) > 0) {
+        const winnerFresh = await loadProfileRaw(ctx, winnerId);
+        await creditWithLedgerReserve(
+          ctx, winnerId, wagerPaid, `Aposta ao vivo (sessão ${claimedRow.id})`,
+          "coins", `wager-win:${claimedRow.id}:${winnerId}`, winnerFresh.coins,
+        );
+      }
+    }
+    const finalWagerPaid = steps.wagerPaid ?? 0;
+
+    // Drop de fragmentos: marca a etapa ANTES de conceder (retomada
+    // nunca concede 2x; no pior caso de crash entre marca e concessão
+    // o drop se perde, como já se perdia em erro antes).
+    if (!steps.fragmentDone) {
+      steps.fragmentDone = true;
+      steps.fragment = null;
+      await persist();
+      try {
+        const fragCfg = await getFragmentsConfig(ctx);
+        const drop = fragCfg.onlineDrop;
+        if (drop.enabled && s.shotCount >= 4 && drop.chancePct > 0) {
+          const buf = new Uint32Array(2);
+          crypto.getRandomValues(buf);
+          if (((buf[0] ?? 0) / 4294967296) * 100 < drop.chancePct) {
+            const lo = Math.min(drop.min, drop.max);
+            const hi = Math.max(drop.min, drop.max);
+            const qty = lo + Math.floor(((buf[1] ?? 0) / 4294967296) * (hi - lo + 1));
+            steps.fragment = await grantRandomFragments(ctx, winnerId, qty, drop.cueIds, "vitória online");
+            await persist();
           }
         }
+      } catch (e) {
+        console.error("[gg-bilhar] drop de fragmentos falhou:", e instanceof Error ? e.message : e);
       }
     }
-    // v3.2: drop de fragmentos — só vencedor ONLINE contra jogador
-    // real, partida de verdade (4+ tacadas: abandono relâmpago não
-    // farma fragmento). Taxa/quantidade/tacos do Admin → Fragmentos.
-    let fragmentDrop: FragmentAward | null = null;
-    try {
-      const fragCfg = await getFragmentsConfig(ctx);
-      const drop = fragCfg.onlineDrop;
-      if (drop.enabled && state.shotCount >= 4 && drop.chancePct > 0) {
-        const buf = new Uint32Array(2);
-        crypto.getRandomValues(buf);
-        if (((buf[0] ?? 0) / 4294967296) * 100 < drop.chancePct) {
-          const lo = Math.min(drop.min, drop.max);
-          const hi = Math.max(drop.min, drop.max);
-          const qty = lo + Math.floor(((buf[1] ?? 0) / 4294967296) * (hi - lo + 1));
-          fragmentDrop = await grantRandomFragments(ctx, winnerProfileId, qty, drop.cueIds, "vitória online");
-        }
-      }
-    } catch (e) {
-      console.error("[gg-bilhar] drop de fragmentos falhou:", e instanceof Error ? e.message : e);
-    }
-    state.settled = true;
-    state.settledRewards = {
-      [winnerProfileId]: { ...wRewards, wager: wagerPaid, fragment: fragmentDrop },
-      [loserId]: { ...lRewards, wager: -wagerPaid, fragment: null },
+    s.settled = true;
+    s.settledRewards = {
+      [winnerId]: { ...wRewards, wager: finalWagerPaid, fragment: steps.fragment ?? null },
+      [loserId]: { ...lRewards, wager: -finalWagerPaid, fragment: null },
     };
-    await db
-      .update(schema.liveSessions)
-      .set({ state: JSON.stringify(state), updatedAt: new Date() })
-      .where(eq(schema.liveSessions.id, row.id));
-    claimedRow.state = JSON.stringify(state);
+    await persist();
   }
   // A fila DO PAR é liberada para procurarem outra partida — só as
-  // linhas emparelhadas um com o outro. Uma linha nova de busca
-  // (waiting, ou matched com um terceiro) de quem já entrou em outra
-  // fila NÃO é apagada pelo encerramento da sessão antiga.
+  // linhas emparelhadas um com o outro.
   await db
     .delete(schema.matchmakingQueue)
     .where(
       or(
         and(
-          eq(schema.matchmakingQueue.profileId, row.playerAId),
-          eq(schema.matchmakingQueue.opponentProfileId, row.playerBId),
+          eq(schema.matchmakingQueue.profileId, claimedRow.playerAId),
+          eq(schema.matchmakingQueue.opponentProfileId, claimedRow.playerBId),
         ),
         and(
-          eq(schema.matchmakingQueue.profileId, row.playerBId),
-          eq(schema.matchmakingQueue.opponentProfileId, row.playerAId),
+          eq(schema.matchmakingQueue.profileId, claimedRow.playerBId),
+          eq(schema.matchmakingQueue.opponentProfileId, claimedRow.playerAId),
         ),
       ),
     )
     .catch(() => undefined);
-  // v2.81: o fim (com recompensas já liquidadas) é empurrado pelo
-  // WebSocket e acorda o long-poll — sem isto o adversário só via o
-  // fim no próximo poll/heartbeat.
-  notifyLiveSession(ctx, row.id);
+  clearLiveEphemeralMemory(ctx, claimedRow.id);
+  notifyLiveSession(ctx, claimedRow.id);
   return claimedRow;
 }
 
@@ -6499,6 +7110,18 @@ async function enforceLiveSession(
 ): Promise<{ row: LiveSessionRow; state: LiveState }> {
   let state = parseLiveState(row);
   let cur = row;
+  if (cur.status === "finished" && !state.settled) {
+    // v4.9: encerrada mas não liquidada (falha/crash no meio) — o
+    // poll retoma a liquidação em vez de devolver o fim sem prêmio.
+    const winnerId =
+      cur.winnerProfileId ??
+      (state.winnerSeat !== null ? liveProfileOf(cur, state.winnerSeat) : null);
+    if (winnerId !== null) {
+      const finished = await finishLiveSession(ctx, cur, state, winnerId, state.winReason);
+      return { row: finished, state: parseLiveState(finished) };
+    }
+    return { row: cur, state };
+  }
   if (cur.status === "finished" || cur.status === "abandoned") return { row: cur, state };
   const goneSeat = ((): LiveSeat | null => {
     for (const seat of [0, 1] as LiveSeat[]) {
@@ -6583,7 +7206,20 @@ async function settleLiveSessionAsAbandonment(
   loserSeat: LiveSeat,
 ): Promise<void> {
   const fresh = await loadLiveSession(ctx, row.id);
-  if (fresh.status === "finished" || fresh.status === "abandoned") return;
+  if (fresh.status === "finished") {
+    // v4.9: encerrada sem liquidar retoma a liquidação (idempotente)
+    const st = parseLiveState(fresh);
+    if (!st.settled) {
+      const winnerId =
+        fresh.winnerProfileId ??
+        (st.winnerSeat !== null ? liveProfileOf(fresh, st.winnerSeat) : null);
+      if (winnerId !== null) {
+        await finishLiveSession(ctx, fresh, st, winnerId, st.winReason);
+      }
+    }
+    return;
+  }
+  if (fresh.status === "abandoned") return;
   if (fresh.status === "waiting") {
     const db = ctx.db<typeof schema>();
     const flipped = await db
@@ -6606,6 +7242,7 @@ async function settleLiveSessionAsAbandonment(
         }
       } catch { /* ledger do escrow identifica a reserva */ }
     }
+    clearLiveEphemeralMemory(ctx, fresh.id);
     notifyLiveSession(ctx, fresh.id);
     return;
   }
@@ -7179,6 +7816,7 @@ async function deleteProfileData(ctx: Ctx, profile: ProfileRow): Promise<void> {
       )
       .returning({ id: schema.liveSessions.id });
     if (flipped[0]) {
+      clearLiveEphemeralMemory(ctx, sess.id);
       try {
         const st = parseLiveState(sess);
         if (st.wager?.escrow && st.wager.escrowId && st.wager.amount > 0) {
@@ -10577,18 +11215,26 @@ export const Actions = {
       let coins = profile.coins;
       let gems = profile.gems;
       let fragment: FragmentAward | null = null;
-      if (prize.kind === "coins") {
+      if (prize.kind === "coins" && prize.amount > 0) {
         const after = await creditCoins(ctx, profile.id, prize.amount);
         coins = after ?? profile.coins + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Roleta de Prêmios", coins, { currency: "coins" });
-      } else if (prize.kind === "gems") {
+      } else if (prize.kind === "gems" && prize.amount > 0) {
         const after = await creditGems(ctx, profile.id, prize.amount);
         gems = after ?? profile.gems + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Roleta de Prêmios", gems, { currency: "gems" });
       } else {
-        // v3.2: prêmio de fragmento — taco sorteado no servidor
-        fragment = await grantRandomFragments(ctx, profile.id, prize.amount, prize.cueIds, "roleta");
+        // v3.2 fragmento (taco sorteado no servidor) + v4.9 fallback:
+        // sem taco elegível ou amount=0, converte em moedas em vez
+        // de consumir o giro sem entregar nada.
+        const granted = await grantFragmentOrFallback(
+          ctx, profile.id, prize.kind === "fragment" ? prize.amount : 0, prize.cueIds, "Roleta de Prêmios",
+        );
+        fragment = granted.fragment;
         if (fragment && fragment.convertedCoins > 0) coins += fragment.convertedCoins;
+        if (granted.fallbackCoins > 0) {
+          coins = granted.coinsAfter ?? coins + granted.fallbackCoins;
+        }
       }
       ctx.invalidateQueries();
       return { prizeIndex, prize: publicPrize(prize), spins: spentRow.spins, coins, gems, fragment };
@@ -10939,14 +11585,23 @@ export const Actions = {
       const config = await getPremiumConfig(ctx);
       const gems = await debitGems(ctx, profile.id, config.chest.gemsPrice);
       if (gems === null) throw new Error("Diamantes insuficientes para o Baú GG.");
-      const rows = await db
-        .update(schema.profiles)
-        .set({ chestCount: sql`${schema.profiles.chestCount} + 1` })
-        .where(eq(schema.profiles.id, profile.id))
-        .returning({ chestCount: schema.profiles.chestCount });
+      let rows;
+      try {
+        rows = await db
+          .update(schema.profiles)
+          .set({ chestCount: sql`${schema.profiles.chestCount} + 1` })
+          .where(eq(schema.profiles.id, profile.id))
+          .returning({ chestCount: schema.profiles.chestCount });
+        if (!rows[0]) throw new Error("incremento do baú não aplicado");
+      } catch (e) {
+        // v4.9: debitou mas o baú não entrou — estorna os diamantes
+        const back = await creditGems(ctx, profile.id, config.chest.gemsPrice).catch(() => null);
+        await addLedger(ctx, profile.id, config.chest.gemsPrice, "Baú GG — estorno", back ?? gems + config.chest.gemsPrice, { currency: "gems" });
+        throw new Error("Não foi possível entregar o Baú GG — seus diamantes foram devolvidos. Tente de novo.");
+      }
       await addLedger(ctx, profile.id, -config.chest.gemsPrice, "Baú GG", gems, { currency: "gems" });
       ctx.invalidateQueries();
-      return { gems, chestCount: rows[0]?.chestCount ?? (profile.chestCount ?? 0) + 1 };
+      return { gems, chestCount: rows[0].chestCount };
     },
   }),
 
@@ -10965,6 +11620,10 @@ export const Actions = {
       await requireSession(ctx, args.profileId, args.sessionToken);
       const profile = await loadProfile(ctx, args.profileId);
       const config = await getPremiumConfig(ctx);
+      // v4.9: config sem prêmio sorteável não consome o baú
+      if (!config.chest.prizes.some((p) => p.chance > 0)) {
+        throw new Error("O Baú GG está sem prêmios configurados no momento.");
+      }
       // gasto atômico do baú guardado
       const spent = await db
         .update(schema.profiles)
@@ -10990,25 +11649,35 @@ export const Actions = {
       let coins = profile.coins;
       let gems = profile.gems;
       let fragment: FragmentAward | null = null;
-      if (prize.kind === "coins") {
+      if (prize.kind === "coins" && prize.amount > 0) {
         prizeLabel = `${prize.amount.toLocaleString("pt-BR")} moedas`;
         const after = await creditCoins(ctx, profile.id, prize.amount);
         coins = after ?? profile.coins + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Baú GG", coins, { currency: "coins" });
-      } else if (prize.kind === "gems") {
+      } else if (prize.kind === "gems" && prize.amount > 0) {
         prizeLabel = `${prize.amount.toLocaleString("pt-BR")} diamantes`;
         const after = await creditGems(ctx, profile.id, prize.amount);
         gems = after ?? profile.gems + prize.amount;
         await addLedger(ctx, profile.id, prize.amount, "Baú GG", gems, { currency: "gems" });
-      } else if (prize.kind === "fragment") {
-        // v3.2: fragmentos de taco no Baú (pool = tacos ativos)
-        fragment = await grantRandomFragments(ctx, profile.id, prize.amount, undefined, "baú");
+      } else if (prize.kind === "fragment" || prize.kind === "coins" || prize.kind === "gems") {
+        // (item-raro/epico/lendario tem amount=0 legítimo e vai ao pool abaixo)
+        // v3.2 fragmentos (pool = tacos ativos) + v4.9 fallback em
+        // moedas sem taco elegível / amount=0: nunca abre sem entregar
+        const granted = await grantFragmentOrFallback(
+          ctx, profile.id, prize.kind === "fragment" ? prize.amount : 0, undefined, "Baú GG",
+        );
+        fragment = granted.fragment;
         itemId = fragment?.cueId ?? "";
-        prizeLabel = fragment
-          ? `${prize.amount} fragmento${prize.amount > 1 ? "s" : ""} — ${fragmentCueName(fragment.cueId)}`
-          : "Fragmentos";
-        converted = (fragment?.convertedCoins ?? 0) > 0;
-        if (fragment && fragment.convertedCoins > 0) coins += fragment.convertedCoins;
+        if (fragment) {
+          prizeLabel = `${prize.amount} fragmento${prize.amount > 1 ? "s" : ""} — ${fragmentCueName(fragment.cueId)}`;
+          converted = fragment.convertedCoins > 0;
+          if (fragment.convertedCoins > 0) coins += fragment.convertedCoins;
+        } else {
+          amount = granted.fallbackCoins;
+          prizeLabel = `${granted.fallbackCoins.toLocaleString("pt-BR")} moedas`;
+          converted = true;
+          coins = granted.coinsAfter ?? coins + granted.fallbackCoins;
+        }
       } else {
         const pool = CHEST_ITEM_POOLS[prize.kind] ?? [];
         itemId = pool[Math.floor(((buf[1] ?? 0) / 4294967296) * pool.length)] ?? pool[0] ?? "";
@@ -11017,12 +11686,12 @@ export const Actions = {
           // duplicado vira moeda — nunca item repetido inútil
           converted = true;
           if (prize.kind === "item-lendario") {
-            amount = config.chest.dupGemsLendario;
+            amount = Math.max(1, config.chest.dupGemsLendario);
             const after = await creditGems(ctx, profile.id, amount);
             gems = after ?? profile.gems + amount;
             await addLedger(ctx, profile.id, amount, `Baú GG — duplicado (${prizeLabel})`, gems, { currency: "gems" });
           } else {
-            amount = prize.kind === "item-epico" ? config.chest.dupCoinsEpico : config.chest.dupCoinsRaro;
+            amount = Math.max(FRAGMENT_FALLBACK_COINS, prize.kind === "item-epico" ? config.chest.dupCoinsEpico : config.chest.dupCoinsRaro);
             const after = await creditCoins(ctx, profile.id, amount);
             coins = after ?? profile.coins + amount;
             await addLedger(ctx, profile.id, amount, `Baú GG — duplicado (${prizeLabel})`, coins, { currency: "coins" });
@@ -11030,6 +11699,13 @@ export const Actions = {
         } else if (itemId) {
           await db.insert(schema.inventory).values({ profileId: profile.id, itemId }).catch(() => {});
           amount = 0;
+        } else {
+          // pool vazio (não deveria acontecer): fallback em moedas
+          const granted = await grantFragmentOrFallback(ctx, profile.id, 0, undefined, "Baú GG");
+          amount = granted.fallbackCoins;
+          prizeLabel = `${granted.fallbackCoins.toLocaleString("pt-BR")} moedas`;
+          converted = true;
+          coins = granted.coinsAfter ?? coins + granted.fallbackCoins;
         }
       }
       await db.insert(schema.chestHistory).values({
@@ -11231,6 +11907,7 @@ export const Actions = {
         throw new Error("Espere um pouco para mandar outra frase.");
       }
       const sent: LivePhrase = { seat, phraseId: phrase.id, text: phrase.text, at: now };
+      pruneLiveEphemeralMemory(ctx, now);
       livePhraseMap(ctx).set(row.id, sent);
       notifyLiveSession(ctx, row.id, "state");
       return { ok: true as const, phrase: sent };
@@ -12170,7 +12847,9 @@ export const Actions = {
       if (!enforced) {
         const finished = await findRecentFinishedLiveSession(ctx, profile.id, Date.now());
         if (!finished) return { session: null };
-        return { session: await liveSessionView(ctx, finished, parseLiveState(finished), profile.id) };
+        // v4.9: fim sem liquidação retoma aqui (poll do jogador)
+        const resumed = await enforceLiveSession(ctx, finished, Date.now());
+        return { session: await liveSessionView(ctx, resumed.row, resumed.state, profile.id) };
       }
       let cur = enforced.row;
       let state = overlayLiveAim(ctx, cur.id, enforced.state);
@@ -12184,7 +12863,9 @@ export const Actions = {
       if (wasLeft) state.leftAt[mySeat] = 0;
       if (wasLeft || rematchExpired || now - (state.lastSeen[mySeat] ?? 0) > 10_000) {
         state.lastSeen[mySeat] = now;
-        await touchLiveSession(ctx, cur, state);
+        const touched = await touchLiveSession(ctx, cur, state);
+        cur = touched.row;
+        state = overlayLiveAim(ctx, cur.id, touched.state);
       }
       const waitMs = args.waitMs ?? 0;
       if (
@@ -12308,7 +12989,17 @@ export const Actions = {
       const row = await loadLiveSession(ctx, args.sessionId);
       const seat = assertLivePlayer(row, profile.id);
       const now = Date.now();
-      const enforced = await enforceLiveSession(ctx, row, now);
+      // v4.9 (race do timer): mesma regra do submitLiveShot — tacada
+      // que começou até o prazo (+2 s de tolerância) não sofre falta
+      // por tempo só porque o aviso chegou depois do prazo.
+      const startedBeforeDeadline =
+        Number.isFinite(args.startedAt) &&
+        row.turnDeadlineMs > 0 &&
+        args.startedAt <= row.turnDeadlineMs + 2000 &&
+        args.startedAt >= row.turnDeadlineMs - LIVE_TURN_MS - 5000;
+      const enforced = await enforceLiveSession(ctx, row, now, {
+        skipTimeout: startedBeforeDeadline,
+      });
       const cur = enforced.row;
       const state = enforced.state;
       if (cur.status !== "playing") throw new Error("A partida já terminou.");
@@ -12316,6 +13007,20 @@ export const Actions = {
       if (state.ballInHandSeat !== null) throw new Error("Posicione a bola branca antes de tacar.");
       if (args.startedAt < now - 5000 || args.startedAt > now + 2000) {
         throw new Error("Horário da tacada inválido.");
+      }
+      // v4.9: parâmetros gravados no voo são validados (finitude e
+      // faixa do motor: efeito até 1,85, speedFactor em (0, 2]) —
+      // antes spin/speedFactor absurdos iam para o estado e para a
+      // tela do adversário sem conferência nenhuma.
+      if (
+        ![args.shot.angle, args.shot.power, args.shot.spinX, args.shot.spinY, args.shot.speedFactor]
+          .every(Number.isFinite) ||
+        Math.abs(args.shot.spinX) > 1.85 ||
+        Math.abs(args.shot.spinY) > 1.85 ||
+        args.shot.speedFactor <= 0 ||
+        args.shot.speedFactor > 2
+      ) {
+        throw new Error("Parâmetros da tacada inválidos.");
       }
       const existing = state.shotInFlight;
       if (existing && existing.seat === seat && Math.abs(existing.at - args.startedAt) < 5000) {
@@ -12332,8 +13037,8 @@ export const Actions = {
       };
       state.aim = null;
       setLiveAimMemory(ctx, cur.id, null);
-      await touchLiveSession(ctx, cur, state);
-      return { session: await liveSessionView(ctx, cur, state, profile.id) };
+      const touched = await touchLiveSession(ctx, cur, state);
+      return { session: await liveSessionView(ctx, touched.row, touched.state, profile.id) };
     },
   }),
 
@@ -12631,8 +13336,9 @@ export const Actions = {
       clearExpiredRematchOffer(state, now);
       if (wager.offer) throw deny("Já há um pedido de revanche aguardando resposta.");
       wager.offer = { bySeat: seat, expiresAt: now + LIVE_REMATCH_OFFER_MS };
-      await touchLiveSession(ctx, row, state);
-      return { session: await liveSessionView(ctx, row, state, profile.id) };
+      const touched = await touchLiveSession(ctx, row, state);
+      if (!touched.applied) throw deny("Já há um pedido de revanche aguardando resposta.");
+      return { session: await liveSessionView(ctx, touched.row, touched.state, profile.id) };
     },
   }),
 
@@ -12674,8 +13380,8 @@ export const Actions = {
       if (offer.bySeat === seat) throw deny("Quem pediu a revanche não pode aceitar o próprio pedido.");
       if (!args.accept) {
         wager.offer = null;
-        await touchLiveSession(ctx, row, state);
-        return { session: await liveSessionView(ctx, row, state, profile.id) };
+        const touched = await touchLiveSession(ctx, row, state);
+        return { session: await liveSessionView(ctx, touched.row, touched.state, profile.id) };
       }
       // aceitar: nova partida, aposta dobrada, perdedor da anterior sai com a bola
       // A1: entrar na revanche abandona qualquer outra sessão ativa
@@ -12886,8 +13592,8 @@ export const Actions = {
       const mySeat = liveSeatOf(enforced.row, profile.id);
       state.lastSeen[mySeat] = Date.now();
       if (state.leftAt[mySeat] > 0) state.leftAt[mySeat] = 0;
-      await touchLiveSession(ctx, enforced.row, state);
-      return { session: await liveSessionView(ctx, enforced.row, state, profile.id) };
+      const touched = await touchLiveSession(ctx, enforced.row, state);
+      return { session: await liveSessionView(ctx, touched.row, touched.state, profile.id) };
     },
   }),
 
@@ -14452,7 +15158,7 @@ export const Actions = {
       ),
     }),
     async handler(ctx, args) {
-      await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      const panelRole = await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
       const db = ctx.db<typeof schema>();
       const rows = await db
         .select()
@@ -14469,7 +15175,11 @@ export const Actions = {
           adminProfileId: r.adminProfileId,
           action: r.action,
           targetProfileId: r.targetProfileId,
-          detail: r.detail,
+          // v4.9: staff não vê detalhe financeiro (carteira/salário)
+          detail:
+            panelRole === "owner"
+              ? r.detail
+              : maskAuditDetailForStaff(r.action, r.detail),
           createdAt: r.createdAt.toISOString(),
         })),
       };
@@ -14706,6 +15416,21 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       await requireStaffOrOwner(ctx, args.callerProfileId, args.sessionToken, args.pin);
+      // v4.9: mesma trava de alvo do adminBanProfile — staff não
+      // desbane outro admin (nem a si mesmo, nem o dono); só o dono
+      // mexe na equipe.
+      if (args.profileId === args.callerProfileId) {
+        throw new Error("Você não pode desbanir a sua própria conta.");
+      }
+      if (await isOwnerProfile(ctx, args.profileId)) {
+        throw new Error("A conta do dono não pode ser alvo desta ação.");
+      }
+      if (
+        (await profileRole(ctx, args.profileId)) === "admin" &&
+        !(await isOwnerProfile(ctx, args.callerProfileId))
+      ) {
+        throw new Error("Só o dono pode desbanir um admin da equipe.");
+      }
       const db = ctx.db<typeof schema>();
       const target = await loadProfile(ctx, args.profileId, { allowBanned: true });
       await db

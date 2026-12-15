@@ -4653,6 +4653,13 @@ export class PoolGame {
     // a posição da branca chama com newTurn=false (mesmo turno).
     if (newTurn) this.turnSeq += 1;
     this.resetPower();
+    // v4.9: mira inicial do turno nasce apontada para a bola-alvo
+    // legal mais perto (9 Ball: a menor; 8 Ball: grupo/8 liberada;
+    // mesa aberta: a mais perto que não é a 8) — antes herdava o
+    // ângulo da tacada anterior/do adversário, muitas vezes para o
+    // nada ou para bola ilegal.
+    const initialAim = this.initialAimAngle();
+    if (initialAim !== null) this.aimAngle = initialAim;
     this.phase = "aim";
     if (this.kitchenLine) this.kitchenLine.visible = false;
     this.strikeT = 0;
@@ -4783,9 +4790,13 @@ export class PoolGame {
     return this.power;
   }
   setSpin(x: number, y: number) {
+    // v4.9: NaN/Infinity não entra — clamp(NaN) é NaN e envenenava
+    // o efeito (e os parâmetros enviados ao servidor) para sempre.
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     this.spin = { x: THREE.MathUtils.clamp(x, -1, 1), y: THREE.MathUtils.clamp(y, -1, 1) };
   }
   adjustAim(delta: number) {
+    if (!Number.isFinite(delta)) return;
     if (this.phase !== "aim" || !this.isHumanTurn()) return;
     this.aimAngle += delta;
   }
@@ -4872,6 +4883,11 @@ export class PoolGame {
   activateAbility(): boolean {
     const ab = this.cfg.cueAbility;
     if (!ab) return false;
+    // v4.9: Sorte do Aipo altera o RESULTADO e o servidor declara
+    // (server/src/live.ts) que ela não se aplica ao vivo — nem arma
+    // no online, para não gastar uso/recarga numa habilidade morta
+    // (e o applyLuck local divergia da mesa autoritativa).
+    if (this.cfg.live && ab.kind === "sorte-aipo") return false;
     if (this.phase !== "aim" || !this.isHumanTurn()) return false;
     const now = this.abilityNow();
     if (this.abilityUsesLeft <= 0) return false;
@@ -4973,6 +4989,30 @@ export class PoolGame {
       }
     }
     return best;
+  }
+
+  /** v4.9: ângulo da branca para a bola-alvo legal mais perto de
+   * quem está na vez (null sem bola ativa na mesa). */
+  private initialAimAngle(): number | null {
+    const cue = this.cueBall();
+    let best: number | null = null;
+    let bestD = Infinity;
+    let fallback: number | null = null;
+    let fallbackD = Infinity;
+    for (const b of this.balls) {
+      if (!b.active || b.n === 0 || b.falling > 0) continue;
+      const d = (b.x - cue.x) ** 2 + (b.z - cue.z) ** 2;
+      if (d < fallbackD) {
+        fallbackD = d;
+        fallback = Math.atan2(b.z - cue.z, b.x - cue.x);
+      }
+      if (!this.isLegalTarget(b.n, this.turn)) continue;
+      if (d < bestD) {
+        bestD = d;
+        best = Math.atan2(b.z - cue.z, b.x - cue.x);
+      }
+    }
+    return best ?? fallback;
   }
 
   timeoutFoul() {
@@ -5162,6 +5202,10 @@ export class PoolGame {
     // that falls during the shot, the break ball first of all, is
     // credited from the table state itself.
     this.downedAtShotStart = this.downedNumbers();
+    // v4.9: snapshot do "grupo limpo" ANTES da tacada (ver campo)
+    this.clearedBeforeShot =
+      (this.groups[this.turn] !== null && this.remainingFor(this.turn) === 0) ||
+      !this.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
     this.shotBy = this.turn;
     this.shotCount++;
     this.phase = "rolling";
@@ -5764,7 +5808,25 @@ export class PoolGame {
    * drops in. Only when the shot potted nothing and the cue ball stayed
    * on the table — luck helps, it never rescues a scratch. */
   private applyLuck(shooter: 0 | 1, rec: ShotRecord) {
+    // v4.9: online nunca (o servidor não aplica — ver activateAbility)
+    if (this.cfg.live) return;
     if (rec.potted.length > 0 || rec.cuePotted) return;
+    // v4.9: sorte não resgata tacada sem toque nem com primeiro
+    // toque ilegal (bola do adversário / 8 na mesa aberta / fora da
+    // ordem no 9 Ball) — antes ela encaçapava e ainda apagava a falta.
+    if (!rec.anyHit || rec.firstHit === null) return;
+    if (this.cfg.mode === "9ball") {
+      if (this.targetBeforeShot !== null && rec.firstHit !== this.targetBeforeShot) return;
+    } else {
+      const g = this.groups[shooter];
+      const legalFirst = g
+        ? ballGroup(rec.firstHit) === g || (rec.firstHit === 8 && this.clearedBeforeShot)
+        : rec.firstHit !== 8 || this.clearedBeforeShot;
+      if (!legalFirst) return;
+    }
+    // v4.9: nem apaga a falta de tabela — sem tabela depois do toque
+    // (fora a saída), a tacada continua falta mesmo com a sorte.
+    if (!rec.railAfterHit && this.shotCount !== 1) return;
     let best: Ball | null = null;
     let bestD = Infinity;
     for (const b of this.balls) {
@@ -5798,7 +5860,7 @@ export class PoolGame {
     const shooter = this.shotBy;
     const other: 0 | 1 = shooter === 0 ? 1 : 0;
     // Sorte do Aipo resolves before the rules see the shot record
-    if (this.armedKind === "sorte-aipo" && (this.cfg.opponent === "local" || shooter === 0)) {
+    if (!this.cfg.live && this.armedKind === "sorte-aipo" && (this.cfg.opponent === "local" || shooter === 0)) {
       this.applyLuck(shooter, rec);
     }
     // v3.2: a Fênix só desarma quando salva (resolve8) — tacada
@@ -6176,7 +6238,7 @@ export class PoolGame {
         this.emitHud(s.message, "");
         return;
       }
-      this.endGame(s.winnerSeat, s.winReason || s.message || tr("Fim de partida"));
+      this.endGame(s.winnerSeat, s.winReason || s.message || tr("Fim de partida"), true);
       return;
     }
     this.ghostBall.visible = false;
@@ -6198,7 +6260,18 @@ export class PoolGame {
     }
   }
 
-  private endGame(winner: 0 | 1, reason: string) {
+  private endGame(winner: 0 | 1, reason: string, authoritative = false) {
+    // v4.9 (ALTO): no online quem encerra é SÓ o estado autoritativo
+    // do servidor (applyLiveState). A resolução local da minha tacada
+    // (resolve8/9) não declara fim nem dispara onGameOver — a física
+    // local pode divergir (Fênix recolocando a 8, validação recusando
+    // a tacada) e a tela/torneio fechavam numa vitória que o servidor
+    // nunca deu. Fica em espera; o estado aplicado decide.
+    if (this.cfg.live && !authoritative) {
+      this.phase = "wait";
+      this.emitHud(tr("Aguardando confirmação do servidor…"), "");
+      return;
+    }
     this.phase = "over";
     if (this.kitchenLine) this.kitchenLine.visible = false;
     this.winner = winner;
@@ -6221,16 +6294,15 @@ export class PoolGame {
       const fg = ballGroup(rec.firstHit);
       const myGroup = this.groups[shooter];
       if (myGroup && fg !== myGroup) {
-        if (!(rec.firstHit === 8 && this.remainingFor(shooter) === 0)) {
+        // v4.9: exceção só se o grupo JÁ estava limpo antes da tacada
+        if (!(rec.firstHit === 8 && this.clearedBeforeShot)) {
           foul = tr("Falta: acertou primeiro a bola do adversário");
         }
       } else if (!myGroup && rec.firstHit === 8) {
         // mesa aberta: a 8 não é bola de ninguém ainda — acertar ela
-        // primeiro é falta (padrão), salvo se só ela restar
-        const onlyEightLeft = !this.balls.some(
-          (b) => b.active && b.n !== 0 && b.n !== 8,
-        );
-        if (!onlyEightLeft) {
+        // primeiro é falta (padrão), salvo se só ela restar (antes da
+        // tacada — v4.9)
+        if (!this.clearedBeforeShot) {
           foul = tr("Falta: acertou primeiro a bola 8 na mesa aberta");
         }
       }
@@ -6288,11 +6360,11 @@ export class PoolGame {
     }
 
     if (potted8) {
-      // open table with nothing but the 8 left also counts as cleared:
-      // otherwise the endgame could never be won legally
-      const onlyEightLeft = !this.balls.some((b) => b.active && b.n !== 0 && b.n !== 8);
-      const cleared =
-        (this.groups[shooter] !== null && this.remainingFor(shooter) === 0) || onlyEightLeft;
+      // v4.9: cleared é o de ANTES da tacada — última bola do grupo +
+      // 8 na mesma tacada = a 8 caiu antes da hora (derrota/Fênix),
+      // mesmo com o grupo limpo no fim da tacada. Mesa aberta só com
+      // a 8 antes da tacada continua contando como limpo.
+      const cleared = this.clearedBeforeShot;
       const fenixSave =
         this.armedKind === "renascimento-fenix" &&
         (this.cfg.opponent === "local" || shooter === 0) &&
@@ -6414,6 +6486,12 @@ export class PoolGame {
   }
 
   private targetBeforeShot: number | null = null;
+  /** v4.9: o grupo do atirador JÁ estava limpo ANTES da tacada?
+   * Capturado em applyShot, antes de qualquer bola cair: derrubar a
+   * última bola do grupo E a 8 na mesma tacada é derrota (a 8 caiu
+   * antes da hora), não vitória — o `cleared` pós-tacada dizia o
+   * contrário. Espelho em server/src/live.ts (resolveLiveShot). */
+  private clearedBeforeShot = false;
 
   private respot(n: number) {
     // v3.0: procura o lugar livre mais perto do ponto do triângulo
@@ -7438,12 +7516,14 @@ export class PoolGame {
       const rx = b.x - cx;
       const rz = b.z - cz;
       const proj = rx * dx + rz * dz;
-      if (proj <= 0) continue;
+      if (proj < 0) continue;
       const perp2 = rx * rx + rz * rz - proj * proj;
       const rr = BALL_R * 2;
       if (perp2 > rr * rr) continue;
-      const t = proj - Math.sqrt(rr * rr - perp2);
-      if (t > 0 && t < bestT) {
+      // v4.9: t = 0 é contato imediato (bola encostada na branca) —
+      // a guia tem que parar nela, não atravessar até a tabela.
+      const t = Math.max(0, proj - Math.sqrt(rr * rr - perp2));
+      if (t < bestT) {
         bestT = t;
         bestBall = b;
       }

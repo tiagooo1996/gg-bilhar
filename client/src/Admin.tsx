@@ -264,6 +264,20 @@ function ProfileEditor({
     },
     onError: fail,
   });
+  // v4.9 (auditoria): botões rápidos de saldo viraram mutation —
+  // antes eram chamadas soltas sem pending, e clique duplo (ou
+  // clique durante outra gravação de saldo) creditava em dobro /
+  // disputava com o "definir saldo exato" de valor velho.
+  const quickAdjust = useMutation({
+    mutationFn: async (v: { coinsDelta: number; gemsDelta: number; label: string }) =>
+      api.adminAdjustWallet({ ...adminAuth(callerId), profileId: profile.id, coinsDelta: v.coinsDelta, gemsDelta: v.gemsDelta }),
+    onSuccess: (_r, v) => {
+      toast(`${v.label} para ${profile.name}.`);
+      refresh();
+    },
+    onError: fail,
+  });
+  const walletPending = setWallet.isPending || adjust.isPending || quickAdjust.isPending;
   const updateProfile = useMutation({
     mutationFn: async () =>
       api.adminUpdateProfile({
@@ -349,7 +363,7 @@ function ProfileEditor({
           <input {...FIELDS.adminSetWallet.gems} type="number" inputMode="numeric" value={gemsSet} onChange={(e) => setGemsSet(e.target.value)} className={inputCls} aria-label="Definir diamantes" />
         </label>
       </div>
-      <button type="button" className="gg-btn-gold mt-2 w-full px-3 py-2 text-sm" onClick={() => setWallet.mutate()} disabled={setWallet.isPending}>
+      <button type="button" className="gg-btn-gold mt-2 w-full px-3 py-2 text-sm" onClick={() => setWallet.mutate()} disabled={walletPending}>
         Definir saldo exato
       </button>
       <div className="mt-3 grid grid-cols-2 gap-2">
@@ -357,10 +371,10 @@ function ProfileEditor({
         <NumField label="Adicionar/remover diamantes" value={adjGems} onChange={setAdjGems} />
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <button type="button" className="gg-btn-primary px-3 py-2 text-sm" onClick={() => adjust.mutate(1)} disabled={adjust.isPending}>
+        <button type="button" className="gg-btn-primary px-3 py-2 text-sm" onClick={() => adjust.mutate(1)} disabled={walletPending}>
           + Adicionar
         </button>
-        <button type="button" className="gg-btn-ghost px-3 py-2 text-sm" onClick={() => adjust.mutate(-1)} disabled={adjust.isPending}>
+        <button type="button" className="gg-btn-ghost px-3 py-2 text-sm" onClick={() => adjust.mutate(-1)} disabled={walletPending}>
           − Remover
         </button>
       </div>
@@ -369,15 +383,9 @@ function ProfileEditor({
           <button
             key={v}
             type="button"
-            className="gg-btn-ghost px-2.5 py-1.5 text-xs"
-            onClick={() =>
-              void api.adminAdjustWallet({ ...adminAuth(callerId), profileId: profile.id, coinsDelta: v, gemsDelta: 0 })
-                .then(() => {
-                  toast(`+${fmt(v)} moedas para ${profile.name}.`);
-                  refresh();
-                })
-                .catch(fail)
-            }
+            className="gg-btn-ghost px-2.5 py-1.5 text-xs disabled:opacity-45"
+            disabled={walletPending}
+            onClick={() => quickAdjust.mutate({ coinsDelta: v, gemsDelta: 0, label: `+${fmt(v)} moedas` })}
           >
             <Coins size={12} className="mr-1 inline text-[var(--gold)]" aria-hidden />+{fmt(v)}
           </button>
@@ -386,15 +394,9 @@ function ProfileEditor({
           <button
             key={v}
             type="button"
-            className="gg-btn-ghost px-2.5 py-1.5 text-xs"
-            onClick={() =>
-              void api.adminAdjustWallet({ ...adminAuth(callerId), profileId: profile.id, coinsDelta: 0, gemsDelta: v })
-                .then(() => {
-                  toast(`+${fmt(v)} diamantes para ${profile.name}.`);
-                  refresh();
-                })
-                .catch(fail)
-            }
+            className="gg-btn-ghost px-2.5 py-1.5 text-xs disabled:opacity-45"
+            disabled={walletPending}
+            onClick={() => quickAdjust.mutate({ coinsDelta: 0, gemsDelta: v, label: `+${fmt(v)} diamantes` })}
           >
             <Gem size={12} className="mr-1 inline text-sky-300" aria-hidden />+{fmt(v)}
           </button>
@@ -428,7 +430,7 @@ function ProfileEditor({
       <div className="mt-2 flex gap-2">
         <label className="min-w-0 flex-1">
           <span className="sr-only">Item para entregar</span>
-          <select value={grantId} onChange={(e) => setGrantId(e.target.value)} className={inputCls} aria-label="Item para entregar de graça">
+          <select value={grantId} onChange={(e) => setGrantId(e.target.value)} className={inputCls} aria-label="Item para entregar de graça" disabled={stateQ.isPending || stateQ.isError}>
             <option value="">Escolha um item para dar de graça…</option>
             {grantable.map((i) => (
               <option key={i.id} value={i.id}>
@@ -437,7 +439,7 @@ function ProfileEditor({
             ))}
           </select>
         </label>
-        <button type="button" className="gg-btn-gold shrink-0 px-3 py-2 text-sm" disabled={!grantId || grant.isPending} onClick={() => grantId && grant.mutate(grantId)}>
+        <button type="button" className="gg-btn-gold shrink-0 px-3 py-2 text-sm" disabled={!grantId || grant.isPending || stateQ.isPending || stateQ.isError} onClick={() => grantId && grant.mutate(grantId)}>
           Dar item
         </button>
       </div>
@@ -459,7 +461,20 @@ function ProfileEditor({
             </li>
           );
         })}
-        {owned.size === 0 && <li className="text-xs font-semibold text-[var(--dim)]">Carregando inventário…</li>}
+        {/* v4.9: carregando, erro e vazio são estados diferentes —
+            antes tudo virava "Carregando inventário…" para sempre */}
+        {stateQ.isPending && <li className="text-xs font-semibold text-[var(--dim)]">Carregando inventário…</li>}
+        {stateQ.isError && (
+          <li className="flex items-center gap-2 text-xs font-semibold text-red-300">
+            Não foi possível carregar o inventário.
+            <button type="button" className="gg-btn-ghost px-2 py-1 text-xs" onClick={() => void stateQ.refetch()} disabled={stateQ.isFetching}>
+              Tentar de novo
+            </button>
+          </li>
+        )}
+        {!stateQ.isPending && !stateQ.isError && owned.size === 0 && (
+          <li className="text-xs font-semibold text-[var(--dim)]">Nenhum item no inventário.</li>
+        )}
       </ul>
 
       {/* danger zone */}
@@ -498,6 +513,7 @@ const ABILITY_KINDS: Array<{ kind: AbilityKind; label: string }> = [
   { kind: "furia-dragao", label: "Fúria do Dragão — força máxima com chamas" },
   { kind: "chama-tripla", label: "Chama Tripla — efeito multiplicado" },
   { kind: "sorte-aipo", label: "Sorte do Aipo — bola na boca da caçapa cai" },
+  { kind: "renascimento-fenix", label: "Renascimento da Fênix — bola 8 volta à mesa 1x por partida" },
 ];
 
 const SHAPE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -641,11 +657,16 @@ function ItemEditor({
         price: Math.max(0, Math.round(item.price) || 0),
         blurb: item.blurb,
       };
-      if (item.category === "peles") {
-        if (item.rank) payload.rank = item.rank;
-        if (item.eventOnly) payload.eventOnly = true;
-        if (item.rewardOnly) payload.rewardOnly = true;
-      }
+      if (item.category === "peles" && item.rank) payload.rank = item.rank;
+      // v4.9 (auditoria): as três flags valem para QUALQUER categoria
+      // (Moldura VIP é rewardOnly, tacos/molduras do passe são
+      // passOnly) e vão EXPLÍCITAS, inclusive false — omitir apagava
+      // a flag ao salvar e o item exclusivo entrava à venda; false
+      // explícito distingue "desliguei de propósito" de override
+      // antigo sem o campo (que herda do embutido no catálogo).
+      payload.passOnly = !!item.passOnly;
+      payload.eventOnly = !!item.eventOnly;
+      payload.rewardOnly = !!item.rewardOnly;
       // A moeda valia só para tacos/peles — editar um item em gemas de
       // outra categoria (ex.: Mesa Diamante, Bolas Douradas) virava o
       // preço para moedas sem avisar. Agora vale para todas.
@@ -5167,7 +5188,12 @@ export function AdminScreen({
                   <>
                     {isOwner && (
                       <ProfileEditor
-                        key={p.id}
+                        // v4.9 (auditoria): a key carrega a VERSÃO dos
+                        // campos editáveis — refresh com saldo/stats
+                        // novos remonta o editor sincronizado, em vez
+                        // de manter o saldo velho no campo "definir"
+                        // (salvar revertia crédito recém-feito).
+                        key={`${p.id}:${selected.coins}:${selected.gems}:${selected.name}:${selected.level}:${selected.xp}:${selected.wins}:${selected.losses}:${selected.matches}:${selected.ballsPotted}`}
                         profile={selected}
                         toast={toast}
                         isCurrent={p.id === currentProfileId}
