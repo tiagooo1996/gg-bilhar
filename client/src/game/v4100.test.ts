@@ -9,19 +9,15 @@ const preview = readFileSync(join(root, "game/ItemPreview.tsx"), "utf8");
 
 describe("v4.10 tacos fantasmas na rolagem da loja", () => {
   test("rodapé v4.10", () => {
-    expect(app).toContain("GG Bilhar v5.0</p>");
+    expect(app).toContain("GG Bilhar v5.1</p>");
   });
 
-  test("rolando, WebGL vivo some e entra o quadro congelado exato", () => {
-    expect(preview).toContain('data-gg-freeze="1"');
-    expect(preview).toContain('canvas[data-gg-live]');
-    expect(preview).toContain('live.dataset.ggReady === "1"');
-    expect(preview).toContain("ctx.drawImage(live, 0, 0)");
-    expect(preview).toContain('visibility: frozen || scrolling ? "hidden" : "visible"');
-    // fundo opaco cobre a foto fiel (sem taco duplo)
-    expect(preview).toContain('grad.addColorStop(0, "#1d1145")');
-    // ao parar de rolar, descongela e o 3D volta na mesma pose
-    expect(preview).toContain("setFrozen(false)");
+  test("v5.1: grade sem 3D vivo — só foto fiel, giro vivo só no detalhe", () => {
+    expect(preview).not.toContain('data-gg-freeze="1"');
+    expect(preview).toContain("liveSpin = false");
+    expect(preview).toContain('const spinning = liveSpin && spin && item.category === "tacos"');
+    expect(preview).toContain('visibility: scrolling || !spinning ? "hidden" : "visible"');
+    expect(preview).toContain("data-preview-snapshot={item.id}");
   });
 
   test("cartão sem content-visibility (pintura atrasada no WebView)", () => {

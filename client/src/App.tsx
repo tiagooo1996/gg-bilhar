@@ -1195,9 +1195,9 @@ function Splash({ onEnter, sessionNotice = false }: { onEnter: (id: number, sess
           </form>
         )}
         <div className="flex items-center justify-center gap-4 pt-2 text-xs font-semibold text-[var(--dim)]">
-          <button type="button" onClick={() => setLegal("terms")} className="py-1">{tr("Termos de uso")}</button>
+          <button type="button" onClick={() => setLegal("terms")} className="px-2 py-2">{tr("Termos de uso")}</button>
           <span aria-hidden>•</span>
-          <button type="button" onClick={() => setLegal("privacy")} className="py-1">{tr("Política de privacidade")}</button>
+          <button type="button" onClick={() => setLegal("privacy")} className="px-2 py-2">{tr("Política de privacidade")}</button>
         </div>
         <p className="text-center text-[11px] leading-relaxed text-[var(--dim)]">{tr("Moedas e diamantes são virtuais e valem só dentro do jogo: sem saques e sem valor fora dele. Nas partidas online, a aposta é só em moedas do jogo.")}</p>
       </div>
@@ -3902,7 +3902,7 @@ function GameScreen({
                   <button
                     type="button"
                     onClick={() => setMenuView("regras")}
-                    className="mt-2.5 flex items-center gap-1.5 text-[15px] font-bold text-sky-100 underline underline-offset-4"
+                    className="mt-2.5 flex items-center gap-1.5 px-2 py-1 text-[15px] leading-tight font-bold text-sky-100 underline underline-offset-4"
                   >
                     <ScrollText size={15} aria-hidden />{tr("Regras")}</button>
                 </div>
@@ -4474,7 +4474,7 @@ function CollectionScreen({ state, back, go }: { state: GameState; back: () => v
               className={(cat === c.id ? "gg-btn-primary" : "gg-btn-ghost") + " flex min-h-11 min-w-0 flex-col items-center justify-center px-0.5 py-2 leading-tight"}
               onClick={() => setCat(c.id)}
             >
-              <span className="max-w-full text-[11px] font-black whitespace-nowrap">{tr(c.label)}</span>
+              <span className="max-w-full text-[10.5px] leading-tight font-black tracking-tight whitespace-nowrap">{tr(c.label)}</span>
               <span className="text-[10px] font-black opacity-80 tabular-nums">
                 {have}/{total}
               </span>
@@ -5610,7 +5610,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.0</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.1</p>
         </Modal>
       )}
     </div>
@@ -6961,7 +6961,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         style={{ color: active ? "var(--gold)" : "var(--dim)" }}
       >
         {icon}
-        <span className="text-[11px] leading-tight font-black tracking-tight">{label}</span>
+        <span className="max-w-full text-[10.5px] leading-tight font-black tracking-tight whitespace-nowrap">{label}</span>
         {badge > 0 && (
           <span className="absolute top-0.5 right-1/2 flex h-4.5 min-w-4.5 translate-x-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-black text-white">
             {badge}
@@ -7882,7 +7882,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
           </p>
           {/* only Tacos-tab cues spin in the selected panel too; a skin
               without static art shows a static still, never a rotation */}
-          <ItemPreviewLazy item={selected} height={190} spin={selected.category === "tacos"} />
+          <ItemPreviewLazy item={selected} height={190} spin={selected.category === "tacos"} liveSpin />
         </div>
       )}
       {selected && (
@@ -8167,7 +8167,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
                       return (
                         <div>
                           <FragmentProgressBar amount={amount} required={required} label={tr("Progresso de fragmentos de {name}", { name: itemName(item) })} />
-                          <button type="button" className="gg-btn-gold mt-1.5 flex w-full items-center justify-center gap-1 px-2 py-1.5 text-[13px] whitespace-nowrap" onClick={goFragments}>
+                          <button type="button" className="gg-btn-gold mt-1.5 flex w-full items-center justify-center gap-1 px-1 py-1.5 text-[11px] tracking-normal whitespace-nowrap" onClick={goFragments}>
                             <Puzzle size={15} aria-hidden /> {frag?.canForge ? tr("Forjar") : tr("Ver fragmentos")}
                           </button>
                         </div>
@@ -9482,7 +9482,7 @@ function RouletteScreen({ state, back, toast, goRecharge }: { state: GameState; 
           </svg>
           <button
             type="button"
-            className="gg-btn-gold absolute top-1/2 left-1/2 flex h-[52px] w-[52px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[13px] disabled:opacity-50"
+            className="gg-btn-gold gg-roulette-spin-btn absolute inset-0 m-auto flex h-[64px] min-h-0 w-[64px] items-center justify-center px-1 text-[11px] leading-none tracking-normal disabled:opacity-50"
             onClick={() => spin.mutate()}
             disabled={spinning || spin.isPending || spins <= 0}
             aria-label={spins > 0 ? tr("Girar a roleta ({n} rodadas disponíveis)", { n: spins }) : tr("Girar a roleta (sem rodadas disponíveis)")}

@@ -8,13 +8,13 @@ const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 
 describe("v4.11 tacos bugados + fantasma residual", () => {
   test("rodapé v4.11", () => {
-    expect(app).toContain("GG Bilhar v5.0</p>");
+    expect(app).toContain("GG Bilhar v5.1</p>");
   });
 
   test("rolando, WebGL vivo escondido sempre (não só com quadro congelado)", () => {
-    expect(preview).toContain('visibility: frozen || scrolling ? "hidden" : "visible"');
-    // congelamento com retry para prévia que fica pronta durante a rolagem
-    expect(preview).toContain("retry = setInterval(tryFreeze, 120)");
+    // v5.1: grade sem 3D vivo visível nunca (só foto fiel)
+    expect(preview).toContain('visibility: scrolling || !spinning ? "hidden" : "visible"');
+    expect(preview).not.toContain("data-gg-freeze");
   });
 
   test("painel de detalhe usa a prévia preguiçosa (congela/esconde rolando)", () => {

@@ -10,12 +10,12 @@ const server = readFileSync(join(src, "..", "..", "server", "src", "actions.ts")
 
 describe("v5.0 grande atualização GG Neon Arena", () => {
   test("rodapé v5.0", () => {
-    expect(app).toContain("GG Bilhar v5.0</p>");
+    expect(app).toContain("GG Bilhar v5.1</p>");
   });
   test("visual novo: arena, vidro com canto cortado, dock flutuante, palco da loja", () => {
     expect(theme).toContain("GG NEON ARENA");
     expect(theme).toContain(".gg-bottom-nav");
-    expect(theme).toContain("backdrop-filter: blur(10px)");
+    expect(theme).not.toContain("backdrop-filter: blur"); // v5.1: blur removido (fantasma)
     expect(theme).toContain(".gg-preview-stage");
     expect(theme).toContain(".gg-screen-title::after");
     expect(app).toContain("gg-preview-stage flex h-[185px]");

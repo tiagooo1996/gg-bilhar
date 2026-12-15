@@ -41,8 +41,8 @@ export const PREVIEW_MAX_PIXEL_RATIO = 1.5;
  * fallback→modelo na frente do jogador. Desmonta só a 520px de
  * distância E nunca durante a rolagem (desmontar/remontar no meio
  * do scroll trocava arte 2D ↔ 3D e reiniciava o giro). */
-export const PREVIEW_MOUNT_MARGIN_PX = 480;
-export const PREVIEW_UNMOUNT_MARGIN_PX = 520;
+export const PREVIEW_MOUNT_MARGIN_PX = 1500; // v5.1: foto pronta antes de entrar na tela
+export const PREVIEW_UNMOUNT_MARGIN_PX = 1600;
 
 /** Fase do giro de vitrine acumulada só enquanto anima: pausar na
  * rolagem e retomar NÃO salta o ângulo (antes o ângulo vinha do

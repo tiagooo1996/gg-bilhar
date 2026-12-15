@@ -1441,7 +1441,7 @@ export function ItemPreview({
  * pelo dono na v4.3. Agora contextos simultâneos são poucos
  * (semáforo + só girando visível) e nenhum cartão troca de
  * identidade ao rolar, parar ou voltar. */
-export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: ShopItem; height?: number; spin?: boolean }) {
+export function ItemPreviewLazy({ item, height = 150, spin = true, liveSpin = false }: { item: ShopItem; height?: number; spin?: boolean; liveSpin?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [snapshot, setSnapshot] = useState<string | undefined>(undefined);
@@ -1459,63 +1459,16 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   // quadro EXATO do taco num canvas 2D (que rola junto com a página,
   // como a foto) e esconde o WebGL; ao parar, o 3D volta na mesma
   // pose/fase do giro — sem fantasma e sem salto de ângulo.
-  const freezeRef = useRef<HTMLCanvasElement>(null);
-  const [frozen, setFrozen] = useState(false);
-  const spinning = spin && item.category === "tacos";
+  // v5.1 (fantasma definitivo): na GRADE não existe mais 3D vivo —
+  // só a foto fiel do próprio modelo. O giro vivo fica no detalhe
+  // do item (liveSpin), uma prévia só, fora da rolagem da grade.
+  const spinning = liveSpin && spin && item.category === "tacos";
   const visualKey = previewVisualKey(item);
   // v4.7 (lag ao rolar): montar canvas WebGL + fotografar no meio da
   // rolagem engasgava a página. O 3D vivo só monta com a rolagem
   // parada; rolando, o cartão mostra a foto fiel (ou a arte) e rola
   // leve pelo compositor.
-  const frozenRef = useRef(false);
-  useEffect(() => {
-    // v4.11 (fantasma residual): o congelamento da v4.10 só acontecia
-    // no INSTANTE em que a rolagem começava e só se o canvas já
-    // estivesse pronto. Prévia que montava/ficava pronta DURANTE a
-    // rolagem (ou o painel de detalhe) continuava com o WebGL vivo
-    // visível atrasando sobre a foto — o "ainda pouco" do dono.
-    // Agora: rolando, o WebGL fica escondido SEMPRE (ver render) e o
-    // quadro congelado é tentado de novo até conseguir.
-    const tryFreeze = () => {
-      if (frozenRef.current) return;
-      const live = ref.current?.querySelector<HTMLCanvasElement>("canvas[data-gg-live]");
-      const freeze = freezeRef.current;
-      if (live && freeze && live.dataset.ggReady === "1" && live.width > 0) {
-        try {
-          freeze.width = live.width;
-          freeze.height = live.height;
-          const ctx = freeze.getContext("2d");
-          if (ctx) {
-            // fundo opaco igual ao do cartão: cobre a foto fiel
-            // embaixo (senão foto + quadro congelado = taco duplo)
-            const grad = ctx.createLinearGradient(0, 0, freeze.width, freeze.height);
-            grad.addColorStop(0, "#1d1145");
-            grad.addColorStop(1, "#0d0620");
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, freeze.width, freeze.height);
-            ctx.drawImage(live, 0, 0);
-            frozenRef.current = true;
-            setFrozen(true);
-          }
-        } catch {
-          /* sem congelar, fica a foto fiel */
-        }
-      }
-    };
-    let retry: ReturnType<typeof setInterval> | null = null;
-    const unsub = subscribeShopScrolling((nowScrolling) => {
-      if (nowScrolling) {
-        tryFreeze();
-        if (!retry) retry = setInterval(tryFreeze, 120);
-      } else {
-        if (retry) { clearInterval(retry); retry = null; }
-        frozenRef.current = false;
-        setFrozen(false);
-      }
-      setScrolling(nowScrolling);
-    });
-    return () => { unsub(); if (retry) clearInterval(retry); };
-  }, []);
+  useEffect(() => subscribeShopScrolling(setScrolling), []);
 
   // foto em cache (mesmo item/formato/visual) entra de imediato;
   // v4.9: visual mudou no catálogo → foto antiga sai e o 3D vivo
@@ -1571,6 +1524,9 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   // foto). Com foto pronta, cartão estático não segura contexto.
   // já montado continua montado (giro pausado); montagem NOVA espera
   // a rolagem parar — sem desmontar/remontar a cada arrasto.
+  // v5.1: foto nasce escondida com a rolagem parada, bem antes de o
+  // cartão entrar na tela (margem de montagem larga); rolando, nenhuma
+  // montagem nova — sem camada viva e sem engasgo de geração.
   const wantLive = near && (spinning || !snapshot) && (!scrolling || hasSlot);
   useEffect(() => {
     if (!wantLive) {
@@ -1626,9 +1582,9 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
         style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         aria-hidden={!snapshot}
       >
-        {snapshot && !(wantLive && hasSlot && liveReady && !frozen && !scrolling) ? (
-          // v4.11: com o 3D vivo girando visível, a foto sai de trás —
-          // senão o taco girando + foto parada = taco duplo/fantasma
+        {snapshot && !(spinning && wantLive && hasSlot && liveReady && !scrolling) ? (
+          // v5.1: foto fiel é a única camada da grade; no detalhe
+          // (liveSpin) ela sai de trás quando o 3D vivo está visível
           <img
             src={snapshot}
             alt=""
@@ -1636,26 +1592,19 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
             className="h-full w-full object-contain"
             data-preview-snapshot={item.id}
           />
-        ) : wantLive && hasSlot && (liveReady || (item.cueShape !== "gohanstaff" && item.cueShape !== "skullbat")) ? null : (
+        ) : spinning && wantLive && hasSlot && liveReady ? null : (
           // v4.11: Gohan/Venom mostram a arte do item até o GLB real
           // entrar — cartão nunca vazio nem com taco de reserva
           <PreviewPlaceholder item={item} />
         )}
       </div>
-      <canvas
-        ref={freezeRef}
-        data-gg-freeze="1"
-        aria-hidden
-        className="absolute inset-0 h-full w-full"
-        style={{ display: frozen ? "block" : "none" }}
-      />
       {wantLive && hasSlot ? (
-        <div className="absolute inset-0" style={{ visibility: frozen || scrolling ? "hidden" : "visible" }}>
+        <div className="absolute inset-0" style={{ visibility: scrolling || !spinning ? "hidden" : "visible" }}>
           <ItemPreview
             key={`${item.id}-${visualKey}-${retry}`}
             item={item}
             height={height}
-            spin={spin}
+            spin={spinning}
             onSnapshot={onSnapshot}
             onFailed={onFailed}
             onReady={() => setLiveReady(true)}

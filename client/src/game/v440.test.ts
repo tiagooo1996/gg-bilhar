@@ -16,7 +16,7 @@ const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 
 describe("v4.4 prévia da loja", () => {
   test("rodapé v4.4", () => {
-    expect(app).toContain("GG Bilhar v5.0</p>");
+    expect(app).toContain("GG Bilhar v5.1</p>");
   });
 
   test("placeholder nunca é retângulo chapado nem silhueta desenhada", () => {
@@ -31,7 +31,7 @@ describe("v4.4 prévia da loja", () => {
 
   test("grade usa foto fiel e 3D vivo só girando perto da tela", () => {
     expect(preview).toContain("data-preview-snapshot");
-    expect(preview).toContain("const spinning = spin && item.category === \"tacos\"");
+    expect(preview).toContain("const spinning = liveSpin && spin && item.category === \"tacos\""); // v5.1: giro vivo só no detalhe
     expect(preview).toContain("const wantLive = near && (spinning || !snapshot)");
     expect(preview).toContain("preserveDrawingBuffer: !!onSnapshot");
     expect(preview).toContain("whenGlbCueReady(item.id)");
