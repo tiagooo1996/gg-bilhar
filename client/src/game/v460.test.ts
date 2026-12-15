@@ -10,7 +10,7 @@ const theme = readFileSync(new URL("../theme.css", import.meta.url), "utf8");
 
 describe("v4.6 capricho visual", () => {
   test("rodapé v4.6", () => {
-    expect(app).toContain("GG Bilhar v4.10</p>");
+    expect(app).toContain("GG Bilhar v4.11</p>");
   });
 
   test("home protagonista: hero, JOGAR e carteira de joia", () => {

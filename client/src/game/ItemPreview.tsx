@@ -656,6 +656,7 @@ export function ItemPreview({
   spin = true,
   onSnapshot,
   onFailed,
+  onReady,
 }: {
   item: ShopItem;
   height?: number;
@@ -663,6 +664,7 @@ export function ItemPreview({
   /** v4.4: recebe a foto fiel do quadro renderizado (grade da loja) */
   onSnapshot?: (dataUrl: string) => void;
   onFailed?: () => void;
+  onReady?: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   // Versão 2.31: if WebGL cannot start (or the context is lost — the
@@ -691,6 +693,7 @@ export function ItemPreview({
     let disposed = false;
     let stopLoop: () => void = () => undefined;
     let requestPreviewFrame: () => void = () => undefined;
+    let previewResize: () => void = () => undefined;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
@@ -736,7 +739,8 @@ export function ItemPreview({
     const previewFlames: Array<{ s: THREE.Sprite; base: number; phase: number; speed: number }> = [];
     const previewVfxUpdates: Array<(tMs: number) => void> = []; // v4.1
     // v4.4: modelos assíncronos que precisam chegar antes da foto
-    const asyncReady: Array<Promise<unknown>> = [whenGlbCueReady(item.id)];
+    let modelArrived = false;
+      const asyncReady: Array<Promise<unknown>> = [whenGlbCueReady(item.id)];
     if ((item.category === "tacos" || item.category === "peles") && item.cueColors) {
       const { shaft, wrap, tip } = item.cueColors;
       const cueColors = item.cueColors;
@@ -765,7 +769,7 @@ export function ItemPreview({
           if (surf?.emissiveMap) surf.emissiveMap.userData.ggShared = true;
         }
         const shaftMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.062, 0.09, 2.5, 16),
+          new THREE.CylinderGeometry(0.085, 0.115, 2.5, 16),
           new THREE.MeshPhysicalMaterial({
             color: shaftSurf ? 0xffffff : shaft,
             map: shaftSurf?.map,
@@ -781,7 +785,7 @@ export function ItemPreview({
         );
         shaftMesh.position.y = 0.55;
         const buttMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.09, 0.12, 1.5, 16),
+          new THREE.CylinderGeometry(0.115, 0.15, 1.5, 16),
           new THREE.MeshPhysicalMaterial({
             color: buttSurf ? 0xffffff : wrap,
             map: buttSurf?.map,
@@ -797,12 +801,12 @@ export function ItemPreview({
         );
         buttMesh.position.y = -1.45;
         const tipMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.062, 0.062, 0.07, 12),
+          new THREE.CylinderGeometry(0.085, 0.085, 0.07, 12),
           new THREE.MeshStandardMaterial({ color: tip, roughness: 0.7 }),
         );
         tipMesh.position.y = 1.83;
         const ring = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.093, 0.093, 0.08, 16),
+          new THREE.CylinderGeometry(0.118, 0.118, 0.08, 16),
           new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.25, metalness: 1 }),
         );
         ring.position.y = -0.72;
@@ -920,8 +924,12 @@ export function ItemPreview({
         // decoder (fixed in client/index.html with 'wasm-unsafe-eval').
         // When the model arrives it replaces the stand-in; if it fails,
         // the stand-in stays — the preview is never blank.
-        const fallback = buildProceduralCue();
-        spinGroup.add(fallback);
+        // v4.11: na GRADE (onSnapshot) nada de taco procedural de
+        // reserva — ele aparecia fino/azul e depois "trocava" para o
+        // cajado do Gohan quando o GLB chegava (taco bugado do dono).
+        // A arte do item fica atrás até o modelo real entrar.
+        const fallback = onSnapshot ? null : buildProceduralCue();
+        if (fallback) spinGroup.add(fallback);
         const holder = new THREE.Group();
         // v3.4 (pente fino da loja): o modelo entra no MESMO quadro
         // dos outros tacos — eixo longitudinal no Y local (base
@@ -942,14 +950,26 @@ export function ItemPreview({
           const size = box.getSize(new THREE.Vector3());
           const center = box.getCenter(new THREE.Vector3());
           const length = Math.max(size.z, size.y, size.x, 0.001);
-          const scale = 3.95 / length; // mesmo comprimento visual dos procedurais
+          const width = Math.max(Math.min(size.x, size.y), 0.001);
+          // v4.11: teto de largura — o cajado do Gohan tem base larga
+          // e, escalando só pelo comprimento, virava um tronco com a
+          // ponta cortada no cartão. Comprimento um pouco menor e
+          // largura máxima padronizada com os demais tacos.
+          const scale = Math.min(3.3 / length, 0.42 / width);
           root.scale.setScalar(scale);
           // centro do modelo no centro do cartão: o deslocamento é
           // aplicado no espaço do holder (eixo já orientado acima)
           const offset = center.clone().multiplyScalar(scale).applyQuaternion(holder.quaternion);
           holder.position.copy(offset.negate());
-          spinGroup.remove(fallback);
+          if (fallback) spinGroup.remove(fallback);
           holder.add(root);
+          modelArrived = true;
+          // v4.11: o centro/enquadramento vinham do taco de reserva;
+          // com o modelo real no lugar, recentra no zero e reenquadra
+          // pela caixa real (ponta e base inteiras no cartão).
+          spinGroup.position.set(0, 0, 0);
+          cueFit = { sizeX: Math.max(width * scale, 0.3), sizeY: Math.max(length * scale, 0.3), blackanime: false };
+          previewResize();
           requestPreviewFrame();
         })); 
       } else {
@@ -1222,6 +1242,7 @@ export function ItemPreview({
         group.scale.setScalar(Math.min(visibleW / 3.19, visibleH / 1.95) * 0.96);
       }
     };
+    previewResize = resize;
     resize();
     // v3.0 ciclo de vida: RAF só quando o card está na tela, a aba
     // está visível E há o que animar (taco da aba Tacos girando ou
@@ -1276,6 +1297,9 @@ export function ItemPreview({
       }
       renderer.render(scene, camera);
       canvas.dataset.ggReady = "1"; // v4.10: quadro real já desenhado
+      // v4.11: arte de espera só sai quando o modelo real já entrou
+      // (Gohan/Venom: primeiro quadro vazio não esconde a arte)
+      if (modelArrived || (item.cueShape !== "gohanstaff" && item.cueShape !== "skullbat")) onReady?.();
     };
     const loop = (t: number) => {
       if (disposed || !shouldAnimate()) {
@@ -1338,8 +1362,9 @@ export function ItemPreview({
     if (onSnapshot) {
       void Promise.allSettled(asyncReady).then(() => {
         if (disposed) return;
-        captureTimer = setTimeout(() => {
+        const capture = () => {
           if (disposed) return;
+          if (isShopScrolling()) { captureTimer = setTimeout(capture, 300); return; }
           try {
             spinPhase.reset();
             flatPhase.reset();
@@ -1352,7 +1377,8 @@ export function ItemPreview({
           } catch {
             /* foto é otimização: sem ela o 3D vivo continua */
           }
-        }, 300); // v4.10: foto fiel chega antes (menos tempo de arte de reserva)
+        };
+        captureTimer = setTimeout(capture, 300); // v4.10: foto fiel chega antes (menos tempo de arte de reserva)
       });
     }
     return () => {
@@ -1424,6 +1450,7 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   const snapshotRef = useRef<string | undefined>(undefined);
   const slotReleaseRef = useRef<(() => void) | null>(null);
   const [hasSlot, setHasSlot] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
   const [scrolling, setScrolling] = useState(isShopScrolling());
   // v4.10 (tacos fantasmas na rolagem): o canvas WebGL vivo é uma
   // camada composta à parte no WebView Android — rolando, ele atrasa
@@ -1440,39 +1467,55 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
   // rolagem engasgava a página. O 3D vivo só monta com a rolagem
   // parada; rolando, o cartão mostra a foto fiel (ou a arte) e rola
   // leve pelo compositor.
-  useEffect(
-    () =>
-      subscribeShopScrolling((nowScrolling) => {
-        if (nowScrolling) {
-          const live = ref.current?.querySelector<HTMLCanvasElement>("canvas[data-gg-live]");
-          const freeze = freezeRef.current;
-          if (live && freeze && live.dataset.ggReady === "1" && live.width > 0) {
-            try {
-              freeze.width = live.width;
-              freeze.height = live.height;
-              const ctx = freeze.getContext("2d");
-              if (ctx) {
-                // fundo opaco igual ao do cartão: cobre a foto fiel
-                // embaixo (senão foto + quadro congelado = taco duplo)
-                const grad = ctx.createLinearGradient(0, 0, freeze.width, freeze.height);
-                grad.addColorStop(0, "#1d1145");
-                grad.addColorStop(1, "#0d0620");
-                ctx.fillStyle = grad;
-                ctx.fillRect(0, 0, freeze.width, freeze.height);
-                ctx.drawImage(live, 0, 0);
-                setFrozen(true);
-              }
-            } catch {
-              setFrozen(false); // sem congelar, fica a foto fiel
-            }
+  const frozenRef = useRef(false);
+  useEffect(() => {
+    // v4.11 (fantasma residual): o congelamento da v4.10 só acontecia
+    // no INSTANTE em que a rolagem começava e só se o canvas já
+    // estivesse pronto. Prévia que montava/ficava pronta DURANTE a
+    // rolagem (ou o painel de detalhe) continuava com o WebGL vivo
+    // visível atrasando sobre a foto — o "ainda pouco" do dono.
+    // Agora: rolando, o WebGL fica escondido SEMPRE (ver render) e o
+    // quadro congelado é tentado de novo até conseguir.
+    const tryFreeze = () => {
+      if (frozenRef.current) return;
+      const live = ref.current?.querySelector<HTMLCanvasElement>("canvas[data-gg-live]");
+      const freeze = freezeRef.current;
+      if (live && freeze && live.dataset.ggReady === "1" && live.width > 0) {
+        try {
+          freeze.width = live.width;
+          freeze.height = live.height;
+          const ctx = freeze.getContext("2d");
+          if (ctx) {
+            // fundo opaco igual ao do cartão: cobre a foto fiel
+            // embaixo (senão foto + quadro congelado = taco duplo)
+            const grad = ctx.createLinearGradient(0, 0, freeze.width, freeze.height);
+            grad.addColorStop(0, "#1d1145");
+            grad.addColorStop(1, "#0d0620");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, freeze.width, freeze.height);
+            ctx.drawImage(live, 0, 0);
+            frozenRef.current = true;
+            setFrozen(true);
           }
-        } else {
-          setFrozen(false);
+        } catch {
+          /* sem congelar, fica a foto fiel */
         }
-        setScrolling(nowScrolling);
-      }),
-    [],
-  );
+      }
+    };
+    let retry: ReturnType<typeof setInterval> | null = null;
+    const unsub = subscribeShopScrolling((nowScrolling) => {
+      if (nowScrolling) {
+        tryFreeze();
+        if (!retry) retry = setInterval(tryFreeze, 120);
+      } else {
+        if (retry) { clearInterval(retry); retry = null; }
+        frozenRef.current = false;
+        setFrozen(false);
+      }
+      setScrolling(nowScrolling);
+    });
+    return () => { unsub(); if (retry) clearInterval(retry); };
+  }, []);
 
   // foto em cache (mesmo item/formato/visual) entra de imediato;
   // v4.9: visual mudou no catálogo → foto antiga sai e o 3D vivo
@@ -1583,7 +1626,9 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
         style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
         aria-hidden={!snapshot}
       >
-        {snapshot ? (
+        {snapshot && !(wantLive && hasSlot && liveReady && !frozen && !scrolling) ? (
+          // v4.11: com o 3D vivo girando visível, a foto sai de trás —
+          // senão o taco girando + foto parada = taco duplo/fantasma
           <img
             src={snapshot}
             alt=""
@@ -1591,7 +1636,9 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
             className="h-full w-full object-contain"
             data-preview-snapshot={item.id}
           />
-        ) : wantLive && hasSlot ? null : (
+        ) : wantLive && hasSlot && (liveReady || (item.cueShape !== "gohanstaff" && item.cueShape !== "skullbat")) ? null : (
+          // v4.11: Gohan/Venom mostram a arte do item até o GLB real
+          // entrar — cartão nunca vazio nem com taco de reserva
           <PreviewPlaceholder item={item} />
         )}
       </div>
@@ -1603,7 +1650,7 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
         style={{ display: frozen ? "block" : "none" }}
       />
       {wantLive && hasSlot ? (
-        <div className="absolute inset-0" style={{ visibility: frozen ? "hidden" : "visible" }}>
+        <div className="absolute inset-0" style={{ visibility: frozen || scrolling ? "hidden" : "visible" }}>
           <ItemPreview
             key={`${item.id}-${visualKey}-${retry}`}
             item={item}
@@ -1611,6 +1658,7 @@ export function ItemPreviewLazy({ item, height = 150, spin = true }: { item: Sho
             spin={spin}
             onSnapshot={onSnapshot}
             onFailed={onFailed}
+            onReady={() => setLiveReady(true)}
           />
         </div>
       ) : null}

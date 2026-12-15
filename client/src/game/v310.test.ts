@@ -17,7 +17,7 @@ const actions = readFileSync(
 
 describe("v3.1 prints do Tiago", () => {
   test("rodapé v3.2", () => {
-    expect(app).toContain("GG Bilhar v4.10</p>");
+    expect(app).toContain("GG Bilhar v4.11</p>");
     expect(app).not.toContain("GG Bilhar v3.0</p>");
   });
 

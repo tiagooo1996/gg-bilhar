@@ -14,7 +14,7 @@ const catalog = read("./catalog.ts");
 
 describe("v3.9 capricho nos fragmentos + Noel com volume", () => {
   test("rodapé v4.0", () => {
-    expect(app).toContain("GG Bilhar v4.10</p>");
+    expect(app).toContain("GG Bilhar v4.11</p>");
   });
   test("Noel tem builder próprio e desvia do plano achatado", () => {
     expect(fragmentCue).toContain("function buildNoelCue");

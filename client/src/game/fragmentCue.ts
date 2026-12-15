@@ -36,7 +36,7 @@ import raioCosmicoCut from "../assets/taco-raio-cosmico-cut.webp";
 import galaxiaEstelarCut from "../assets/taco-galaxia-estelar-cut.webp";
 import serpenteDouradaCut from "../assets/taco-serpente-dourada-cut.webp";
 import dragaoDeGeloCut from "../assets/taco-dragao-de-gelo-cut.webp";
-import { buildGlbCue, GLB_CUES } from "./glbCue";
+import { buildGlbCue } from "./glbCue";
 import { buildCueVfx } from "./cueVfx";
 
 export interface FragmentCueArt {
@@ -1740,10 +1740,13 @@ export function buildFragmentCue(
     : FRAGMENT_BUILDERS[cueId];
   if (builder) {
     const built = builder(flameTexture, opts?.preview);
-    // v4.1: os 14 do pacote GLB do dono substituem o modelo v4.0
-    // (que fica de fallback até o GLB carregar); os demais ganham
-    // o VFX individual/mesclado dos pacotes de efeitos.
-    if (GLB_CUES[cueId]) return buildGlbCue(cueId, !!opts?.preview, built);
+    // v4.11 (dono: "tem vários tacos bugados"): os GLB dos 12
+    // personalizados são cilindros com textura padrão sem emblema —
+    // na grade e na partida viravam palitos lisos, sem a identidade
+    // do leão/lobo/alien/escorpião. Eles voltam ao modelo v4.0 com
+    // emblema próprio (loja e partida iguais). GLB do dono fica só
+    // no Noel e na Vassoura, que têm forma própria e foram aprovados.
+    if (cueId === "cue-noel" || cueId === "cue-vassoura") return buildGlbCue(cueId, !!opts?.preview, built);
     const vfx = buildCueVfx(cueId, !!opts?.preview);
     if (vfx) {
       built.group.add(vfx.group);

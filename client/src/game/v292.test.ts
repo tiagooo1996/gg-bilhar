@@ -36,6 +36,6 @@ describe("v2.92 Moldura VIP com arte própria", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v4.10</p>");
+    expect(app).toContain("GG Bilhar v4.11</p>");
   });
 });

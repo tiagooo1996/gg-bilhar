@@ -50,13 +50,16 @@ const resolved = new Map<string, THREE.Group>();
 /** v4.2: pré-carrega os 14 GLB quando a loja abre, para nenhum
  * cartão trocar de modelo na frente do jogador ao rolar. */
 export function preloadGlbCues(): void {
-  for (const def of Object.values(GLB_CUES)) void loadGlb(def.url);
+  // v4.11: só Noel/Vassoura usam GLB; os 12 personalizados voltaram
+  // ao modelo com emblema — não baixar os outros 12 à toa.
+  for (const id of ["cue-noel", "cue-vassoura"]) void loadGlb(GLB_CUES[id]!.url);
 }
 
 /** v4.4: resolve quando o GLB do taco terminou de carregar (ou
  * falhou) — a foto da prévia da loja espera isso para nunca
  * fotografar o modelo de reserva e depois "trocar" de taco. */
 export function whenGlbCueReady(cueId: string): Promise<void> {
+  if (cueId !== "cue-noel" && cueId !== "cue-vassoura") return Promise.resolve();
   const def = GLB_CUES[cueId];
   if (!def) return Promise.resolve();
   return loadGlb(def.url).then(() => undefined);
@@ -112,7 +115,7 @@ export function buildGlbCue(cueId: string, preview: boolean, fallback: FragmentC
   // antes mesmo de o GLB terminar de carregar)
   const mainMat = new THREE.MeshPhysicalMaterial({
     roughness: 0.3, metalness: 0.18, clearcoat: 0.85, clearcoatRoughness: 0.22,
-    emissive: new THREE.Color(def.glow), emissiveIntensity: 0.42,
+    emissive: new THREE.Color(def.glow), emissiveIntensity: 0.65,
   });
   const ringMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(def.ring), roughness: 0.28, metalness: 0.85, clearcoat: 0.5,
@@ -130,7 +133,12 @@ export function buildGlbCue(cueId: string, preview: boolean, fallback: FragmentC
     // na vitrine, igual aos demais tacos).
     const box = new THREE.Box3().setFromObject(root);
     const length = Math.max(box.max.z - box.min.z, 0.001);
-    const radial = preview ? 3.0 : 1.9;
+    // v4.11: os 12 personalizados apareciam como palitos lisos na
+    // grade (textura padrão sem emblema, fino demais ao lado dos
+    // tacos de fragmentos). Corpo mais grosso na vitrine e na
+    // partida; Noel/Vassoura (aprovados) mantêm a espessura.
+    const slim = cueId === "cue-noel" || cueId === "cue-vassoura";
+    const radial = preview ? (slim ? 3.0 : 3.8) : (slim ? 1.9 : 2.15);
     root.scale.set(radial, radial, (preview ? 1.92 : 1.72) / length);
     const inner = new THREE.Group();
     inner.rotation.y = Math.PI; // +Z do pacote → -Z do jogo

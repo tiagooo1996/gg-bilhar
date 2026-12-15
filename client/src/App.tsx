@@ -154,7 +154,6 @@ import type {
 import { BallSetDots } from "./game/BallSetDots";
 import { FrameArt, FxTrailPreview, fxKindOf, type FrameArtKind } from "./game/ShopArt";
 // v2.79: preview 3D da loja em chunk separado (Three.js fora da abertura)
-const ItemPreview = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreview })));
 const ItemPreviewLazy = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreviewLazy })));
 import { PlayerName, badgeRoleOfProfile, type BadgeRole } from "./game/PlayerName";
 // Versão 2.64: idioma PT/EN de toda a interface do jogador (o Admin
@@ -5272,7 +5271,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.10</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.11</p>
         </Modal>
       )}
     </div>
@@ -7115,8 +7114,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
           <img
             src={img}
             alt={tr("Arte de {name}", { name: itemName(item) })}
-            className="h-full w-full object-contain"
-            style={isSkin ? { maskImage: "radial-gradient(ellipse 72% 92% at 50% 50%, black 62%, transparent 98%)", WebkitMaskImage: "radial-gradient(ellipse 72% 92% at 50% 50%, black 62%, transparent 98%)" } : undefined}
+            className={`h-full w-full ${item.id === "skin-gelo-eterno" || item.id === "skin-rena-noel" ? "object-cover" : "object-contain"}`}
+            style={isSkin ? { maskImage: "radial-gradient(ellipse 72% 92% at 50% 50%, black 62%, transparent 98%)", WebkitMaskImage: "radial-gradient(ellipse 72% 92% at 50% 50%, black 62%, transparent 98%)", ...(item.id === "skin-ocean-soul" ? { filter: "hue-rotate(-24deg) saturate(1.25)" } : {}) } : undefined}
             loading="lazy"
           />
         </div>
@@ -7345,7 +7344,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
           </p>
           {/* only Tacos-tab cues spin in the selected panel too; a skin
               without static art shows a static still, never a rotation */}
-          <ItemPreview item={selected} height={190} spin={selected.category === "tacos"} />
+          <ItemPreviewLazy item={selected} height={190} spin={selected.category === "tacos"} />
         </div>
       )}
       {selected && (

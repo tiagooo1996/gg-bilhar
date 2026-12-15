@@ -23,7 +23,7 @@ const NEW_IDS = [
 
 describe("v4.0 tacos do dono + sensibilidade", () => {
   test("rodapé v4.0", () => {
-    expect(app).toContain("GG Bilhar v4.10</p>");
+    expect(app).toContain("GG Bilhar v4.11</p>");
   });
 
   test("12 tacos novos completos no catálogo (stats, habilidade, arte, modelo)", () => {

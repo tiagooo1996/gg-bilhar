@@ -67,7 +67,7 @@ describe("v3.4 tacos sem achatar", () => {
     expect(preview).toContain("FLAT_ART_CUE_FIT");
   });
   test("modelo GLB no mesmo tamanho e lado dos demais", () => {
-    expect(preview).toContain("3.95 / length");
+    expect(preview).toContain("Math.min(3.3 / length, 0.42 / width)");
     expect(preview).toContain("holder.quaternion");
   });
 });
@@ -92,6 +92,6 @@ describe("v3.4 padronização da loja inteira", () => {
     expect(app).toContain("[overflow-wrap:normal] [word-break:normal]");
   });
   test("rodapé v3.4", () => {
-    expect(app).toContain("GG Bilhar v4.10</p>");
+    expect(app).toContain("GG Bilhar v4.11</p>");
   });
 });

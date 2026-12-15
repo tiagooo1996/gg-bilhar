@@ -10,7 +10,7 @@ const glb = readFileSync(new URL("./glbCue.ts", import.meta.url), "utf8");
 const server = readFileSync(new URL("../../../server/src/actions.ts", import.meta.url), "utf8");
 
 describe("v4.2 rolagem + mesas", () => {
-  test("rodapé v4.2", () => { expect(app).toContain("GG Bilhar v4.10</p>"); });
+  test("rodapé v4.2", () => { expect(app).toContain("GG Bilhar v4.11</p>"); });
   test("monta antes de aparecer, desmonta longe e nunca rolando", () => {
     expect(PREVIEW_MOUNT_MARGIN_PX).toBeGreaterThanOrEqual(400);
     expect(PREVIEW_UNMOUNT_MARGIN_PX).toBeGreaterThan(PREVIEW_MOUNT_MARGIN_PX);
