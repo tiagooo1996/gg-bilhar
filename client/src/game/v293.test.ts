@@ -81,6 +81,6 @@ describe("v2.93 frases rápidas na loja e na partida", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v4.4</p>");
+    expect(app).toContain("GG Bilhar v4.6</p>");
   });
 });

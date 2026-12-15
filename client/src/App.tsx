@@ -313,7 +313,7 @@ function FragmentsScreen({ state, back, toast, goRecharge, go }: { state: GameSt
             const equipped = profile.equippedCue === item.id;
             const missing = Math.max(0, cueState.required - cueState.amount);
             return (
-              <article key={item.id} className="gg-panel flex min-w-0 flex-col overflow-hidden" style={cueState.canForge ? { borderColor: "rgba(245,197,66,0.75)" } : undefined}>
+              <article key={item.id} className={`gg-panel gg-shop-card gg-rarity-${item.rarity} flex min-w-0 flex-col overflow-hidden`} style={cueState.canForge ? { borderColor: "rgba(245,197,66,0.75)" } : undefined}>
                 <div className="relative" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
                   {img ? <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="aspect-[3/2] w-full object-contain" loading="lazy" /> : <div className="flex aspect-[3/2] items-center justify-center text-purple-300"><Puzzle size={54} aria-hidden /></div>}
                   <span className="absolute top-2 left-2 flex h-9 w-9 items-center justify-center rounded-lg text-xl font-black italic" style={{ background: "rgba(5,2,12,0.72)", color: RANK_COLORS[rankOf(item)], border: `2px solid ${RANK_COLORS[rankOf(item)]}` }} aria-label={`Rank ${rankOf(item)}`}>{rankOf(item)}</span>
@@ -3282,7 +3282,7 @@ function GameScreen({
             side column, where the decorative match clock used to be */}
         <div className="flex w-[38px] shrink-0 items-center justify-center">
           <span
-            className="flex items-center justify-center rounded-2xl px-1 py-2 text-[15.5px] leading-none whitespace-nowrap text-white tabular-nums"
+            className="gg-kit-score flex items-center justify-center rounded-2xl px-1 py-2 text-[15.5px] leading-none whitespace-nowrap text-white tabular-nums"
             style={{
               fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
               fontWeight: 900,
@@ -3333,7 +3333,7 @@ function GameScreen({
         <div className="flex shrink-0 px-2 pt-1" style={{ minHeight: 52 }}>
           {!gameOver && (
           <div
-            className="flex h-full w-full min-w-0 items-center justify-center rounded-2xl px-3 py-1.5"
+            className="gg-kit-turn flex h-full w-full min-w-0 items-center justify-center rounded-2xl px-3 py-1.5"
             style={{
               background: "linear-gradient(155deg, rgba(37,99,235,0.55), rgba(13,6,32,0.96) 58%)",
               border: "1px solid rgba(96,165,250,0.65)",
@@ -4589,7 +4589,7 @@ function Lobby({
         <div className="mt-2.5 grid grid-cols-2 gap-2">
           <button
             type="button"
-            className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
+            className="gg-panel gg-wallet-pill flex min-h-11 items-center gap-1.5 px-2.5 py-2"
             onClick={() => go("recarga")}
             aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(profile.coins, getLocale()) })}
           >
@@ -4601,7 +4601,7 @@ function Lobby({
           </button>
           <button
             type="button"
-            className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
+            className="gg-panel gg-wallet-pill flex min-h-11 items-center gap-1.5 px-2.5 py-2"
             onClick={() => go("recarga")}
             aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(profile.gems, getLocale()) })}
           >
@@ -4625,7 +4625,7 @@ function Lobby({
           This is the face of the home screen, game-style. */}
       <button
         type="button"
-        className="relative mt-4 block w-full overflow-hidden rounded-2xl text-left"
+        className="gg-hero relative mt-4 block w-full overflow-hidden rounded-3xl text-left"
         style={{
           border: "1px solid rgba(245,197,66,0.45)",
           boxShadow: "0 14px 34px rgba(0,0,0,0.55), 0 0 26px rgba(124,58,237,0.35)",
@@ -4652,7 +4652,7 @@ function Lobby({
               8 BALL
             </span>
             <span className="mt-1 block text-xs font-bold text-[#d9d2f5]">{tr("Lisas e listradas · contra a IA ou 2 jogadores")}</span>
-            <span className={`gg-btn-gold mt-3 inline-flex items-center gap-1.5 ${isNewPlayer ? "px-7 py-3 text-lg" : "px-4 py-1.5 text-sm"}`}>
+            <span className={`gg-btn-gold gg-play-cta mt-3 inline-flex items-center gap-1.5 ${isNewPlayer ? "px-7 py-3 text-lg" : "px-5 py-2 text-base"}`}>
               <Play size={isNewPlayer ? 20 : 14} fill="currentColor" aria-hidden />{tr("JOGAR")}</span>
           </span>
         </span>
@@ -4786,7 +4786,7 @@ function Lobby({
       <div className="mt-3 grid grid-cols-2 gap-3">
         <button
           type="button"
-          className="gg-panel relative overflow-hidden p-3.5 text-left"
+          className="gg-panel gg-mode-card relative overflow-hidden p-3.5 text-left"
           style={{ background: "linear-gradient(150deg, rgba(245,197,66,0.30), rgba(21,11,38,0.95) 68%)" }}
           onClick={() => setSheet("9ball")}
           aria-label={tr("Jogar 9 Ball")}
@@ -4803,7 +4803,7 @@ function Lobby({
         </button>
         <button
           type="button"
-          className="gg-panel relative overflow-hidden p-3.5 text-left"
+          className="gg-panel gg-mode-card relative overflow-hidden p-3.5 text-left"
           style={{ background: "linear-gradient(150deg, rgba(124,58,237,0.5), rgba(21,11,38,0.95) 68%)" }}
           onClick={() => go("tournaments")}
           aria-label={tr("Abrir o Torneio Semanal")}
@@ -5203,7 +5203,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.4</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v4.6</p>
         </Modal>
       )}
     </div>
@@ -6291,7 +6291,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
     <div className="mt-2.5 grid grid-cols-2 gap-2">
       <button
         type="button"
-        className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
+        className="gg-panel gg-wallet-pill flex min-h-11 items-center gap-1.5 px-2.5 py-2"
         onClick={goRecharge}
         aria-label={tr("Saldo: {n} moedas. Abrir a Recarga.", { n: fmtExact(profile.coins, getLocale()) })}
       >
@@ -6303,7 +6303,7 @@ function WalletRow({ state, goRecharge }: { state: GameState; goRecharge: () => 
       </button>
       <button
         type="button"
-        className="gg-panel flex min-h-11 items-center gap-1.5 px-2.5 py-2"
+        className="gg-panel gg-wallet-pill flex min-h-11 items-center gap-1.5 px-2.5 py-2"
         onClick={goRecharge}
         aria-label={tr("Saldo: {n} diamantes. Abrir a Recarga.", { n: fmtExact(profile.gems, getLocale()) })}
       >
@@ -6329,7 +6329,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         onClick={() => go(id)}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        className="relative flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-2"
+        className={`gg-nav-tab relative flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-2 ${active ? "gg-nav-tab-active" : ""}`}
         style={{ color: active ? "var(--gold)" : "var(--dim)" }}
       >
         {icon}
@@ -6345,7 +6345,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
   return (
     <nav
       aria-label={tr("Navegação principal")}
-      className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)]"
+      className="gg-bottom-nav pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)]"
       style={{ background: "#0d061a" }}
     >
       <div className="mx-auto flex w-full max-w-3xl px-2">
@@ -7449,7 +7449,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
           // servidor (state.unlockedPhotos); o cliente só exibe.
           const fotoUnlocked = (state.unlockedPhotos ?? []).includes(item.id);
           return (
-            <div key={item.id} className="gg-panel flex h-full flex-col overflow-hidden">
+            <div key={item.id} className={`gg-panel gg-shop-card gg-rarity-${item.rarity} flex h-full flex-col overflow-hidden`}>
               <button type="button" className="relative block w-full" onClick={() => setSelected(item)} aria-label={tr("Pré-visualizar {name}", { name: itemName(item) })}>
                 {preview(item)}
                 {/* selo de rank em TODOS os cards (Versão 2.51): rankOf
@@ -9858,7 +9858,7 @@ function ProfileHeroCard({
 }) {
   const xpPct = Math.min(100, Math.round((data.xp / Math.max(1, data.xpNext)) * 100));
   return (
-    <div className="gg-card-round relative overflow-hidden p-3.5">
+    <div className="gg-card-round gg-profile-hero relative overflow-hidden p-3.5">
       <div className="flex items-center gap-3.5">
         <ProfileAvatar avatarKey={data.avatarKey} photoUrl={data.photoUrl} frame={data.frameCss} frameArt={data.frameArt} size={68} />
         <div className="min-w-0 flex-1">

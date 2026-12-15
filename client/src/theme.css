@@ -277,3 +277,242 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .gg-chest-float, .gg-chest-glow, .gg-chest-shake { animation: none; }
 }
+
+/* v4.5 — UI Kit do dono, só o que soma: paleta navy/ouro/roxo dos
+   painéis, filete dourado fino, botões metálicos e glows discretos.
+   Recriado em CSS nítido (os PNGs de botão têm texto embutido e os
+   ícones/feltros do kit são mais simples que os atuais). Nenhuma
+   mudança de layout, tamanho, física ou mecânica. */
+:root {
+  --bg: #080b20;
+  --surface: #111126;
+  --surface2: #1a1236;
+  --gold: #e2b447;
+  --gold-light: #ffe08a;
+  --accent: #9b4dff;
+  --border: #432a73;
+}
+html, body {
+  background:
+    url("./assets/ui-kit-glow-roxo.webp") -140px -120px / 420px 420px no-repeat,
+    url("./assets/ui-kit-glow-azul.webp") calc(100% + 150px) 240px / 400px 400px no-repeat,
+    radial-gradient(120% 55% at 50% -8%, rgba(139, 53, 244, 0.22), transparent 58%),
+    linear-gradient(180deg, #0a0d26 0%, #080b20 42%, #05060f 100%);
+  background-attachment: fixed;
+}
+.gg-panel, .gg-panel-solid, .gg-card-round {
+  border-color: rgba(226, 180, 71, 0.34);
+  box-shadow:
+    inset 0 0 0 1px rgba(185, 92, 255, 0.16),
+    inset 0 1px 0 rgba(255, 224, 138, 0.16),
+    inset 0 -14px 28px rgba(0, 0, 0, 0.28),
+    0 10px 28px rgba(0, 0, 0, 0.48),
+    0 0 18px rgba(139, 53, 244, 0.13);
+}
+.gg-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 224, 138, 0.045), transparent 34%),
+    linear-gradient(160deg, rgba(88, 28, 175, 0.30), rgba(17, 17, 38, 0.96) 58%);
+}
+.gg-panel-solid {
+  background:
+    linear-gradient(180deg, rgba(255, 224, 138, 0.05), transparent 32%),
+    linear-gradient(160deg, #251452, #111126 58%);
+}
+.gg-btn-primary {
+  background: linear-gradient(180deg, #c084fc 0%, #8b35f4 48%, #5b21b6 100%);
+  border-color: rgba(255, 224, 138, 0.55);
+  box-shadow: 0 5px 16px rgba(139, 53, 244, 0.48), inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -3px 0 rgba(0,0,0,0.22);
+}
+.gg-btn-gold {
+  background: linear-gradient(180deg, #ffe08a 0%, #e2b447 52%, #a87408 100%);
+  border-color: rgba(255, 240, 190, 0.9);
+  box-shadow: 0 5px 16px rgba(226, 180, 71, 0.36), inset 0 1px 0 rgba(255,255,255,0.65), inset 0 -3px 0 rgba(90,55,0,0.25);
+}
+.gg-btn-ghost {
+  background: linear-gradient(180deg, rgba(67,42,115,0.72), rgba(17,17,38,0.94));
+  border-color: rgba(185, 92, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.10), 0 4px 12px rgba(0,0,0,0.32);
+}
+button:focus-visible, a:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--gold-light);
+  outline-offset: 2px;
+}
+.gg-bottom-nav {
+  background:
+    linear-gradient(180deg, rgba(255,224,138,0.06), transparent 38%),
+    linear-gradient(180deg, #171233, #080b20) !important;
+  border-top: 1px solid rgba(226,180,71,0.38) !important;
+  box-shadow: 0 -8px 24px rgba(0,0,0,0.45), 0 0 20px rgba(139,53,244,0.16);
+}
+.gg-nav-tab { border-radius: 14px; }
+.gg-nav-tab-active {
+  background: radial-gradient(circle at 50% 18%, rgba(226,180,71,0.24), rgba(139,53,244,0.16) 58%, transparent 76%);
+  box-shadow: inset 0 0 0 1px rgba(226,180,71,0.28), 0 0 14px rgba(226,180,71,0.14);
+}
+.gg-kit-score {
+  border-color: rgba(255,224,138,0.95) !important;
+  box-shadow: 0 0 16px rgba(226,180,71,0.34), 0 8px 18px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.3) !important;
+}
+.gg-kit-turn {
+  border-color: rgba(255,224,138,0.55) !important;
+  box-shadow: 0 6px 16px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.24), inset 0 0 0 1px rgba(185,92,255,0.18) !important;
+}
+
+/* v4.6 — capricho visual maior (pedido do Tiago: "diferença que se
+   veja de longe"). Só acabamento: fundo com profundidade, painéis
+   com moldura dupla ouro/roxo, botões metálicos com brilho, JOGAR
+   protagonista, cartões da loja com moldura da raridade, perfil com
+   presença, menu inferior inconfundível. Zero mudança de mecânica,
+   física, layout funcional ou tamanho de alvo de toque. */
+body {
+  background:
+    radial-gradient(90% 42% at 50% -6%, rgba(245, 197, 66, 0.20), transparent 55%),
+    radial-gradient(110% 50% at 50% -10%, rgba(139, 53, 244, 0.42), transparent 62%),
+    radial-gradient(70% 38% at -18% 34%, rgba(37, 99, 235, 0.30), transparent 60%),
+    radial-gradient(70% 38% at 118% 62%, rgba(168, 85, 247, 0.28), transparent 60%),
+    radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1.4px),
+    linear-gradient(180deg, #12082e 0%, #080b20 38%, #04030c 100%);
+  background-size: auto, auto, auto, auto, 92px 92px, auto;
+  background-attachment: fixed;
+}
+h1, h2 { letter-spacing: 0.01em; text-shadow: 0 2px 14px rgba(139, 53, 244, 0.45); }
+
+.gg-panel, .gg-panel-solid, .gg-card-round {
+  border: 1.5px solid rgba(245, 197, 66, 0.55);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 0 0 1px rgba(185, 92, 255, 0.38),
+    inset 0 1px 0 rgba(255, 240, 190, 0.35),
+    inset 0 -18px 32px rgba(0, 0, 0, 0.38),
+    0 12px 30px rgba(0, 0, 0, 0.55),
+    0 0 24px rgba(139, 53, 244, 0.28);
+}
+.gg-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 224, 138, 0.09), transparent 30%),
+    linear-gradient(155deg, rgba(124, 58, 237, 0.42), rgba(23, 12, 52, 0.97) 58%);
+}
+.gg-panel-solid {
+  background:
+    linear-gradient(180deg, rgba(255, 224, 138, 0.10), transparent 30%),
+    linear-gradient(155deg, #381a7a, #140a30 58%);
+}
+.gg-card-round {
+  border-radius: 28px;
+  background:
+    linear-gradient(180deg, rgba(255, 224, 138, 0.09), transparent 28%),
+    linear-gradient(155deg, rgba(124, 58, 237, 0.46), rgba(20, 10, 46, 0.98) 58%);
+}
+
+.gg-btn-primary, .gg-btn-gold, .gg-btn-ghost {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.gg-btn-primary {
+  background: linear-gradient(180deg, #d8b4fe 0%, #a855f7 34%, #7c3aed 68%, #4c1d95 100%);
+  border: 1.5px solid rgba(255, 224, 138, 0.75);
+  box-shadow: 0 6px 18px rgba(139, 53, 244, 0.55), inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -4px 0 rgba(0,0,0,0.28);
+}
+.gg-btn-gold {
+  background: linear-gradient(180deg, #fff3c4 0%, #ffd964 34%, #e2b447 68%, #9a6a06 100%);
+  border: 1.5px solid #fff0be;
+  box-shadow: 0 6px 18px rgba(226, 180, 71, 0.45), inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -4px 0 rgba(90,55,0,0.32);
+  text-shadow: 0 1px 0 rgba(255, 240, 190, 0.7);
+}
+.gg-btn-gold::after, .gg-btn-primary::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: linear-gradient(115deg, transparent 32%, rgba(255,255,255,0.38) 48%, transparent 62%);
+  transform: translateX(-130%);
+  animation: gg-btn-shine 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes gg-btn-shine {
+  0%, 55% { transform: translateX(-130%); }
+  85%, 100% { transform: translateX(130%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gg-btn-gold::after, .gg-btn-primary::after { animation: none; display: none; }
+  .gg-play-cta { animation: none; }
+}
+
+/* Home: hero protagonista */
+.gg-hero {
+  border: 2px solid rgba(245, 197, 66, 0.85) !important;
+  box-shadow: 0 18px 40px rgba(0,0,0,0.65), 0 0 34px rgba(139,53,244,0.55), 0 0 18px rgba(245,197,66,0.35), inset 0 0 0 1px rgba(185,92,255,0.5) !important;
+}
+.gg-hero img { filter: saturate(1.25) contrast(1.06); }
+.gg-play-cta {
+  font-size: 17px; font-weight: 900; letter-spacing: 0.08em;
+  padding: 10px 26px !important;
+  border-radius: 999px;
+  animation: gg-play-pulse 2.2s ease-in-out infinite;
+}
+@keyframes gg-play-pulse {
+  0%, 100% { box-shadow: 0 6px 18px rgba(226,180,71,0.45), 0 0 0 0 rgba(245,197,66,0.55), inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -4px 0 rgba(90,55,0,0.32); }
+  50% { box-shadow: 0 6px 22px rgba(226,180,71,0.65), 0 0 0 7px rgba(245,197,66,0), inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -4px 0 rgba(90,55,0,0.32); }
+}
+.gg-mode-card { border-color: rgba(245,197,66,0.65); }
+
+/* Carteira: pílulas de joia */
+.gg-wallet-pill {
+  border-radius: 999px !important;
+  background: linear-gradient(180deg, rgba(255,224,138,0.14), rgba(20,10,46,0.96) 55%) !important;
+}
+.gg-wallet-pill > span:nth-child(2) { font-size: 15px; font-weight: 900; }
+
+/* Loja: moldura premium por raridade, visível de longe */
+.gg-shop-card { position: relative; border-width: 2px; }
+.gg-shop-card::before {
+  content: "";
+  position: absolute; inset: 0 0 auto 0; height: 5px; z-index: 6;
+  pointer-events: none;
+}
+.gg-rarity-comum { border-color: rgba(154,163,178,0.75); }
+.gg-rarity-comum::before { background: linear-gradient(90deg, transparent, #9aa3b2, transparent); }
+.gg-rarity-raro { border-color: #38bdf8; box-shadow: inset 0 0 0 1px rgba(56,189,248,0.35), inset 0 1px 0 rgba(255,255,255,0.25), 0 12px 30px rgba(0,0,0,0.55), 0 0 20px rgba(56,189,248,0.38); }
+.gg-rarity-raro::before { background: linear-gradient(90deg, transparent, #38bdf8, transparent); }
+.gg-rarity-epico { border-color: #e879f9; box-shadow: inset 0 0 0 1px rgba(232,121,249,0.4), inset 0 1px 0 rgba(255,255,255,0.25), 0 12px 30px rgba(0,0,0,0.55), 0 0 24px rgba(192,132,252,0.55); }
+.gg-rarity-epico::before { background: linear-gradient(90deg, transparent, #e879f9, transparent); }
+.gg-rarity-lendario { border-color: #f5c542; box-shadow: inset 0 0 0 1px rgba(245,197,66,0.55), inset 0 1px 0 rgba(255,240,190,0.5), 0 12px 32px rgba(0,0,0,0.6), 0 0 30px rgba(245,197,66,0.6); }
+.gg-rarity-lendario::before { background: linear-gradient(90deg, transparent, #ffe08a, #f5c542, transparent); height: 6px; }
+
+/* Perfil com presença */
+.gg-profile-hero {
+  border: 2px solid rgba(245,197,66,0.8);
+  background:
+    radial-gradient(80% 90% at 18% 0%, rgba(245,197,66,0.22), transparent 55%),
+    radial-gradient(90% 100% at 100% 0%, rgba(139,53,244,0.5), transparent 60%),
+    linear-gradient(155deg, rgba(124,58,237,0.5), rgba(20,10,46,0.98) 60%);
+  box-shadow: inset 0 0 0 1px rgba(185,92,255,0.45), inset 0 1px 0 rgba(255,240,190,0.4), 0 16px 36px rgba(0,0,0,0.6), 0 0 32px rgba(139,53,244,0.45);
+}
+
+/* Menu inferior inconfundível */
+.gg-bottom-nav {
+  border-top: 2px solid rgba(245,197,66,0.65) !important;
+  background: linear-gradient(180deg, #22124e, #07031a) !important;
+  box-shadow: 0 -10px 28px rgba(0,0,0,0.6), 0 0 26px rgba(139,53,244,0.35);
+}
+.gg-nav-tab-active {
+  background: linear-gradient(180deg, #ffe08a, #e2b447 55%, #b97f10) !important;
+  color: #3a2703 !important;
+  box-shadow: 0 4px 16px rgba(226,180,71,0.55), inset 0 1px 0 rgba(255,255,255,0.7), inset 0 -3px 0 rgba(90,55,0,0.3);
+  border-radius: 16px;
+}
+.gg-nav-tab-active svg { filter: drop-shadow(0 1px 1px rgba(255,240,190,0.8)); }
+
+/* Partida: só o entorno — placar/faixa com presença, mesa intacta */
+.gg-kit-score {
+  border: 2px solid #ffe08a !important;
+  background: linear-gradient(180deg, #ffe08a, #e2b447 60%, #a87408) !important;
+  color: #3a2703 !important;
+  box-shadow: 0 0 22px rgba(226,180,71,0.55), 0 8px 18px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.7) !important;
+}
+.gg-kit-turn {
+  border: 1.5px solid rgba(245,197,66,0.8) !important;
+  box-shadow: 0 8px 20px rgba(0,0,0,0.55), 0 0 20px rgba(37,99,235,0.4), inset 0 1px 0 rgba(255,255,255,0.3) !important;
+}
