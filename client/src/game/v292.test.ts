@@ -32,10 +32,10 @@ describe("v2.92 Moldura VIP com arte própria", () => {
 
   test("arte também na placa da partida do próprio jogador", () => {
     expect(app).toContain('profile.equippedFrame === "frame-vip"');
-    expect(app).toContain('<FrameArt kind="vip" size={50} />');
+    expect(app).toContain('<FrameArt kind="vip" size={40} />');
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v5.3</p>");
+    expect(app).toContain("GG Bilhar v5.4</p>");
   });
 });

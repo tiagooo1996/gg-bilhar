@@ -11,7 +11,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
   test("rodapé v5.3", () => {
-    expect(app).toContain("GG Bilhar v5.3</p>");
+    expect(app).toContain("GG Bilhar v5.4</p>");
   });
   test("faixa de aviso com altura fixa e texto em até 2 linhas", () => {
     expect(app).toContain('style={{ height: 50 }}');
@@ -22,16 +22,11 @@ describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
     expect(app).toContain('style={{ height: 34 }}');
     expect(app).toContain('visibility: gameOver ? "hidden" : "visible"');
   });
-  test("sem animação de box-shadow nas placas (repintura por frame)", () => {
-    const v53 = theme.slice(theme.indexOf("v5.3 — partida travando"));
-    expect(v53).toContain(".gg-match-plate-active");
-    expect(v53).toContain("animation: gg-match-glow-pulse");
-    expect(v53).toContain("@keyframes gg-match-glow-pulse { 0%, 100% { opacity:");
-    expect(v53).not.toContain("box-shadow: inset 0 0 0 1px rgba(255,217,100,0.55), inset 0 1px 0 rgba(255,240,190,0.7), 0 0 14px");
-    expect(v53).toContain(".gg-match-plate-waiting { filter: none;");
-    // barra do timer em transform (compositor), não width
-    expect(app).toContain("scaleX(${Math.max(0, Math.min(1, timeLeft / 45))})");
-    expect(theme).toContain("transform-origin: left center");
+  test("sem animação cara na partida (menu leve v5.4)", () => {
+    expect(theme).not.toContain("gg-plate-turn");
+    expect(theme).not.toContain("gg-match-glow-pulse");
+    expect(theme).toContain(".gg-match-root .gg-btn-gold::after");
+    expect(theme).toContain("animation: none");
   });
   test("timer local não recria intervalo a cada hud", () => {
     expect(app).toContain("const hud = hudRef.current;");

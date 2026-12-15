@@ -3108,29 +3108,44 @@ function GameScreen({
     const nameBadge: BadgeRole = isP0 ? badgeRoleOfProfile(profile) : (cfg.opponentBadgeRole ?? "player");
     const active = hud?.turn === p && !hud?.gameOver;
     const tray = trayFor(p);
-    // v5.2 (pedido do Tiago: placa simples demais): cabeçalho premium
-    // GG Neon Arena — avatar maior com anel duplo, nome em fonte de
-    // jogo, selos de nível + liga, bandeja de bolas maior e
-    // rebaixada, vez inconfundível (brilho dourado + faixa) e quem
-    // espera escurece. Regras da bandeja intactas (mesa aberta =
-    // círculos vazios que enchem; grupos definidos = bolas do grupo
-    // saindo ao encaçapar; grupo limpo = bola 8 alvo dourada).
-    const ballSize = cfg.mode === "9ball" ? 12.2 : 16.2;
+    // Versão 2.24: the owner showed the two plates rendering at
+    // DIFFERENT sizes — his plate taller than the AI's, the 7th tray
+    // ball and both names cut by the centre score. Two causes: the
+    // plate height used to follow its content (a 16px name row made
+    // one plate taller than a 10.5px one), and the 2.19 tray balls
+    // (15px × 7 + gaps ≈ 120px) simply did not fit the ~113px plate,
+    // so the last ball slid under the score. Now the plate has a
+    // FIXED height (both sides identical, content centred inside),
+    // the tray balls are 12px (9 Ball 10px) — 7 × 12 + 6 × 2 = 96px,
+    // inside the plate with room to spare — and the name steps start
+    // a point lower so even the longest names fit on one line.
+    const ballSize = cfg.mode === "9ball" ? 13 : 16;
+    // v2.68 (nome cortado "ADMI..." no vídeo): num celular de 360px a
+    // placa tinha ~100px úteis e "ADMIN GG" a 13,5px não cabia ao lado
+    // da estrela de nível. A estrela saiu da linha do nome (foi para o
+    // canto do avatar), o avatar encolheu para 38px e a fonte desce
+    // mais degraus — o nome aparece COMPLETO, sem reticências.
+    // com o selo ✓ ao lado, desce um degrau para o nome seguir completo
     const nameLen = name.length + (nameBadge !== "player" ? 2 : 0);
+    // v2.83 (print do dono): no Android a fonte é mais larga que no
+    // teste local e "ADMIN GG" + selo cortava com reticências. Degraus
+    // um ponto menores, avatar de 32px e sem o ponto amarelo da vez
+    // (a borda dourada já mostra quem joga) — nome COMPLETO sempre.
     const nameSize =
-      nameLen >= 20 ? 6.5 : nameLen >= 18 ? 7 : nameLen >= 16 ? 7.5 : nameLen >= 14 ? 8.5 : nameLen >= 12 ? 9.5 : nameLen >= 10 ? 11 : nameLen >= 8 ? 12.5 : 14.5;
+      nameLen >= 20 ? 6 : nameLen >= 18 ? 6.5 : nameLen >= 16 ? 7 : nameLen >= 14 ? 8 : nameLen >= 12 ? 9 : nameLen >= 10 ? 10 : nameLen >= 8 ? 11.5 : 13.5;
+    // level on the gold star: the player's real profile level; an AI
+    // opponent shows its difficulty persona's level and an online
+    // opponent their own real level
     const persona = !isP0 && cfg.opponent === "ai" && !cfg.online ? AI_LEVELS[cfg.difficulty] : undefined;
     const level = isP0 ? profile.level : (cfg.opponentLevel ?? persona?.level);
-    // Liga na placa: a minha vem do estado; a do adversário online/
-    // convite/torneio vem no config (v5.2); IA mostra a persona.
-    const leagueDivision = isP0 ? state.league.division : cfg.opponentLeagueDivision;
-    const leagueShort = ["Iniciante", "Amador I", "Amador II", "Prof. I", "Prof. II", "Mestre I", "Mestre II", "Lenda GG"];
-    const leagueLabel =
-      leagueDivision !== undefined
-        ? tr(leagueShort[leagueDivision] ?? "Iniciante")
-        : persona
-          ? tr("IA · {d}", { d: tr(cfg.difficulty === "facil" ? "Fácil" : cfg.difficulty === "medio" ? "Médio" : "Difícil") })
-          : null;
+    // Foto de perfil na partida (v2.65): a placa mostrava um ícone
+    // genérico quando a foto do jogo estava equipada. O avatarKey
+    // "foto-..." tem a imagem real em AVATAR_IMAGES, mas a placa só
+    // olhava photoUrl — que só existe para foto enviada (a foto do
+    // jogo nunca vai para lá, nem no matchmaking nem no getState).
+    // Mesma resolução do AvatarBadge: foto do jogo vence, depois a
+    // foto enviada, depois a imagem do avatar (ex.: Esfera do Dragão),
+    // e só então o ícone.
     const avatarKey = isP0 ? profile.avatar : opponentAvatar;
     const rawPhoto = isP0 ? profile.photoUrl : cfg.opponentPhotoUrl || undefined;
     const plateImg =
@@ -3140,128 +3155,141 @@ function GameScreen({
     const avatarDef = avatarByKey(avatarKey);
     const AvatarIcon = avatarDef.icon;
     const frameBorder = isP0 && frameCss && frameCss !== "transparent" ? frameCss : "#f5c542";
-    const groupLabel = tray.grouped
-      ? hud?.groups[p] === "solids"
-        ? tr("Lisas")
-        : tr("Listradas")
-      : cfg.mode === "9ball"
-        ? "9 Ball"
-        : tr("Mesa aberta");
+    // Cabeçalho redesenhado (pedido do Tiago, pente fino): placa
+    // profissional na identidade GG — preto profundo, roxo neon, azul
+    // elétrico e dourado metálico, cantos arredondados, brilho discreto
+    // no topo e borda dourada acesa na vez do jogador. Avatar/foto
+    // integrado dentro da placa, nome em fonte de jogo (stack do
+    // sistema, peso 900 itálico, sem baixar fonte externa) completo e
+    // centralizado, e as casinhas das bolas MAIORES (16px no 8 Ball,
+    // 13px no 9 Ball) numa faixa própria embaixo do nome.
     return (
       <div
-        data-gg-plate={p}
-        className={`gg-match-plate min-w-0 flex-1 ${isP0 ? "gg-match-plate-me" : "gg-match-plate-opp"} ${active ? "gg-match-plate-active" : hud && !hud.gameOver ? "gg-match-plate-waiting" : ""}`}
+        className="relative min-w-0 flex-1"
+        style={{
+          borderRadius: 16,
+          background: active
+            ? "linear-gradient(155deg, rgba(124,58,237,0.55) 0%, rgba(21,11,38,0.97) 42%, rgba(8,20,48,0.97) 100%)"
+            : "linear-gradient(155deg, rgba(88,28,175,0.38) 0%, rgba(13,6,32,0.97) 45%, rgba(5,15,38,0.97) 100%)",
+          border: `1.5px solid ${active ? "rgba(245,197,66,0.95)" : "rgba(168,85,247,0.55)"}`,
+          boxShadow: active
+            ? "0 0 0 1px rgba(0,0,0,0.55), 0 0 16px rgba(245,197,66,0.45), 0 8px 20px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.22)"
+            : "0 0 0 1px rgba(0,0,0,0.55), 0 8px 20px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14)",
+          padding: "6px 6px 7px",
+        }}
       >
-        {active && (
-          <span aria-hidden className="gg-match-turn-ribbon">
-            {isP0 ? tr("SUA VEZ") : tr("JOGANDO")}
-          </span>
-        )}
-        <div className="relative z-[1] flex min-w-0 items-center gap-1.5" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
+        {/* filete dourado/roxo no topo da placa */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-full"
+          style={{ background: active ? "linear-gradient(90deg, transparent, #f5c542, transparent)" : "linear-gradient(90deg, transparent, rgba(168,85,247,0.8), transparent)" }}
+        />
+        <div className="flex min-w-0 items-center gap-1" style={{ flexDirection: isP0 ? "row" : "row-reverse" }}>
           <div
-            className={`gg-match-avatar ${active ? "gg-match-avatar-active" : ""}`}
+            className="relative flex shrink-0 items-center justify-center text-white"
             style={{
-              width: 40,
-              height: 40,
-              borderRadius: avatarKey.startsWith("foto-") ? 14 : 16,
+              width: 32,
+              height: 32,
+              borderRadius: avatarKey.startsWith("foto-") ? 10 : 12,
               background: avatarDef.bg,
-              border: `2.5px solid ${frameBorder}`,
+              border: `2px solid ${frameBorder}`,
+              boxShadow: "0 0 0 1px rgba(0,0,0,0.6), 0 4px 10px rgba(0,0,0,0.55), inset 0 -8px 14px rgba(0,0,0,0.35)",
             }}
             role="img"
             aria-label={tr("Avatar de {name}", { name })}
           >
             {plateImg ? (
-              <img src={plateImg} alt="" className="h-full w-full object-cover" style={{ borderRadius: avatarKey.startsWith("foto-") ? 11 : 13 }} />
+              <img src={plateImg} alt="" className="h-full w-full object-cover" style={{ borderRadius: avatarKey.startsWith("foto-") ? 8 : 10 }} />
             ) : (
-              <AvatarIcon size={27} strokeWidth={2.2} aria-hidden />
+              <AvatarIcon size={20} strokeWidth={2.2} aria-hidden />
             )}
             {isP0 && profile.equippedFrame === "frame-vip" && (
-              <span aria-hidden className="pointer-events-none absolute" style={{ inset: -5 }}>
-                <FrameArt kind="vip" size={50} />
+              // Moldura VIP (Versão 2.92) também na placa da partida:
+              // arte sobre o avatar, sem empurrar nome/nível/casinhas.
+              <span aria-hidden className="pointer-events-none absolute" style={{ inset: -4 }}>
+                <FrameArt kind="vip" size={40} />
               </span>
             )}
           </div>
-          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px]">
-            <p
-              data-gg-plate-name
-              className="gg-match-name w-full min-w-0 overflow-hidden text-center leading-tight whitespace-nowrap text-white"
-              style={{ fontSize: nameSize }}
-              title={name}
+          {/* v2.85 (pedido do dono: "o nível está por cima da foto"):
+              a pílula dourada saiu de cima da foto/avatar (era absolute
+              sobre a borda inferior) e entrou no fluxo da placa, logo
+              ABAIXO do nome — não cobre foto, nome, selo nem casinhas,
+              não vaza da placa e vale dos dois lados (a coluna fica ao
+              lado da foto; no adversário o row-reverse espelha tudo). */}
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-[2px]">
+          <p
+            className="w-full min-w-0 overflow-hidden text-center leading-tight whitespace-nowrap text-ellipsis text-white"
+            style={{
+              fontSize: nameSize,
+              fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
+              fontWeight: 900,
+              fontStyle: "italic",
+              letterSpacing: "-0.01em",
+              textShadow: "0 2px 5px rgba(0,0,0,0.65), 0 0 12px rgba(168,85,247,0.35)",
+            }}
+            title={name}
+          >
+            <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.max(9, Math.round(nameSize) - 1)} vip={isP0 && profile.vipActive} />
+          </p>
+          {level !== undefined && (
+            <span
+              className="flex h-[18px] shrink-0 items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"
+              style={{
+                background: "linear-gradient(180deg, #ffe08a, #f5c542 55%, #d99a06)",
+                border: "1.5px solid rgba(74,47,4,0.9)",
+                boxShadow: "0 3px 8px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.65)",
+                color: "#3a2402",
+                fontSize: 10,
+                fontWeight: 900,
+                lineHeight: 1,
+              }}
+              role="img"
+              aria-label={tr("Nível {level}", { level })}
             >
-              <PlayerName name={name} badgeRole={nameBadge} badgeSize={Math.max(9, Math.round(nameSize) - 1)} vip={isP0 && profile.vipActive} />
-            </p>
-            <span className="flex max-w-full flex-col items-center justify-center gap-[2px]">
-              {level !== undefined && (
-                <span
-                  className="gg-match-pill-level flex h-[16px] shrink-0 items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"
-                  style={{ fontSize: 9.5, fontWeight: 900, lineHeight: 1 }}
-                  role="img"
-                  aria-label={tr("Nível {level}", { level })}
-                >
-                  <Star size={9} fill="#3a2402" strokeWidth={1.6} aria-hidden />
-                  {tr("Nv. {level}", { level: fmt(level) })}
-                </span>
-              )}
-              {leagueLabel && (
-                <span
-                  className="gg-match-pill-league flex h-[16px] min-w-0 items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"
-                  style={{ fontSize: 8.5, fontWeight: 900, lineHeight: 1 }}
-                  title={leagueDivision !== undefined ? tr(LEAGUE_NAMES_VS[leagueDivision] ?? "Iniciante") : leagueLabel}
-                >
-                  <Crown size={9} aria-hidden className="shrink-0" />
-                  <span className="overflow-hidden">{leagueLabel}</span>
-                </span>
-              )}
+              <Star size={10} fill="#3a2402" strokeWidth={1.6} aria-hidden />
+              {tr("Nv. {level}", { level: fmt(level) })}
             </span>
+          )}
           </div>
         </div>
-        {/* bandeja das bolas + rótulo do estado (mesa aberta/grupo) */}
-        <div className="relative z-[1] mt-1 flex items-center">
-          <div
-            title={tray.showEight ? tr("Bola 8 é o alvo") : groupLabel}
-            className={`gg-ball-tray flex min-w-0 flex-1 items-center justify-center gap-[1.5px] rounded-full px-[3px] py-[2px] ${tray.showEight ? "gg-ball-tray-eight" : ""}`}
-            role="img"
-            aria-label={
-              tray.grouped
-                ? tray.showEight
-                  ? tr("{name} limpou o grupo: falta a bola 8", { name })
-                  : tr("Bolas de {name} ainda na mesa: {balls}", { name, balls: tray.shown.join(", ") })
-                : tray.shown.length === 0
-                  ? tr("{name} ainda não encaçapou nenhuma bola", { name })
-                  : tr("Bolas encaçapadas por {name}: {balls}", { name, balls: tray.shown.join(", ") })
-            }
-          >
-            {Array.from({ length: tray.slots }, (_, i) => {
-              const n = tray.shown[i];
-              return n === undefined ? <EmptySlot key={i} size={ballSize} /> : <BallDot key={i} n={n} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />;
-            })}
-            {tray.showEight && (
-              <span
-                className="inline-flex shrink-0 items-center justify-center rounded-full"
-                style={{ boxShadow: "0 0 0 2px var(--gold), 0 0 12px rgba(245,197,66,0.8)", borderRadius: "9999px" }}
-              >
-                <BallDot n={8} size={ballSize + 1.5} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />
-              </span>
-            )}
-            {tray.grouped && tray.slots === 0 && !tray.showEight && <span className="h-[16.2px]" aria-hidden />}
-          </div>
+        {/* casinhas das bolas: vazias na mesa aberta; depois da definição
+            mostram as bolas do grupo e saem ao encaçapar (regra intacta) */}
+        <div
+          className="mt-1.5 flex items-center justify-center gap-[2px] rounded-full px-1 py-[3px]" // v2.85: pílula no fluxo (abaixo do nome), respiro menor
+          style={{
+            background: "rgba(0,0,0,0.42)",
+            border: "1px solid rgba(130,160,255,0.22)",
+            boxShadow: "inset 0 2px 6px rgba(0,0,0,0.65), inset 0 -1px 0 rgba(255,255,255,0.06)",
+          }}
+          role="img"
+          aria-label={
+            tray.grouped
+              ? tray.showEight
+                ? tr("{name} limpou o grupo: falta a bola 8", { name })
+                : tr("Bolas de {name} ainda na mesa: {balls}", { name, balls: tray.shown.join(", ") })
+              : tray.shown.length === 0
+                ? tr("{name} ainda não encaçapou nenhuma bola", { name })
+                : tr("Bolas encaçapadas por {name}: {balls}", { name, balls: tray.shown.join(", ") })
+          }
+        >
+          {Array.from({ length: tray.slots }, (_, i) => {
+            const n = tray.shown[i];
+            return n === undefined ? <EmptySlot key={i} size={ballSize} /> : <BallDot key={i} n={n} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />;
+          })}
+          {tray.showEight && (
+            <span
+              className="inline-flex shrink-0 items-center justify-center rounded-full"
+              style={{ boxShadow: "0 0 0 2px var(--gold), 0 0 10px rgba(245,197,66,0.65)", borderRadius: "9999px" }}
+            >
+              <BallDot n={8} size={ballSize} colors={cfg.ballColors ?? BALL_COLORS} disc={cfg.ballDisc ?? "#f8f7f2"} />
+            </span>
+          )}
         </div>
       </div>
     );
   };
 
-  // v5.2: estado da partida num chip legível na faixa de aviso —
-  // mesa aberta, grupos definidos, bola 8 alvo, falta/bola na mão.
-  const stateChip = ((): string | null => {
-    if (!hud || hud.gameOver) return null;
-    if (hud.placing) return tr("BOLA NA MÃO");
-    if (trayFor(hud.turn).showEight) return tr("BOLA 8 É O ALVO");
-    if (trayFor(hud.turn === 0 ? 1 : 0).showEight) return hud.turn === 0 ? tr("ADVERSÁRIO NA BOLA 8") : tr("VOCÊ NA BOLA 8");
-    if (/falta/i.test(hud.message)) return tr("FALTA");
-    if (cfg.mode === "9ball") return hud.targetBall ? tr("ALVO: BOLA {n}", { n: hud.targetBall }) : null;
-    if (!hud.groups[0] && !hud.groups[1]) return tr("MESA ABERTA");
-    return hud.groups[0] === "solids" ? tr("VOCÊ: LISAS") : tr("VOCÊ: LISTRADAS");
-  })();
   const gameOver = hud?.gameOver || finalWinner !== null;
   const winner = finalWinner ?? hud?.winner ?? null;
   // Versão 2.48 (aposta): o líquido da aposta vem no myRewards ao
@@ -3288,7 +3316,7 @@ function GameScreen({
         <button
           type="button"
           aria-label={tr("Voltar ao lobby")}
-          className="flex h-9 w-9 items-center justify-center justify-self-start rounded-2xl text-white"
+          className="flex h-10 w-10 items-center justify-center justify-self-start rounded-2xl text-white"
           style={{
             background: "linear-gradient(155deg, rgba(124,58,237,0.65), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
             border: "1.5px solid rgba(168,85,247,0.7)",
@@ -3301,53 +3329,38 @@ function GameScreen({
         <img
           src={logoImg}
           alt="GG Bilhar"
-          className="h-[36px] w-auto object-contain"
+          className="h-[52px] w-auto object-contain"
           style={{ filter: "drop-shadow(0 3px 8px rgba(0,0,0,0.6))" }}
         />
         {/* v3.1 (pedido do Tiago): sem os 3 pontinhos no topo — o
             botão de pausa da coluna lateral já abre o mesmo menu
             (openMenu), com tudo que estava aqui. Espaçador mantém o
             logo centrado. */}
-        <span className="h-9 w-9 justify-self-end" aria-hidden />
+        <span className="h-10 w-10 justify-self-end" aria-hidden />
       </div>
 
       {/* player plates with the 0-0 score between them, like the
           reference: avatar + name + level star + ball tray per side */}
-      <div data-gg-match-header className="flex items-stretch gap-1.5 px-2 pt-2">
+      <div className="flex items-stretch gap-2 px-2 pt-1">
         {plate(0)}
-        {/* v5.2: medalha central metálica — modo, placar grande e o
-            timer da vez integrado (saiu da coluna lateral), com barra
-            de tempo que esvazia e fica vermelha nos últimos 5s */}
-        <div className="flex w-[44px] shrink-0 flex-col items-center justify-center gap-1.5">
+        {/* the centre carries ONLY the score, exactly like the
+            reference — the 45s turn clock (Versão 2.25, 45s na v2.68) lives in the
+            side column, where the decorative match clock used to be */}
+        <div className="flex w-[38px] shrink-0 items-center justify-center">
           <span
-            className="gg-match-medallion flex w-full flex-col items-center justify-center px-0.5 py-1.5"
+            className="gg-kit-score flex items-center justify-center rounded-2xl px-1 py-2 text-[15.5px] leading-none whitespace-nowrap text-white tabular-nums"
+            style={{
+              fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
+              fontWeight: 900,
+              fontStyle: "italic",
+              background: "linear-gradient(160deg, rgba(245,197,66,0.32), rgba(21,11,38,0.97) 48%, rgba(8,20,48,0.97))",
+              border: "1.5px solid rgba(245,197,66,0.8)",
+              boxShadow: "0 0 14px rgba(245,197,66,0.28), 0 8px 18px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.25)",
+              textShadow: "0 2px 6px rgba(0,0,0,0.65)",
+            }}
             aria-label={tr("Placar: você {a}, adversário {b}. Tempo da vez: {t} segundos.", { a: scoreFor(0), b: scoreFor(1), t: timeLeft })}
           >
-            <span className="text-[7.5px] leading-none font-black tracking-[0.14em] uppercase opacity-80">
-              {cfg.mode === "9ball" ? "9 Ball" : "8 Ball"}
-            </span>
-            <span
-              className="mt-0.5 text-[17px] leading-none whitespace-nowrap tabular-nums"
-              style={{ fontFamily: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif", fontWeight: 900, fontStyle: "italic" }}
-            >
-              {scoreFor(0)}<span className="mx-px opacity-60">–</span>{scoreFor(1)}
-            </span>
-          </span>
-          <span
-            className={`gg-match-timer flex w-full flex-col items-center gap-1 px-1 py-1 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "gg-match-timer-danger" : ""}`}
-            role="timer"
-            aria-label={tr("Tempo da jogada: {t} segundos restantes", { t: timeLeft })}
-          >
-            <span className={`flex items-center gap-0.5 text-[11px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`}>
-              <Clock size={10} aria-hidden />
-              0:{String(timeLeft).padStart(2, "0")}
-            </span>
-            <span className="gg-match-timer-bar w-full" aria-hidden>
-              <span
-                className={`gg-match-timer-fill block ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "gg-match-timer-fill-danger" : ""}`}
-                style={{ transform: `scaleX(${Math.max(0, Math.min(1, timeLeft / 45))})` }}
-              />
-            </span>
+            {scoreFor(0)}<span className="mx-0.5 text-[var(--gold)]">–</span>{scoreFor(1)}
           </span>
         </div>
         {plate(1)}
@@ -3394,9 +3407,6 @@ function GameScreen({
             }}
             role="status"
           >
-            {stateChip && !chatPhrase && (
-              <span className="gg-match-state-chip mr-2 shrink-0 px-2 py-1 text-[9px] leading-none font-black tracking-[0.1em]">{stateChip}</span>
-            )}
             <p
               // v2.85: key pelo texto — aviso novo monta limpo, sem
               // fantasma do anterior (um aviso por vez, PT/EN)
@@ -3503,7 +3513,28 @@ function GameScreen({
         {/* side column, top to bottom like the reference: turn clock,
             pause, ability (or camera zoom), chat, spin disc, power bar */}
         <div className="flex min-h-0 w-[68px] shrink-0 flex-col items-center gap-2 pr-2 pl-1">
-          {/* v5.2: o timer da vez mora no medalhão central do cabeçalho */}
+          {/* the TURN clock pill (Versão 2.25; 45s na v2.68): the 45
+              seconds of the current play, counting down live — at zero
+              the turn passes with a foul. It must fit INSIDE the
+              column: icon + "0:45" at these sizes total ~44px, so the pill never
+              spills past the right edge of the screen. In the last 5
+              seconds the pill turns red so the player sees the time
+              running out. */}
+          <div
+            className="flex w-full shrink-0 items-center justify-center gap-1 rounded-full px-1 py-1.5"
+            style={{
+              background: "linear-gradient(155deg, rgba(124,58,237,0.45), rgba(13,6,32,0.97) 55%, rgba(8,20,48,0.97))",
+              border: `1.5px solid ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "rgba(248,113,113,0.95)" : "rgba(245,197,66,0.85)"}`,
+              boxShadow: "0 6px 16px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.2)",
+            }}
+            role="timer"
+            aria-label={tr("Tempo da jogada: {t} segundos restantes", { t: timeLeft })}
+          >
+            <Clock size={11} className={`shrink-0 ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`} aria-hidden />
+            <span className={`text-[12px] leading-none font-black whitespace-nowrap tabular-nums ${timeLeft <= 5 && (hud?.aiming || hud?.placing) && !gameOver ? "text-red-400" : "text-white"}`}>
+              0:{String(timeLeft).padStart(2, "0")}
+            </span>
+          </div>
           <button
             type="button"
             aria-label={tr("Pausar partida")}
@@ -3521,7 +3552,7 @@ function GameScreen({
             <button
               type="button"
               aria-label={tr("Habilidade ativa: {name}. {desc} Usos restantes: {a} de {b}.", { name: abilityName(cfg.cueAbility), desc: abilityDesc(cfg.cueAbility), a: abilityUi?.usesLeft ?? cfg.cueAbility.uses, b: cfg.cueAbility.uses })}
-              className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl text-white disabled:opacity-40 ${hud?.aiming && myTurn && abilityUi && abilityUi.usesLeft > 0 && abilityUi.cooldownLeft <= 0 && !abilityUi.armed && abilityUi.activeLeft <= 0 && !(isLive && cfg.cueAbility.kind === "sorte-aipo") ? "gg-ability-ready" : ""}`}
+              className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl text-white disabled:opacity-40"
               style={{
                 background:
                   abilityUi?.armed || (abilityUi?.activeLeft ?? 0) > 0
@@ -3562,9 +3593,7 @@ function GameScreen({
                     ? `${Math.ceil(abilityUi!.activeLeft)}s`
                     : (abilityUi?.cooldownLeft ?? 0) > 0
                       ? `${Math.ceil(abilityUi!.cooldownLeft)}s`
-                      : hud?.aiming && myTurn && (abilityUi?.usesLeft ?? 0) > 0
-                        ? tr("PRONTA")
-                        : `×${abilityUi?.usesLeft ?? cfg.cueAbility.uses}`}
+                      : `×${abilityUi?.usesLeft ?? cfg.cueAbility.uses}`}
               </span>
             </button>
           ) : (
@@ -5582,7 +5611,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.3</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.4</p>
         </Modal>
       )}
     </div>

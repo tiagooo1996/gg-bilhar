@@ -77,6 +77,6 @@ describe("v2.88 números compactos K/M/B em todo o jogo", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v5.3</p>");
+    expect(app).toContain("GG Bilhar v5.4</p>");
   });
 });

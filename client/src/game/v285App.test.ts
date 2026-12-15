@@ -43,7 +43,7 @@ describe("v2.85 nível fora da foto", () => {
   });
   test("pílula dourada no fluxo, abaixo do nome", () => {
     const nameIdx = app.indexOf("<PlayerName name={name}");
-    const pillIdx = app.indexOf('className="gg-match-pill-level flex h-[16px]'); // v5.2 selo de nível
+    const pillIdx = app.indexOf('className="flex h-[18px] shrink-0 items-center gap-0.5 rounded-full px-1.5 whitespace-nowrap"'); // v5.4: pílula leve pré-v5.2
     expect(nameIdx).toBeGreaterThan(-1);
     expect(pillIdx).toBeGreaterThan(nameIdx);
   });
@@ -51,7 +51,7 @@ describe("v2.85 nível fora da foto", () => {
 
 describe("v2.85 rodapé", () => {
   test("versão exibida é v2.85", () => {
-    expect(app).toContain("GG Bilhar v5.3</p>");
+    expect(app).toContain("GG Bilhar v5.4</p>");
     expect(app).not.toContain("GG Bilhar v2.85</p>");
   });
 });
