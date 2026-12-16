@@ -155,8 +155,10 @@ import type {
 } from "./game/engine";
 import { BallSetDots } from "./game/BallSetDots";
 import { FrameArt, FxTrailPreview, fxKindOf, type FrameArtKind } from "./game/ShopArt";
-// v2.79: preview 3D da loja em chunk separado (Three.js fora da abertura)
-const ItemPreviewLazy = lazy(() => import("./game/ItemPreview").then((m) => ({ default: m.ItemPreviewLazy })));
+// v6.0: grade da loja com foto estática pré-gerada do modelo real
+// (ShopPreview, <img> puro, zero WebGL rolando); o 3D vivo girando
+// fica só no detalhe do item, em chunk separado.
+import { ShopPreview as ItemPreviewLazy } from "./game/ShopPreview";
 import { PlayerName, badgeRoleOfProfile, type BadgeRole } from "./game/PlayerName";
 // Versão 2.64: idioma PT/EN de toda a interface do jogador (o Admin
 // fica em português). `tr()` traduz strings fixas; `getLocale()` dá o
@@ -5661,7 +5663,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.9</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v6.0</p>
         </Modal>
       )}
     </div>
@@ -5730,7 +5732,7 @@ function VersusSide({ player, side, label }: { player: VersusPlayer; side: "left
             {cueImg ? (
               <img src={cueImg} alt="" aria-hidden className="h-full w-full object-contain" />
             ) : (
-              <ItemPreviewLazy item={cue} height={62} spin={false} />
+              <ItemPreviewLazy item={cue} height={62} spin={false} wide />
             )}
           </span>
           <span className="mt-1 block text-[10px] leading-tight font-black break-words">{itemName(cue)}</span>
@@ -10170,7 +10172,7 @@ function PassScreen({
           </span>
         ) : (
           <span key="item" className="block h-12 w-[74px] shrink-0 overflow-hidden rounded-xl border border-[var(--border)]">
-            <ItemPreviewLazy item={item} height={48} spin={false} />
+            <ItemPreviewLazy item={item} height={48} spin={false} wide />
           </span>
         ),
       );
@@ -10775,7 +10777,7 @@ function UsedCueCard({ cueId, onDetails }: { cueId: string; onDetails: () => voi
         </button>
       </div>
       <div className="mt-1.5 h-[132px] overflow-hidden rounded-xl" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-        <ItemPreviewLazy item={cue} height={132} spin />
+        <ItemPreviewLazy item={cue} height={132} spin wide />
       </div>
       <p className="mt-2 text-center text-sm font-black break-words text-[var(--text)]">{itemName(cue)}</p>
       <p className="text-center text-[11px] font-bold tracking-wide uppercase" style={{ color: RARITY_COLORS[cue.rarity] }}>
@@ -10961,7 +10963,7 @@ function RareCueShowcase({
                   </span>
                 )}
                 <span className="block h-[76px] overflow-hidden rounded-lg">
-                  <ItemPreviewLazy item={item} height={76} spin />
+                  <ItemPreviewLazy item={item} height={76} spin wide />
                 </span>
                 {/* Versão 2.56: o nome era truncado ("Dragon d...") — agora
                     quebra em até 2 linhas curtas e aparece inteiro. */}
@@ -11590,7 +11592,7 @@ function ChristmasScreen({
                   </span>
                 ) : (
                   <span className="block" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
-                    <ItemPreviewLazy item={item} height={110} spin={item.category === "tacos"} />
+                    <ItemPreviewLazy item={item} height={110} spin={item.category === "tacos"} wide />
                   </span>
                 )}
                 <span className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white uppercase" style={{ background: isCarnaval ? "linear-gradient(90deg,#15803d,#db2777)" : "linear-gradient(90deg,#b91c1c,#14532d)", border: "1px solid rgba(245,197,66,0.7)" }}>

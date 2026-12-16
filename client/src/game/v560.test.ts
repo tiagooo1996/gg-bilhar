@@ -12,7 +12,7 @@ const dots = readFileSync(join(root, "game/BallSetDots.tsx"), "utf8");
 
 describe("v5.6 textura das bolas legível de cima", () => {
   test("rodapé v5.6", () => {
-    expect(app).toContain("GG Bilhar v5.9</p>");
+    expect(app).toContain("GG Bilhar v6.0</p>");
   });
   test("listrada: faixa larga e viva 20–80% no cap e na esfera", () => {
     expect(engine).toContain("g.fillRect(0, 82, 256, 92)");

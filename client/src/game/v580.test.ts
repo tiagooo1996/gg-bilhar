@@ -13,7 +13,7 @@ const dots = readFileSync(join(root, "game/BallSetDots.tsx"), "utf8");
 
 describe("v5.8 lisa x listrada inconfundível", () => {
   test("rodapé v5.8", () => {
-    expect(app).toContain("GG Bilhar v5.9</p>");
+    expect(app).toContain("GG Bilhar v6.0</p>");
   });
   test("cap: lisa cor cheia, listrada branco com faixa 32–68%", () => {
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));

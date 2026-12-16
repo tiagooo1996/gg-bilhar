@@ -56,7 +56,11 @@ export function previewVisualKey(item: PreviewVisualFields): string {
   ]);
 }
 
-function visualHash(visualKey: string): string {
+/** Hash curto da assinatura visual — a foto estática pré-gerada da
+ * grade (v6.0) guarda este hash; se o Admin mudar o desenho do
+ * item, o hash muda e a grade volta ao caminho 3D/foto em tempo
+ * real em vez de mostrar imagem velha. */
+export function previewVisualHash(visualKey: string): string {
   let h = 5381;
   for (let i = 0; i < visualKey.length; i++) h = ((h << 5) + h + visualKey.charCodeAt(i)) >>> 0;
   return h.toString(36);
@@ -70,7 +74,7 @@ function visualHash(visualKey: string): string {
  * a mesma foto sem deformar. */
 export function snapshotKey(itemId: string, width: number, height: number, visualKey?: string): string {
   const aspect = height > 0 ? Math.round((width / height) * 20) / 20 : 1;
-  return visualKey ? `${itemId}@${aspect}#${visualHash(visualKey)}` : `${itemId}@${aspect}`;
+  return visualKey ? `${itemId}@${aspect}#${previewVisualHash(visualKey)}` : `${itemId}@${aspect}`;
 }
 
 const cache = new Map<string, string>();
