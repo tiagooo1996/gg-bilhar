@@ -640,12 +640,52 @@ export { BallSetDots } from "./BallSetDots";
  * Sem arte, só o gradiente do cartão por um instante, até a foto
  * do próprio modelo ficar pronta. */
 export function PreviewPlaceholder({ item }: { item: ShopItem }) {
+  // v5.9: mesa aguardando a foto fiel mostra a PRÓPRIA mesa nas
+  // cores reais (feltro/tabela), inclinada como a foto 3D — antes
+  // mesa sem arte ficava palco vazio e mesa com arte virava
+  // retângulo chapado ao lado das vizinhas 3D (print do dono).
+  if (item.category === "mesas" && item.felt) {
+    const pocket = "absolute h-[13%] w-[9%] rounded-full bg-black shadow-[inset_0_0_0_2px_rgba(255,255,255,0.25)]";
+    return (
+      <span aria-hidden className="relative flex h-full w-full items-center justify-center overflow-hidden">
+        <span
+          className="relative block h-[62%] w-[88%] rounded-[10px]"
+          style={{
+            background: item.felt,
+            border: `7px solid ${item.rail ?? "#3b2a1a"}`,
+            boxShadow: "0 14px 24px rgba(0,0,0,0.55), inset 0 0 0 2px rgba(255,233,168,0.35)",
+            transform: "perspective(420px) rotateX(38deg) rotateZ(-14deg)",
+          }}
+        >
+          <span className={pocket} style={{ left: "1%", top: "2%" }} />
+          <span className={pocket} style={{ right: "1%", top: "2%" }} />
+          <span className={pocket} style={{ left: "1%", bottom: "2%" }} />
+          <span className={pocket} style={{ right: "1%", bottom: "2%" }} />
+          <span className={pocket} style={{ left: "45.5%", top: "-3%" }} />
+          <span className={pocket} style={{ left: "45.5%", bottom: "-3%" }} />
+        </span>
+      </span>
+    );
+  }
   const img = ITEM_IMAGES[item.id];
   if (img) {
     // v4.10: arte de reserva com borda esmaecida no gradiente do
     // cartão — sem a caixa preta retangular que aparecia rolando
     // (parecia um segundo taco fantasma atrás do 3D).
-    return <img src={img} alt="" aria-hidden className="h-full w-full object-contain" loading="lazy" draggable={false} style={{ mixBlendMode: "screen", maskImage: "radial-gradient(ellipse 82% 96% at 50% 50%, black 70%, transparent 99%)", WebkitMaskImage: "radial-gradient(ellipse 82% 96% at 50% 50%, black 70%, transparent 99%)" }} />;
+    // v5.9 (dono nos prints v5.8: "a loja continua bugada"): a arte
+    // de reserva é 3:2 e o palco do cartão é retrato — com
+    // object-contain ela virava uma CAIXA retangular com faixa
+    // vazia em cima/embaixo, diferente dos vizinhos já fotografados.
+    // Agora a mesma arte preenche o palco inteiro borrada atrás
+    // (sem borda de caixa, sem segundo taco reconhecível) e a arte
+    // nítida entra por cima esmaecida nas bordas: mesmo palco,
+    // mesmo enquadramento dos cartões com foto fiel.
+    return (
+      <span aria-hidden className="relative block h-full w-full overflow-hidden">
+        <img src={img} alt="" draggable={false} className="absolute inset-0 h-full w-full scale-125 object-cover opacity-70" style={{ filter: "blur(18px) saturate(1.3) brightness(0.75)" }} />
+        <img src={img} alt="" loading="lazy" draggable={false} className="absolute inset-0 h-full w-full object-contain" style={{ mixBlendMode: "screen", maskImage: "radial-gradient(ellipse 88% 92% at 50% 50%, black 62%, transparent 98%)", WebkitMaskImage: "radial-gradient(ellipse 88% 92% at 50% 50%, black 62%, transparent 98%)" }} />
+      </span>
+    );
   }
   return <span aria-hidden className="block h-full w-full" />;
 }
@@ -1378,7 +1418,7 @@ export function ItemPreview({
             /* foto é otimização: sem ela o 3D vivo continua */
           }
         };
-        captureTimer = setTimeout(capture, 300); // v4.10: foto fiel chega antes (menos tempo de arte de reserva)
+        captureTimer = setTimeout(capture, 50); // v5.9: foto fiel quase imediata — menos tempo de arte de reserva na grade
       });
     }
     return () => {

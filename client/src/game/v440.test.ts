@@ -16,7 +16,7 @@ const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 
 describe("v4.4 prévia da loja", () => {
   test("rodapé v4.4", () => {
-    expect(app).toContain("GG Bilhar v5.8</p>");
+    expect(app).toContain("GG Bilhar v5.9</p>");
   });
 
   test("placeholder nunca é retângulo chapado nem silhueta desenhada", () => {
@@ -24,7 +24,9 @@ describe("v4.4 prévia da loja", () => {
     const end = preview.indexOf("export function ItemPreview(");
     const body = preview.slice(start, end);
     expect(body).toContain("ITEM_IMAGES[item.id]");
-    expect(body).not.toContain("item.felt");
+    // v5.9: mesa aguardando foto usa mini-mesa nas cores reais
+    // (feltro/tabela inclinada) — nunca palco vazio nem retângulo
+    expect(body).toContain('item.category === "mesas" && item.felt');
     expect(body).not.toContain("clipPath");
     expect(body).not.toContain("border-4");
   });

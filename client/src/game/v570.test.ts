@@ -12,13 +12,13 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.7 bolas legíveis a 22px + sem borrão/trava", () => {
   test("rodapé v5.7", () => {
-    expect(app).toContain("GG Bilhar v5.8</p>");
+    expect(app).toContain("GG Bilhar v5.9</p>");
   });
   test("número dominante: disco 66%, dígito pesado, cap maior que a esfera", () => {
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));
     expect(cap).toContain("circle(68)");
     expect(cap).toContain("n >= 10 ? 104 : 132");
-    expect(engine).toContain("CircleGeometry(BALL_R * 1.14, 28)");
+    expect(engine).toContain("CircleGeometry(BALL_R * 0.985, 32)");
   });
   test("listrada cor mandando 12–88%, calota branca só nas pontinhas", () => {
     expect(engine).toContain("g.fillRect(0, 82, 512, 92)");

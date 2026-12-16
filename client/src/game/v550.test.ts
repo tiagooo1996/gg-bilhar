@@ -10,7 +10,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.5 foto na moldura e número único na bola", () => {
   test("rodapé v5.5", () => {
-    expect(app).toContain("GG Bilhar v5.8</p>");
+    expect(app).toContain("GG Bilhar v5.9</p>");
   });
   test("esfera sem número impresso: um número só, o do cap", () => {
     const sphere = engine.slice(

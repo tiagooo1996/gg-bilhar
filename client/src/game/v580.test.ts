@@ -13,7 +13,7 @@ const dots = readFileSync(join(root, "game/BallSetDots.tsx"), "utf8");
 
 describe("v5.8 lisa x listrada inconfundível", () => {
   test("rodapé v5.8", () => {
-    expect(app).toContain("GG Bilhar v5.8</p>");
+    expect(app).toContain("GG Bilhar v5.9</p>");
   });
   test("cap: lisa cor cheia, listrada branco com faixa 32–68%", () => {
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));
@@ -29,7 +29,7 @@ describe("v5.8 lisa x listrada inconfundível", () => {
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));
     expect(cap).toContain("circle(68)");
     expect(cap).toContain("n >= 10 ? 104 : 132");
-    expect(engine).toContain("CircleGeometry(BALL_R * 1.14, 28)");
+    expect(engine).toContain("CircleGeometry(BALL_R * 0.985, 32)");
   });
   test("casinhas/loja alinhadas: branco 32%, faixa 32–68%, disco 56%", () => {
     expect(dots).toContain("#ffffff 32%");

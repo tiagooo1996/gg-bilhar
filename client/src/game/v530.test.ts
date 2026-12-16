@@ -11,7 +11,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
   test("rodapé v5.3", () => {
-    expect(app).toContain("GG Bilhar v5.8</p>");
+    expect(app).toContain("GG Bilhar v5.9</p>");
   });
   test("faixa de aviso com altura fixa e texto em até 2 linhas", () => {
     expect(app).toContain('style={{ height: 50 }}');
@@ -43,7 +43,7 @@ describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
     expect(engine).not.toContain("clearcoat: neon ? 0.65 : 0.9");
   });
   test("bolas legíveis: número em pé, listrada branca, aro claro", () => {
-    expect(engine).toContain("cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2)");
+    expect(engine).toContain("b.cap.quaternion.copy(this.camera.quaternion)"); // v5.9: billboard, número em pé
     expect(engine).toContain("g.fillRect(0, 82, 256, 92)");
     expect(engine).toContain("g.fillRect(0, 82, 512, 92)");
     expect(engine).toContain("n >= 10 ? 104 : 132"); // v5.6: número maior ainda

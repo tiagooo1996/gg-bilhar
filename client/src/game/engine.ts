@@ -2330,6 +2330,10 @@ export class PoolGame {
         emissive: new THREE.Color(neon && n >= 1 ? neonColor : "#000000"),
         emissiveIntensity: neon && n >= 1 ? 0.55 : 0,
       });
+      // v5.9: bola numerada é UMA forma só — o disco do número
+      // centrado na esfera. A esfera não pinta cor nem profundidade
+      // (só projeta a sombra): nada de segunda forma por baixo.
+      if (n >= 1) { mat.colorWrite = false; mat.depthWrite = false; }
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
       mesh.position.y = BALL_R;
@@ -2340,7 +2344,14 @@ export class PoolGame {
       let cap: THREE.Mesh | null = null;
       if (n >= 1) {
         cap = new THREE.Mesh(
-          new THREE.CircleGeometry(BALL_R * 1.14, 28), // v5.7: cap maior que a esfera — leitura a ~22px no celular
+          // v5.9 (dono nos prints v5.8: "parece que tem outra por
+          // baixo"): o disco plano 1,14x flutuando no topo era MAIOR
+          // que a silhueta da esfera — a esfera aparecia por baixo
+          // como uma segunda bola deslocada. Agora o disco tem o
+          // raio exato da esfera (0,985x compensa estar um fio mais
+          // perto da câmera) e é centrado na esfera, voltado para a
+          // câmera a cada frame (syncBallCaps): UMA forma só.
+          new THREE.CircleGeometry(BALL_R * 0.985, 32),
           new THREE.MeshBasicMaterial({
             map: makeBallCapTexture(n, ballColors, ballDisc),
             transparent: true,
@@ -2350,7 +2361,8 @@ export class PoolGame {
             toneMapped: false,
           }),
         );
-        cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2); // v5.3: número em pé p/ a câmera (estava deitado)
+        // orientação final é do syncBallCaps (billboard p/ a câmera,
+        // número em pé na tela em retrato e paisagem)
         cap.renderOrder = 5;
         cap.visible = false;
         this.scene.add(cap);
@@ -7226,6 +7238,7 @@ export class PoolGame {
     this.updateEffects(dt);
     this.updateCueAndGuides(dt);
     this.updateCamera(dt);
+    this.syncBallCaps();
     this.frameCount += 1;
     if (this.phase === "rolling" || this.phase === "strike") this.renderer.shadowMap.needsUpdate = true; // v5.7: sombra só com movimento — parada, custo zero
     this.renderer.render(this.scene, this.camera);
@@ -7584,6 +7597,23 @@ export class PoolGame {
     }
     const t = Math.min(railT, 3);
     return { type: "rail", gx: cx + dx * t, gz: cz + dz * t, pocketAlong: null };
+  }
+
+  /** v5.9: disco do número centrado na esfera e voltado para a
+   * câmera — mesma silhueta da bola, sem forma dupla por baixo.
+   * A esfera numerada não pinta (só sombra), então o disco no
+   * centro exato não é ocluído por ela; depth test continua
+   * valendo contra taco/tabela. Orientação da câmera: número
+   * sempre em pé na tela. */
+  private syncBallCaps() {
+    for (const b of this.balls) {
+      if (!b.cap || !b.cap.visible) continue;
+      // centro EXATO da esfera: flutuar acima do plano da mesa
+      // deslocava o disco na projeção (paralaxe) — era a "outra
+      // bola por baixo" dos prints do dono.
+      b.cap.position.copy(b.mesh.position);
+      b.cap.quaternion.copy(this.camera.quaternion);
+    }
   }
 
   private updateCamera(dt: number) {
