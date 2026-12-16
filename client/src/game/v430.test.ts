@@ -10,7 +10,7 @@ const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 const engine = readFileSync(new URL("./engine.ts", import.meta.url), "utf8");
 
 describe("v4.3 mesas GLB avaliadas", () => {
-  test("rodapé v4.3", () => { expect(app).toContain("GG Bilhar v5.6</p>"); });
+  test("rodapé v4.3", () => { expect(app).toContain("GG Bilhar v5.8</p>"); });
   test("cores do pacote GLB nas 3 mesas, preços intactos", () => {
     const verde = SHOP_ITEMS.find((i) => i.id === "table-verde-ouro")!;
     const azul = SHOP_ITEMS.find((i) => i.id === "table-azul-diamante")!;

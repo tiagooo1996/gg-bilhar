@@ -38,11 +38,11 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
           // número continua grande (pedido do dono), mas o disco
           // encolheu (pente fino B-A4): 68% -> 52% do diâmetro, para a
           // cor/faixa mandar e lisa != listrada de relance
-          fontSize: fitSize * 0.5,
+          fontSize: fitSize * 0.48,
           letterSpacing: n >= 10 ? "-0.06em" : undefined,
           color: "#0a0a10",
           background: striped
-            ? `linear-gradient(180deg, #ffffff 18%, ${color} 18%, ${color} 82%, #ffffff 82%)`
+            ? `linear-gradient(180deg, #ffffff 32%, ${color} 32%, ${color} 68%, #ffffff 68%)`
             : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.25), rgba(255,255,255,0) 52%), ${color}`,
           border: "1px solid rgba(0,0,0,0.5)",
           boxShadow: glow
@@ -54,7 +54,7 @@ export function BallSetDots({ item, size = 30, height }: { item: ShopItem; size?
       >
         <span
           className="flex items-center justify-center rounded-full"
-          style={{ width: fitSize * 0.52, height: fitSize * 0.52, background: disc, lineHeight: 1, border: "1.5px solid rgba(10,10,16,0.55)" }}
+          style={{ width: fitSize * 0.56, height: fitSize * 0.56, background: disc, lineHeight: 1, border: "1.5px solid rgba(10,10,16,0.55)" }}
         >
           {n}
         </span>

@@ -9,7 +9,7 @@ const preview = readFileSync(join(root, "game/ItemPreview.tsx"), "utf8");
 
 describe("v4.10 tacos fantasmas na rolagem da loja", () => {
   test("rodapé v4.10", () => {
-    expect(app).toContain("GG Bilhar v5.6</p>");
+    expect(app).toContain("GG Bilhar v5.8</p>");
   });
 
   test("v5.1: grade sem 3D vivo — só foto fiel, giro vivo só no detalhe", () => {

@@ -445,12 +445,11 @@ function makeBallTexture(
     g.fillRect(0, 0, 512, 256);
     if (striped) {
       g.fillStyle = color;
-      // v5.6 (print do dono: "arrume a textura, não dá pra ver"):
-      // faixa LARGA (20–80% da altura), igual ao cap e às casinhas
-      // CSS. A faixa estreita da v5.3 deixava a listrada quase
-      // branca/lavada vista de cima — identidade é a cor mandando,
-      // calota branca só nas pontinhas.
-      g.fillRect(0, 51, 512, 154);
+      // v5.8 (dono nos prints v5.7: "agora não dá pra saber qual é
+      // lisa e qual é a outra"): sinuca de verdade — calotas
+      // BRANCAS mandando (32% em cima e embaixo), faixa da cor só
+      // no meio (32–68%). Branco = listrada, cor cheia = lisa.
+      g.fillRect(0, 82, 512, 92); // v5.8: faixa 32–68%
     }
     // v5.5 (print do dono: "parece que tem 2 na mesma bola"): a
     // esfera NÃO leva número impresso. Ela tinha dois discos (frente
@@ -486,46 +485,40 @@ function makeBallCapTexture(
     g.beginPath();
     g.arc(128, 128, r, 0, Math.PI * 2);
   };
-  // v5.6 (print do dono: "arrume a textura dessas bolas, não dá pra
-  // ver"): leitura de jogo profissional de cima — lisa = cor cheia
-  // viva na bola inteira; listrada = faixa larga e viva (20–80%)
-  // com calotas brancas só nas pontinhas, nunca lavada/quase branca.
-  // O desenho antigo (faixa 33–67% + disco branco grande + aro claro
-  // grosso) apagava 14/15/10/13/11/12 no feltro vermelho.
-  circle(124);
+  // v5.8 (dono nos prints v5.7: "não dá pra saber qual é lisa e
+  // qual é a outra"): equilíbrio de sinuca de verdade vista de
+  // cima. LISA = bola inteira da cor. LISTRADA = branco mandando
+  // nas calotas (32% em cima/embaixo) com a faixa da cor só no
+  // meio (32–68%), visível dos lados do disco. De relance a
+  // ~22px: perímetro de cor = lisa, perímetro branco = listrada.
+  circle(126);
   g.fillStyle = striped ? "#ffffff" : color;
   g.fill();
   if (striped) {
     g.save();
-    circle(124);
+    circle(126);
     g.clip();
     g.fillStyle = color;
-    g.fillRect(0, 51, 256, 154);
+    g.fillRect(0, 82, 256, 92); // faixa 32–68%
     g.restore();
   }
-  // brilho de esfera contido: luz no alto sem lavar a cor
-  const sheen = g.createRadialGradient(96, 84, 8, 128, 128, 128);
-  sheen.addColorStop(0, "rgba(255,255,255,0.20)");
-  sheen.addColorStop(0.45, "rgba(255,255,255,0.04)");
-  sheen.addColorStop(0.82, "rgba(0,0,0,0.05)");
-  sheen.addColorStop(1, "rgba(0,0,0,0.22)");
-  circle(124);
+  // brilho de esfera mínimo: não lavar a cor nem o número
+  const sheen = g.createRadialGradient(92, 78, 6, 128, 128, 128);
+  sheen.addColorStop(0, "rgba(255,255,255,0.14)");
+  sheen.addColorStop(0.5, "rgba(255,255,255,0)");
+  sheen.addColorStop(1, "rgba(0,0,0,0.18)");
+  circle(126);
   g.fillStyle = sheen;
   g.fill();
-  // borda definida em qualquer feltro: fio claro por fora + aro
-  // escuro por dentro (bola preta no feltro preto, vermelha no
-  // vermelho — sempre separadas do fundo)
-  circle(122);
-  g.lineWidth = 4;
-  g.strokeStyle = "rgba(255,255,255,0.55)";
+  // borda escura definida em qualquer feltro
+  circle(121);
+  g.lineWidth = 7;
+  g.strokeStyle = "rgba(5,5,10,0.9)";
   g.stroke();
-  circle(118);
-  g.lineWidth = 5;
-  g.strokeStyle = "rgba(5,5,10,0.85)";
-  g.stroke();
-  // disco do número: branco puro, anel preto grosso, número preto
-  // grande e pesado (fill + stroke) — legível de relance a ~28px
-  circle(65);
+  // disco do número: grande e legível, sem apagar o grupo
+  // (54% do diâmetro — sobra anel de cor na lisa e calota branca
+  // + faixa na listrada)
+  circle(68);
   g.fillStyle = disc === "#f8f7f2" ? "#ffffff" : disc;
   g.fill();
   g.lineWidth = 7;
@@ -533,13 +526,13 @@ function makeBallCapTexture(
   g.stroke();
   g.fillStyle = "#000000";
   g.strokeStyle = "#000000";
-  g.lineWidth = 7;
+  g.lineWidth = 8;
   g.lineJoin = "round";
-  g.font = `900 ${n >= 10 ? 122 : 148}px Arial, sans-serif`;
+  g.font = `900 ${n >= 10 ? 104 : 132}px Arial, sans-serif`;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.strokeText(String(n), 128, 134, 116);
-  g.fillText(String(n), 128, 134, 116);
+  g.strokeText(String(n), 128, 134, 118);
+  g.fillText(String(n), 128, 134, 118);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
@@ -1791,7 +1784,7 @@ export class PoolGame {
     const nav = navigator as Navigator & { deviceMemory?: number };
     const weakDevice = (nav.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
     this.qualityTier = weakDevice ? 1 : 0;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, weakDevice ? 1.25 : 1.5)); // v5.3: menos pixel, mesma leitura
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // v5.7: FIXO a partida inteira — nunca muda (era o borrão súbito)
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // v5.3: sombra atualiza em frames alternados (metade do custo,
@@ -1880,7 +1873,7 @@ export class PoolGame {
     const key = new THREE.DirectionalLight(0xfff6e8, 2.35);
     key.position.set(2.2, 4.4, 1.6);
     key.castShadow = true;
-    key.shadow.mapSize.set(768, 768); // v5.3: sombra macia igual, metade do custo
+    key.shadow.mapSize.set(512, 512); // v5.7: sombra leve, fluidez primeiro
     this.keyLight = key;
     key.shadow.camera.left = -2.4;
     key.shadow.camera.right = 2.4;
@@ -2347,7 +2340,7 @@ export class PoolGame {
       let cap: THREE.Mesh | null = null;
       if (n >= 1) {
         cap = new THREE.Mesh(
-          new THREE.CircleGeometry(BALL_R * 0.96, 28),
+          new THREE.CircleGeometry(BALL_R * 1.14, 28), // v5.7: cap maior que a esfera — leitura a ~22px no celular
           new THREE.MeshBasicMaterial({
             map: makeBallCapTexture(n, ballColors, ballDisc),
             transparent: true,
@@ -6959,17 +6952,19 @@ export class PoolGame {
       this.frameEmaMs = this.frameEmaMs * 0.92 + rawDtMs * 0.08;
       if (this.frameEmaMs > 22) {
         this.slowFrames += 1;
-        if (this.slowFrames > 30 && this.qualityTier < 2) { // v5.3: desce antes de travar tudo
+        if (this.slowFrames > 18 && this.qualityTier < 2) { // v5.7: corta efeito cedo, antes de travar
           this.slowFrames = 0;
           this.qualityTier = (this.qualityTier + 1) as 1 | 2;
-          this.renderer.setPixelRatio(
-            Math.min(window.devicePixelRatio, this.qualityTier === 1 ? 1.25 : 1.1),
-          );
-          if (this.qualityTier === 2) {
-            if (this.keyLight) this.keyLight.castShadow = false;
+          // v5.7 (dono: "borrão na tela do nada" + "trava do nada"):
+          // o adaptativo NUNCA mais baixa a resolução — era ele que
+          // borrava a tela no meio da partida. Corta sombra/luz/efeito
+          // (invisível de relance), imagem sempre nítida.
+          if (this.qualityTier === 1) {
             for (const rim of this.rimLights) rim.visible = false;
           }
-          this.resize();
+          if (this.qualityTier === 2) {
+            if (this.keyLight) this.keyLight.castShadow = false;
+          }
         }
       } else {
         this.slowFrames = Math.max(0, this.slowFrames - 2);
@@ -7232,7 +7227,7 @@ export class PoolGame {
     this.updateCueAndGuides(dt);
     this.updateCamera(dt);
     this.frameCount += 1;
-    if (this.frameCount % 2 === 0) this.renderer.shadowMap.needsUpdate = true;
+    if (this.phase === "rolling" || this.phase === "strike") this.renderer.shadowMap.needsUpdate = true; // v5.7: sombra só com movimento — parada, custo zero
     this.renderer.render(this.scene, this.camera);
     if (!this.readyFired) {
       // first frame actually presented: the UI can drop its loading veil

@@ -10,7 +10,7 @@ const server = readFileSync(join(src, "..", "..", "server", "src", "actions.ts")
 
 describe("v5.0 grande atualização GG Neon Arena", () => {
   test("rodapé v5.0", () => {
-    expect(app).toContain("GG Bilhar v5.6</p>");
+    expect(app).toContain("GG Bilhar v5.8</p>");
   });
   test("visual novo: arena, vidro com canto cortado, dock flutuante, palco da loja", () => {
     expect(theme).toContain("GG NEON ARENA");

@@ -12,7 +12,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.4 menu da partida como era, fluidez primeiro", () => {
   test("rodapé v5.4", () => {
-    expect(app).toContain("GG Bilhar v5.6</p>");
+    expect(app).toContain("GG Bilhar v5.8</p>");
   });
   test("menu leve: sem pulso/brilho animado na partida", () => {
     expect(theme).not.toContain("@keyframes gg-plate-turn");
@@ -25,7 +25,7 @@ describe("v5.4 menu da partida como era, fluidez primeiro", () => {
     expect(theme).toContain("-webkit-line-clamp: 2");
   });
   test("otimizações e bolas legíveis da v5.3 mantidas", () => {
-    expect(engine).toContain("weakDevice ? 1.25 : 1.5");
+    expect(engine).toContain("Math.min(window.devicePixelRatio, 1.5)");
     expect(engine).toContain("cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2)");
     expect(engine).toContain("Falta: sem tabela após o toque");
     expect(app).toContain("const hud = hudRef.current;");

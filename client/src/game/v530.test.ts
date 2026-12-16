@@ -11,7 +11,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
   test("rodapé v5.3", () => {
-    expect(app).toContain("GG Bilhar v5.6</p>");
+    expect(app).toContain("GG Bilhar v5.8</p>");
   });
   test("faixa de aviso com altura fixa e texto em até 2 linhas", () => {
     expect(app).toContain('style={{ height: 50 }}');
@@ -33,21 +33,21 @@ describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
     expect(app).toContain("}, [isLive, gameKey, paused, tutorialOpen]);");
   });
   test("engine leve: pixel ratio, sombra alternada, resize guardado", () => {
-    expect(engine).toContain("weakDevice ? 1.25 : 1.5");
+    expect(engine).toContain("Math.min(window.devicePixelRatio, 1.5)");
     expect(engine).toContain("this.renderer.shadowMap.autoUpdate = false;");
-    expect(engine).toContain("if (this.frameCount % 2 === 0) this.renderer.shadowMap.needsUpdate = true;");
+    expect(engine).toContain('this.phase === "rolling"');
     expect(engine).toContain("Math.abs(w - this.lastResizeW) <= 1");
-    expect(engine).toContain("slowFrames > 30");
+    expect(engine).toContain("slowFrames > 18");
     // bolas sem material físico/clearcoat
     expect(engine).toContain("const mat = new THREE.MeshStandardMaterial({");
     expect(engine).not.toContain("clearcoat: neon ? 0.65 : 0.9");
   });
   test("bolas legíveis: número em pé, listrada branca, aro claro", () => {
     expect(engine).toContain("cap.rotation.set(-Math.PI / 2, 0, -Math.PI / 2)");
-    expect(engine).toContain("g.fillRect(0, 51, 256, 154)");
-    expect(engine).toContain("g.fillRect(0, 51, 512, 154)");
-    expect(engine).toContain("n >= 10 ? 122 : 148"); // v5.6: número maior ainda
-    expect(engine).toContain('rgba(255,255,255,0.55)'); // v5.6: fio claro fino + aro escuro
+    expect(engine).toContain("g.fillRect(0, 82, 256, 92)");
+    expect(engine).toContain("g.fillRect(0, 82, 512, 92)");
+    expect(engine).toContain("n >= 10 ? 104 : 132"); // v5.6: número maior ainda
+    expect(engine).toContain('rgba(5,5,10,0.9)'); // v5.6: fio claro fino + aro escuro
     // feltro vermelho escurecido depois da textura
     expect(engine).toContain('pattern === "vermelha-fogo" ? "rgba(46,2,10,0.42)"');
     expect(engine).toContain("emissiveIntensity: 0.32");

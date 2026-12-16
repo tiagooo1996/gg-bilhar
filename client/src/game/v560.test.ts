@@ -12,11 +12,11 @@ const dots = readFileSync(join(root, "game/BallSetDots.tsx"), "utf8");
 
 describe("v5.6 textura das bolas legível de cima", () => {
   test("rodapé v5.6", () => {
-    expect(app).toContain("GG Bilhar v5.6</p>");
+    expect(app).toContain("GG Bilhar v5.8</p>");
   });
   test("listrada: faixa larga e viva 20–80% no cap e na esfera", () => {
-    expect(engine).toContain("g.fillRect(0, 51, 256, 154)");
-    expect(engine).toContain("g.fillRect(0, 51, 512, 154)");
+    expect(engine).toContain("g.fillRect(0, 82, 256, 92)");
+    expect(engine).toContain("g.fillRect(0, 82, 512, 92)");
     expect(engine).not.toContain("fillRect(0, 84,");
   });
   test("cor saturada e cap sem tone mapping lavando", () => {
@@ -26,10 +26,10 @@ describe("v5.6 textura das bolas legível de cima", () => {
   });
   test("número único, grande e pesado em disco branco com anel preto", () => {
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));
-    expect(cap).toContain("circle(65)");
-    expect(cap).toContain("n >= 10 ? 122 : 148");
-    expect(cap).toContain("g.strokeText(String(n), 128, 134, 116)");
-    expect(cap).toContain("g.fillText(String(n), 128, 134, 116)");
+    expect(cap).toContain("circle(68)");
+    expect(cap).toContain("n >= 10 ? 104 : 132");
+    expect(cap).toContain("g.strokeText(String(n), 128, 134, 118)");
+    expect(cap).toContain("g.fillText(String(n), 128, 134, 118)");
     const sphere = engine.slice(
       engine.indexOf("function makeBallTexture"),
       engine.indexOf("function makeBallCapTexture"),
@@ -37,9 +37,9 @@ describe("v5.6 textura das bolas legível de cima", () => {
     expect(sphere).not.toContain("fillText");
   });
   test("borda definida em qualquer feltro e loja alinhada", () => {
-    expect(engine).toContain('g.strokeStyle = "rgba(255,255,255,0.55)"');
-    expect(engine).toContain('g.strokeStyle = "rgba(5,5,10,0.85)"');
-    expect(dots).toContain("#ffffff 18%");
-    expect(dots).toContain("${color} 82%");
+    expect(engine).toContain('g.strokeStyle = "rgba(5,5,10,0.9)"');
+    expect(engine).toContain('g.strokeStyle = "rgba(5,5,10,0.9)"');
+    expect(dots).toContain("#ffffff 32%");
+    expect(dots).toContain("${color} 68%");
   });
 });

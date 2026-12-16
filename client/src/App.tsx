@@ -599,11 +599,11 @@ function BallDot({ n, size = 18, colors = BALL_COLORS, disc = "#f8f7f2" }: { n: 
       style={{
         width: size,
         height: size,
-        fontSize: size * 0.56,
+        fontSize: size * 0.5,
         letterSpacing: n >= 10 ? "-0.06em" : undefined,
         color: "#0a0a10",
         background: striped
-          ? `linear-gradient(180deg, #f8f7f2 20%, ${color} 20%, ${color} 80%, #f8f7f2 80%)`
+          ? `linear-gradient(180deg, #ffffff 32%, ${color} 32%, ${color} 68%, #ffffff 68%)`
           : `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.28), rgba(255,255,255,0) 55%), ${color}`,
         border: "1px solid rgba(0,0,0,0.5)",
         boxShadow: "inset -2px -3px 4px rgba(0,0,0,0.35), inset 2px 3px 4px rgba(255,255,255,0.3), 0 1px 3px rgba(0,0,0,0.5)",
@@ -613,7 +613,7 @@ function BallDot({ n, size = 18, colors = BALL_COLORS, disc = "#f8f7f2" }: { n: 
     >
       <span
         className="flex items-center justify-center rounded-full"
-        style={{ width: size * 0.7, height: size * 0.7, background: disc, lineHeight: 1, border: "1px solid rgba(10,10,16,0.45)" }}
+        style={{ width: size * 0.56, height: size * 0.56, background: disc, lineHeight: 1, border: "1px solid rgba(10,10,16,0.45)" }}
       >
         {n}
       </span>
@@ -5661,7 +5661,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.6</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v5.8</p>
         </Modal>
       )}
     </div>
