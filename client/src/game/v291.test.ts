@@ -57,6 +57,6 @@ describe("v2.91 Loja Premium", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v6.0</p>");
+    expect(app).toContain("GG Bilhar v6.1</p>");
   });
 });

@@ -15,7 +15,7 @@ const theme = readFileSync(join(root, "theme.css"), "utf8");
 
 describe("v5.9 bola única + loja padronizada", () => {
   test("rodapé v6.0 (v5.9 aprovou as bolas, loja refeita na v6.0)", () => {
-    expect(app).toContain("GG Bilhar v6.0</p>");
+    expect(app).toContain("GG Bilhar v6.1</p>");
   });
   test("disco do número com raio da esfera, sem forma dupla", () => {
     expect(engine).toContain("CircleGeometry(BALL_R * 0.985, 32)");

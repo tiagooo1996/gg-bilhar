@@ -852,3 +852,42 @@ button, [role="button"] { min-width: 0; max-width: 100%; }
   overflow: hidden; text-overflow: ellipsis;
 }
 .gg-match-root .gg-btn-gold::after, .gg-match-root .gg-btn-primary::after { animation: none; }
+
+/* v6.1 — brilho leve na grade da loja (pedido do Tiago, aceito
+   2026-12-16): a v6.0 tirou rotação/efeito da grade para matar o
+   bug (foto pré-gerada, zero WebGL rolando) e ele sentiu falta do
+   brilho. Volta como CSS puro sobre a foto: halo na cor do item
+   (--gg-glow) + partículas discretas, intensidade por raridade.
+   Brilho PARADO de propósito: o pulso animado foi medido e
+   derrubou a rolagem rápida (16,7 FPS com CPU 4x no headless,
+   contra 38,6 estático) — halo + partículas estáticos dão o
+   brilho sem custar rolagem nem trocar a identidade do cartão.
+   O efeito vivo continua no detalhe do item e na partida. */
+.gg-stage-glow { position: relative; isolation: isolate; overflow: hidden; }
+.gg-stage-glow > * { position: relative; z-index: 1; }
+/* halo atrás do item */
+.gg-stage-glow::before {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(62% 52% at 50% 46%, var(--gg-glow, #b95cff) 0%, transparent 70%),
+    radial-gradient(90% 26% at 50% 104%, var(--gg-glow, #b95cff) 0%, transparent 72%);
+  opacity: var(--gg-glow-halo, 0.3);
+}
+/* partículas discretas subindo devagar */
+.gg-stage-glow::after {
+  content: ""; position: absolute; inset: -12% 0; z-index: 0; pointer-events: none;
+  background-image:
+    radial-gradient(circle 2px at 18% 78%, var(--gg-glow, #b95cff) 98%, transparent),
+    radial-gradient(circle 1.6px at 34% 30%, #ffffff 98%, transparent),
+    radial-gradient(circle 2.4px at 52% 84%, var(--gg-glow, #b95cff) 98%, transparent),
+    radial-gradient(circle 1.6px at 68% 22%, var(--gg-glow, #b95cff) 98%, transparent),
+    radial-gradient(circle 2px at 82% 66%, #ffffff 98%, transparent),
+    radial-gradient(circle 1.4px at 90% 38%, var(--gg-glow, #b95cff) 98%, transparent),
+    radial-gradient(circle 1.8px at 8% 44%, var(--gg-glow, #b95cff) 98%, transparent),
+    radial-gradient(circle 1.4px at 44% 58%, #ffffff 98%, transparent);
+  opacity: var(--gg-glow-spark, 0.5);
+}
+.gg-glow-comum    { --gg-glow-halo: 0.14; --gg-glow-spark: 0.22; }
+.gg-glow-raro     { --gg-glow-halo: 0.26; --gg-glow-spark: 0.45; }
+.gg-glow-epico    { --gg-glow-halo: 0.38; --gg-glow-spark: 0.65; }
+.gg-glow-lendario { --gg-glow-halo: 0.5;  --gg-glow-spark: 0.85; }

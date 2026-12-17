@@ -5663,7 +5663,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v6.0</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v6.1</p>
         </Modal>
       )}
     </div>
@@ -7632,6 +7632,16 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     getShopItems().filter((i) => visibleItem(i) && i.category !== "fotos" && !i.fragmentOnly && i.currency === "gems").length +
     phraseList.filter((ph) => !ph.free && ph.currency === "gems").length;
 
+  // v6.1 — brilho leve na grade (pedido do Tiago): halo + partículas
+  // discretas em CSS puro sobre a foto pré-gerada, na cor do item
+  // (cueGlow/habilidade/efeito/feltro) com intensidade por raridade.
+  // Zero WebGL, zero rotação: a identidade nunca troca e a rolagem
+  // continua só imagem. O 3D vivo girando segue no detalhe.
+  const glowVars = (item: ShopItem) =>
+    ({
+      "--gg-glow": item.cueGlow ?? item.ability?.color ?? item.fxColor ?? item.felt ?? RARITY_COLORS[item.rarity],
+    }) as React.CSSProperties;
+
   const preview = (item: ShopItem) => {
     // ONLY the cues in the Tacos tab spin: they use the live rotating 3D
     // preview exactly like the Taco Clássico. Skins do NOT spin (owner
@@ -7649,7 +7659,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // o avatar/efeito não tinha fundo) e o selo só aparecia nas skins.
     if (item.category === "tacos")
       return (
-        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
           <ItemPreviewLazy item={item} height={185} />
         </div>
       );
@@ -7658,7 +7668,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // (owner: "a foto da esfera tá muito grande no inventário")
     if (item.category === "avatares" && item.avatarKey) {
       return (
-        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
           <AvatarBadge avatarKey={item.avatarKey} size={96} />
         </div>
       );
@@ -7667,7 +7677,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     // Preta Premium tinha imagem estática e era a única que não girava
     if (item.category === "mesas")
       return (
-        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
           <ItemPreviewLazy item={item} height={185} />
         </div>
       );
@@ -7680,15 +7690,15 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
     if (item.category === "fotos" && img)
       return (
         <div
-          className="gg-preview-stage flex aspect-square w-full items-center justify-center"
-          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
+          className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex aspect-square w-full items-center justify-center`}
+          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}
         >
           <img src={img} alt={tr("Arte de {name}", { name: itemName(item) })} className="h-full w-full object-contain" loading="lazy" />
         </div>
       );
     if (item.category === "peles" && !img)
       return (
-        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
           <ItemPreviewLazy item={item} height={185} spin={false} />
         </div>
       );
@@ -7699,8 +7709,8 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
         // pontas). Skins têm a mesma altura das skins sem arte (170px) e a
         // borda da arte estática esmaece no fundo do card — sem emenda preta.
         <div
-          className="gg-preview-stage flex h-[185px] w-full items-center justify-center"
-          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}
+          className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center`}
+          style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}
         >
           <img
             src={img}
@@ -7717,7 +7727,7 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // conteúdo inteiro (6*27+28 = 190px) — com 140px as bolas 11–15
       // invadiam o nome do item (bug reportado pelo dono)
       return (
-        <div className="gg-preview-stage flex h-[185px] items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] items-center justify-center overflow-hidden`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
           <BallSetDots item={item} height={185} />
         </div>
       );
@@ -7727,13 +7737,13 @@ function ShopScreen({ state, back, toast, goAds, goPass, goRecharge, goFragments
       // forma do efeito (chama, floco, neve, raio, estrela, diamante);
       // "Sem Efeito" mostra o caminho vazio com selo de desligado
       return (
-        <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+        <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center overflow-hidden`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
           <FxTrailPreview item={item} height={185} />
         </div>
       );
     }
     return (
-      <div className="gg-preview-stage flex h-[185px] w-full items-center justify-center" style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)" }}>
+      <div className={`gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center`} style={{ background: "linear-gradient(160deg,#1d1145,#0d0620)", ...glowVars(item) }}>
         <AvatarBadge avatarKey={profile.avatar} size={96} frame={item.frameCss ?? "transparent"} frameArt={item.frameArt} crown={item.crown ?? false} christmas={item.christmas ?? false} photoUrl={profile.photoUrl} />
       </div>
     );

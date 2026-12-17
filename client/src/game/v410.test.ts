@@ -14,7 +14,7 @@ const app = readFileSync(join(HERE, "..", "App.tsx"), "utf8");
 
 describe("v4.1 GLB + VFX do dono", () => {
   test("rodapé v4.1", () => {
-    expect(app).toContain("GG Bilhar v6.0</p>");
+    expect(app).toContain("GG Bilhar v6.1</p>");
   });
 
   test("14 GLB mapeados, arquivos presentes, Noel/Vassoura dele", () => {

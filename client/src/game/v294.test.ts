@@ -37,11 +37,11 @@ describe("v2.94 loja compacta", () => {
   test("itens da loja em 2 colunas, arte mantém a altura", () => {
     expect(app).toContain('className={`mt-3 grid grid-cols-2 items-stretch gap-2 ${tab === "frases" ? "hidden" : ""}`}');
     // tacos/skins continuam com espaço para a arte girando/estática
-    expect(app).toContain('className="gg-preview-stage flex h-[185px] w-full items-center justify-center"');
+    expect(app).toContain('gg-preview-stage gg-stage-glow gg-glow-${item.rarity} flex h-[185px] w-full items-center justify-center');
     expect(app).toContain("text-[14px] leading-tight font-black"); // v4.7: nome inteiro compacto, selo embaixo
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v6.0</p>");
+    expect(app).toContain("GG Bilhar v6.1</p>");
   });
 });

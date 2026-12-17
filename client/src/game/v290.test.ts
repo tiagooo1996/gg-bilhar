@@ -36,6 +36,6 @@ describe("v2.90 Configurações sem sobreposição", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v6.0</p>");
+    expect(app).toContain("GG Bilhar v6.1</p>");
   });
 });

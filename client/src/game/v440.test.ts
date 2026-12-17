@@ -16,7 +16,7 @@ const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 
 describe("v4.4 prévia da loja", () => {
   test("rodapé v4.4", () => {
-    expect(app).toContain("GG Bilhar v6.0</p>");
+    expect(app).toContain("GG Bilhar v6.1</p>");
   });
 
   test("placeholder nunca é retângulo chapado nem silhueta desenhada", () => {
