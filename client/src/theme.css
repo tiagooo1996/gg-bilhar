@@ -891,3 +891,59 @@ button, [role="button"] { min-width: 0; max-width: 100%; }
 .gg-glow-raro     { --gg-glow-halo: 0.26; --gg-glow-spark: 0.45; }
 .gg-glow-epico    { --gg-glow-halo: 0.38; --gg-glow-spark: 0.65; }
 .gg-glow-lendario { --gg-glow-halo: 0.5;  --gg-glow-spark: 0.85; }
+
+/* v6.2 — menu inferior menor/organizado + dourado vivo (print do
+   Tiago 2026-12-19: "menu de baixo muito feio, muito grande e
+   desorganizado, cor feia; VER FRAGMENTOS muito pálido sem graça").
+   Causas: o dock media 86px na fonte 150% (min-h-14 + paddings em
+   rem estouram com a fonte maior dele), aba ativa dourada pálida
+   saltando pra cima com cantos assimétricos; o botão dourado
+   começava quase branco (#fff7d6) e lavava metade do botão.
+   Correção: dock em px fixo (não cresce com a fonte), pílula
+   flutuante simétrica preto/roxo com filete dourado, aba ativa
+   dourada rica encaixada sem saltar; ouro metálico saturado em
+   todo botão dourado/primário. Opaco mantido (v5.9), zero
+   backdrop-filter, grade da loja e partida intactas. */
+.gg-bottom-nav {
+  left: 12px !important; right: 12px !important;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+  border-radius: 20px !important;
+  border: 1px solid rgba(245,197,66,0.45) !important;
+  background:
+    linear-gradient(180deg, rgba(185,92,255,0.16), transparent 45%),
+    linear-gradient(180deg, #1d0f42, #07031a) !important;
+  box-shadow: 0 14px 32px rgba(0,0,0,0.65), 0 0 22px rgba(139,53,244,0.35), inset 0 1px 0 rgba(255,233,168,0.28) !important;
+  padding: 5px 6px !important;
+}
+.gg-nav-tab {
+  min-height: 0 !important;
+  height: 50px;
+  padding: 4px 2px !important;
+  gap: 2px !important;
+  border-radius: 14px !important;
+  color: #b7a6dd;
+}
+.gg-nav-tab svg { width: 20px; height: 20px; }
+.gg-nav-tab span { font-size: 10px !important; line-height: 1.1 !important; }
+.gg-nav-tab-active {
+  background: linear-gradient(180deg, #ffdf6b 0%, #f7b733 38%, #e08a00 78%, #b96f00 100%) !important;
+  color: #2e1a00 !important;
+  transform: none !important;
+  box-shadow: 0 4px 14px rgba(245,166,35,0.5), inset 0 1px 0 rgba(255,255,255,0.65), inset 0 -3px 0 rgba(90,45,0,0.35) !important;
+}
+.gg-nav-tab-active svg { filter: none; }
+
+/* Ouro metálico vivo: nada de topo branco lavando o botão */
+.gg-btn-gold {
+  background: linear-gradient(180deg, #ffdf6b 0%, #f7b733 36%, #e08a00 74%, #a86400 100%) !important;
+  border: 1.5px solid #ffe9a8 !important;
+  color: #2e1a00 !important;
+  box-shadow: 0 6px 18px rgba(245,166,35,0.45), inset 0 1px 0 rgba(255,255,255,0.6), inset 0 -4px 0 rgba(90,45,0,0.38) !important;
+  text-shadow: 0 1px 0 rgba(255,233,168,0.55) !important;
+}
+.gg-btn-primary {
+  background: linear-gradient(180deg, #c084fc 0%, #9333ea 42%, #6d28d9 78%, #4c1d95 100%) !important;
+  border: 1.5px solid rgba(255,233,168,0.75) !important;
+  color: #fff !important;
+  box-shadow: 0 6px 18px rgba(147,51,234,0.55), inset 0 1px 0 rgba(255,255,255,0.5), inset 0 -4px 0 rgba(0,0,0,0.32) !important;
+}

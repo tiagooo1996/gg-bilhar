@@ -12,7 +12,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.4 menu da partida como era, fluidez primeiro", () => {
   test("rodapé v5.4", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
   test("menu leve: sem pulso/brilho animado na partida", () => {
     expect(theme).not.toContain("@keyframes gg-plate-turn");

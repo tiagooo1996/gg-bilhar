@@ -5663,7 +5663,7 @@ function Lobby({
               </button>
             </div>
           </div>
-          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v6.1</p>
+          <p className="pt-2.5 text-center text-[11px] font-bold tracking-wide text-[var(--dim)]">GG Bilhar v6.2</p>
         </Modal>
       )}
     </div>
@@ -7011,7 +7011,7 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
         onClick={() => go(id)}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        className={`gg-nav-tab relative flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-2 ${active ? "gg-nav-tab-active" : ""}`}
+        className={`gg-nav-tab relative flex min-w-0 flex-1 flex-col items-center justify-center ${active ? "gg-nav-tab-active" : ""}`}
         style={{ color: active ? "var(--gold)" : "var(--dim)" }}
       >
         {icon}
@@ -7031,11 +7031,11 @@ function BottomNav({ screen, go, missionsBadge }: { screen: Screen; go: (s: Scre
       style={{ background: "#0d061a" }}
     >
       <div className="mx-auto flex w-full max-w-3xl px-2">
-        {tab("lobby", tr("Início"), <Home size={22} />)}
-        {tab("shop", tr("Loja"), <ShoppingCart size={22} />)}
-        {tab("recarga", tr("Recarga"), <Wallet size={22} />)}
-        {tab("passe", tr("Passe"), <Crown size={22} />)}
-        {tab("missions", tr("Missões"), <Target size={22} />, missionsBadge)}
+        {tab("lobby", tr("Início"), <Home size={20} />)}
+        {tab("shop", tr("Loja"), <ShoppingCart size={20} />)}
+        {tab("recarga", tr("Recarga"), <Wallet size={20} />)}
+        {tab("passe", tr("Passe"), <Crown size={20} />)}
+        {tab("missions", tr("Missões"), <Target size={20} />, missionsBadge)}
       </div>
     </nav>
   );
@@ -11934,7 +11934,7 @@ function MissionsScreen({ state, back, toast }: { state: GameState; back: () => 
           return (
             <div key={m.id} className="gg-panel flex items-center gap-3 p-3.5">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--surface2)] text-[var(--gold)]">
-                <Target size={22} />
+                <Target size={20} />
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-black">{tr(m.title)}</p>

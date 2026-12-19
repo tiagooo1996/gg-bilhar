@@ -20,7 +20,7 @@ const shopPreview = readFileSync(join(root, "game/ShopPreview.tsx"), "utf8");
 
 describe("v6.0 loja com foto estática pré-gerada", () => {
   test("rodapé v6.0", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
 
   test("todo taco e mesa do catálogo tem foto estática nos 2 formatos", () => {

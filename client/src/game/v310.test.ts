@@ -17,8 +17,8 @@ const actions = readFileSync(
 
 describe("v3.1 prints do Tiago", () => {
   test("rodapé v3.2", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
-    expect(app).not.toContain("GG Bilhar v3.0</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
+    expect(app).not.toContain("GG Bilhar v6.1</p>");
   });
 
   test("loja: nome inteiro, selo de raridade embaixo (sem Mold/ura)", () => {

@@ -15,7 +15,7 @@ const shopPreview = readFileSync(join(root, "game/ShopPreview.tsx"), "utf8");
 
 describe("v6.1 brilho leve na grade da loja", () => {
   test("rodapé v6.1", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
 
   test("todo palco da grade tem brilho por raridade e cor do item", () => {
@@ -39,7 +39,7 @@ describe("v6.1 brilho leve na grade da loja", () => {
   test("brilho parado: sem animação, filter, box-shadow ou backdrop", () => {
     // pulso animado medido: 16,7 FPS rolando (CPU 4x) contra 38,6
     // estático — o brilho fica parado para não custar rolagem
-    const section = theme.slice(theme.indexOf("v6.1 — brilho leve"));
+    const section = theme.slice(theme.indexOf("v6.1 — brilho leve"), theme.indexOf("v6.2 — menu inferior"));
     expect(section).not.toContain("@keyframes");
     expect(section).not.toMatch(/^\s*animation:/m);
     expect(section).not.toMatch(/^\s*filter:/m);

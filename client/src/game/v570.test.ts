@@ -12,7 +12,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.7 bolas legíveis a 22px + sem borrão/trava", () => {
   test("rodapé v5.7", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
   test("número dominante: disco 66%, dígito pesado, cap maior que a esfera", () => {
     const cap = engine.slice(engine.indexOf("function makeBallCapTexture"));

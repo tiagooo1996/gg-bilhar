@@ -8,7 +8,7 @@ const theme = readFileSync(new URL("../theme.css", import.meta.url), "utf8");
 
 describe("v4.5 UI Kit", () => {
   test("rodapé v4.5", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
 
   test("paleta e acabamento do kit aplicados em CSS", () => {

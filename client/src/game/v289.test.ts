@@ -48,6 +48,6 @@ describe("v2.89 home limpa com fonte maior do Android", () => {
   });
 
   test("rodapé v3.0", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
 });

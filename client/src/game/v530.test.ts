@@ -11,7 +11,7 @@ const engine = readFileSync(join(root, "game/engine.ts"), "utf8");
 
 describe("v5.3 partida fluida, mesa fixa, bolas legíveis", () => {
   test("rodapé v5.3", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
   test("faixa de aviso com altura fixa e texto em até 2 linhas", () => {
     expect(app).toContain('style={{ height: 50 }}');

@@ -26,7 +26,7 @@ const BUILDERS: Array<[string, string]> = [
 
 describe("v3.8 fragmentos: modelo 3D próprio, igual à Vassoura", () => {
   test("rodapé v3.8", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
   });
   test("cada fragmento tem builder próprio e desvia do genérico", () => {
     for (const [id, fn] of BUILDERS) {

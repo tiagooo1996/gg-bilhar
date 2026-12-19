@@ -256,7 +256,7 @@ describe("v4.9 [8] baixos: spin/mira/predict/teclado/NaN", () => {
 
 describe("v4.9 [9] rodapé", () => {
   test("rodapé v4.9", () => {
-    expect(app).toContain("GG Bilhar v6.1</p>");
-    expect(app).not.toContain("GG Bilhar v4.8</p>");
+    expect(app).toContain("GG Bilhar v6.2</p>");
+    expect(app).not.toContain("GG Bilhar v6.1</p>");
   });
 });
